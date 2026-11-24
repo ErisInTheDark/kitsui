@@ -52,6 +52,15 @@ FieldsFixture.compose.attack(fixtureMod, host => [host.$quality, fixtureInput], 
 FieldsFixture.compose.attack(fixtureMod, () => fixtureInput, (_host, value, label: string) => value + label.length);
 // @ts-expect-error compose covers derived values only.
 FieldsFixture.compose.quality;
+// Class forwards pick the same State type `$x` gives the field: `null` stands in for an optional field's `undefined`.
+FieldsFixture.forward.quality(fixtureMod, host => host.$held, (_host, held) => held?.$quality);
+FieldsFixture.forward.quality(fixtureMod, () => null);
+FieldsFixture.forward.label(fixtureMod, () => State<string | null>(fixtureMod, null));
+// @ts-expect-error a forward picks a writable state.
+FieldsFixture.forward.quality(fixtureMod, host => host.$attack);
+// @ts-expect-error forward covers state fields only.
+FieldsFixture.forward.attack;
+F.isForwarded(fixtureHost, "quality") satisfies boolean;
 F.verify(fixtureHost) satisfies readonly Fields.Mismatch[];
 F.lock(fixtureMod, State(fixtureMod, false));
 F.equality(FieldsFixture, (a, b) => a.quality === b.quality);
@@ -68,7 +77,6 @@ const forwardReadonlyValue: number = forwardReadonly.value;
 void forwardReadonlyValue;
 // @ts-expect-error a forward to a readonly pick can't be set.
 forwardReadonly.set(1);
-F.forward(forwardHost, "quality", forwardWritable);
 const forwardList = forwardHeld.forward(fixtureMod, held => [forwardHost.$quality, held?.$attack ?? State.Readonly("none")] as const);
 const forwardListValue: readonly [number, number | string] = forwardList.value;
 void forwardListValue;

@@ -738,7 +738,7 @@ describe("Fields: compose", () => {
 				let forward = forwards.get(this);
 				if (forward === undefined) {
 					forward = this.$held.forward(this, (held: Slots | null) => held?.$magic ?? this.$own) as State.Readonly<number>;
-					F.forward(this, "magic", forward);
+					runtime.bindForward(this, "magic", forward);
 					forwards.set(this, forward);
 				}
 				return forward.value;
@@ -1125,7 +1125,7 @@ describe("Fields: forward", () => {
 	// A `state quality forwards ...` field, the way a compiler would emit one: created on first access, then declared to Fields.
 	const forwarded = (self: Slots): State<number> => self._fwd ??= (() => {
 		const forward = self.$held.forward(self, (held: Slots | null) => held?.$quality ?? self.$ownQuality);
-		F.forward(self, "quality", forward);
+		runtime.bindForward(self, "quality", forward);
 		return forward;
 	})();
 	Object.defineProperty(Holder.prototype, "quality", {
@@ -1240,7 +1240,7 @@ describe("Fields: forward", () => {
 			}
 
 			const forward: State.Readonly<readonly number[]> = self.$equipped.forward(self, (items: readonly Slots[] | null) => (items ?? []).map(item => item.$quality as State<number>));
-			F.forward(self, "qualities", forward);
+			runtime.bindForward(self, "qualities", forward);
 			lists.set(self, forward);
 			return forward.value;
 		};
@@ -1296,7 +1296,7 @@ describe("Fields: forward", () => {
 				let forward = lists.get(this);
 				if (forward === undefined) {
 					forward = this.$equipped.forward(this, (items: readonly Slots[] | null) => (items ?? []).map(item => item.$attack as State<number>)) as State.Readonly<readonly number[]>;
-					F.forward(this, "attacks", forward);
+					runtime.bindForward(this, "attacks", forward);
 					lists.set(this, forward);
 				}
 				return forward.value;
@@ -1364,7 +1364,7 @@ describe("Fields: forward", () => {
 			let forward = forwards.get(self);
 			if (forward === undefined) {
 				forward = self.$held.forward(self, (held: Slots | null) => held?.$power ?? self.$own) as State.Readonly<number>;
-				F.forward(self, "power", forward);
+				runtime.bindForward(self, "power", forward);
 				forwards.set(self, forward);
 			}
 			return forward;
@@ -1432,11 +1432,11 @@ describe("Fields: forward", () => {
 		expect(linksOf(doodad.$quality)).toBeNull();
 	});
 
-	it("rejects a key that isn't a state, and a host that isn't an Owner", () => {
+	it("rejects a select that isn't a state, and a host that isn't an Owner", () => {
 		const holder = new Holder();
 		const state = State(Owner(), 0);
-		expect(() => F.forward(holder, "score", state)).toThrow();
-		expect(() => F.forward({}, "quality", state)).toThrow(TypeError);
+		expect(() => runtime.bindForward(holder, "quality", 0)).toThrow(TypeError);
+		expect(() => runtime.bindForward({}, "quality", state)).toThrow(TypeError);
 	});
 });
 

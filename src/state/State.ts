@@ -704,6 +704,11 @@ export abstract class StateLink<T> extends CleanupLink {
 		return false;
 	}
 
+	/** The source was disposed. The link is already detached from it and from its owner, and never hears from it again. */
+	sourceDisposed (): void {
+		// Most links have nothing left to do.
+	}
+
 	runCleanup (): void {
 		this.unsubscribe();
 	}
@@ -1142,6 +1147,18 @@ class StateClass<T> extends OwnerClass {
 			for (const link of queuedLinks) {
 				link.source = null;
 				link.releaseCleanup();
+			}
+		}
+
+		// Told only once every link is detached, so whatever a link does in response sees this state fully gone.
+		if (immediateLinks !== null) {
+			for (const link of immediateLinks) {
+				link.sourceDisposed();
+			}
+		}
+		if (queuedLinks !== null) {
+			for (const link of queuedLinks) {
+				link.sourceDisposed();
 			}
 		}
 	}

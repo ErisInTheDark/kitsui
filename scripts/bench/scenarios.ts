@@ -300,6 +300,79 @@ export const scenarios: Scenario[] = [
 			};
 		},
 	},
+	{
+		name: "model forwards",
+		description: `${MODEL_HOSTS} items whose quality forwards to the doodad they hold (half hold one), against a model with no contributors`,
+		create (kitsui) {
+			const { Fields, Owner } = kitsui;
+			interface ForwardItem { quality: number; held: { readonly $quality: KitsuiModule.State<number> } | null; readonly $held: KitsuiModule.State<ForwardItem["held"]> }
+			const Doodad = Fields.define(Owner, "BenchFwdDoodad", { state: { quality: 1 } });
+			const Plain = Fields.define(Owner, "BenchFwdPlain", { state: { quality: 1 } });
+			const Item = Fields.define(Owner, "BenchFwdItem", {
+				state: { quality: 1, held: null as ForwardItem["held"] },
+				derived: { score: { reads: ["quality"], get: (host: ForwardItem) => host.quality * 10 } },
+			});
+			let mod: KitsuiModule.Owner | null = null;
+			let plain: InstanceType<typeof Plain>[] = [];
+			let held: InstanceType<typeof Item>[] = [];
+			let unheld: InstanceType<typeof Item>[] = [];
+			let doodads: InstanceType<typeof Doodad>[] = [];
+			let spares: InstanceType<typeof Doodad>[] = [];
+			let sink = 0;
+			return {
+				build () {
+					mod = Owner();
+					Item.forward.quality(mod, item => item.$held, (_item, doodad) => doodad?.$quality);
+					plain = Array.from({ length: MODEL_HOSTS / 2 }, () => new Plain());
+					doodads = Array.from({ length: MODEL_HOSTS / 2 }, () => new Doodad());
+					spares = Array.from({ length: MODEL_HOSTS / 2 }, () => new Doodad());
+					held = doodads.map(doodad => {
+						const item = new Item();
+						item.held = doodad;
+						return item;
+					});
+					unheld = Array.from({ length: MODEL_HOSTS / 2 }, () => new Item());
+				},
+				steps: {
+					"first read, picks": () => {
+						for (const host of held) sink += host.quality;
+						for (const host of unheld) sink += host.quality;
+					},
+					"read, no contributors": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of plain) sink += host.quality;
+						}
+					},
+					"read, nothing picked": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of unheld) sink += host.quality;
+						}
+					},
+					"read, picked": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of held) sink += host.quality;
+						}
+					},
+					"write through": () => {
+						for (const host of held) host.quality++;
+					},
+					"swap pick, read derived": () => {
+						held.forEach((host, index) => {
+							host.held = host.held === doodads[index] ? spares[index] : doodads[index];
+							sink += host.score;
+						});
+					},
+				},
+				dispose () {
+					for (const host of [...plain, ...held, ...unheld, ...doodads, ...spares]) host.dispose();
+					plain = held = unheld = doodads = spares = [];
+					mod?.dispose();
+					mod = null;
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	},
 ];
 
 function composeRegistration (useLock: boolean): Scenario {

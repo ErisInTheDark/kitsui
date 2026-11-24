@@ -1,308 +1,51 @@
 import { assertIdentifier, buildModel, type LayoutDerived } from "./field-accessors";
-import { attachLink, CleanupLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
+import { type ForwardAdder, type ForwardChain, type ForwardEntry, FieldForwards, FORWARDS_SLOT } from "./field-forwards";
+import { type AnyState, type Binding, type Bound, type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
+import { isOwner, State, type Owner, type StateLink } from "./State";
 
 const BITS_PER_WORD = 22;
 const ALL_DIRTY = (1 << BITS_PER_WORD) - 1;
 const GENERATION_STEP = 1 << BITS_PER_WORD;
 const GENERATION_MASK = 0xff << BITS_PER_WORD;
 
-type FieldHost = Record<string, unknown>;
-type AnyState = State.Readonly<unknown>;
 type InputMapper = (host: unknown, value: unknown, input?: unknown) => unknown;
-type InputSelector = (host: unknown) => AnyState | readonly AnyState[];
-/** A watched input, or a `$x` of the host itself, which the host's own setters already dirty through a mask edge. */
-type Bound = InputRecord | AnyState;
-type Binding = Bound | readonly Bound[];
-
-/** Pairs of dirty word slot and the mask an input change ORs into it: the derived and its own-class consumers. Refilled by rebuild. */
-type DirtyTarget = (string | number)[];
 
 /** Which host and key a `$x` state reads through. Registered by LazyState. */
 const hostFields = new WeakMap<object, { readonly host: object; readonly key: string }>();
 
-function stateOf (bound: Bound): AnyState {
-	return bound instanceof InputRecord ? bound.hub.state : bound;
-}
-
-function boundValue (bound: Bound): unknown {
-	return stateOf(bound).value;
-}
-
-function sameStates (binding: Binding, selected: AnyState | readonly AnyState[]): boolean {
-	if (!Array.isArray(selected)) {
-		return !Array.isArray(binding) && stateOf(binding as Bound) === selected;
-	}
-	if (!Array.isArray(binding) || binding.length !== selected.length) {
-		return false;
-	}
-	for (let index = 0; index < selected.length; index++) {
-		if (stateOf(binding[index]) !== selected[index]) {
-			return false;
-		}
-	}
-	return true;
-}
-
 /** One composed mapper, and the input states it watches for each host that has computed with it. */
-class ComposeEntry {
-	readonly bindings = new WeakMap<object, Binding>();
-	// Weak both ways: an input state owned by a host, like its own inventory, must not be pinned by the mod that read it.
-	private readonly hubs = new WeakMap<AnyState, InputHub>();
-	private hubRefs: WeakRef<InputHub>[] = [];
-	private compactAt = 64;
-
+class ComposeEntry extends InputEntry {
 	/** Keys of the host itself that inputs have selected as `$x`. Discovered on bind; rebuild turns them into mask edges. */
 	readonly ownReads = new Set<string>();
 
-	constructor (readonly key: string, readonly mapper: InputMapper, readonly input: InputSelector | null, private readonly fields: ClassFields) { }
-
-	/** Selects again on every compute, so an input reached through a replaced object follows it; unchanged states keep their links. */
-	value (host: FieldHost): unknown {
-		const selected = this.input!(host);
-		const previous = this.bindings.get(host);
-		const binding = previous !== undefined && sameStates(previous, selected) ? previous : this.bind(host, selected, previous);
-		if (!Array.isArray(binding)) {
-			return boundValue(binding as Bound);
-		}
-
-		const values = new Array<unknown>(binding.length);
-		for (let index = 0; index < binding.length; index++) {
-			values[index] = boundValue(binding[index]);
-		}
-		return values;
+	constructor (key: string, readonly mapper: InputMapper, input: InputSelector | null, private readonly fields: ClassFields) {
+		super(key, input, `compose.${key}`);
 	}
 
-	private bind (host: FieldHost, selected: AnyState | readonly AnyState[], previous: Binding | undefined): Binding {
-		if (!isOwner(host)) {
-			throw new TypeError(`compose.${this.key}: a host with inputs must be an Owner.`);
-		}
-
-		const target = dirtyTarget(host, this.key);
+	protected override bind (host: FieldHost, selected: AnyState | readonly AnyState[], previous: Binding | undefined): Binding {
 		const before = this.ownReads.size;
-		const old: readonly Bound[] = previous === undefined ? [] : Array.isArray(previous) ? previous : [previous as Bound];
-		const kept = new Set<Bound>();
-		const pick = (state: AnyState): Bound => {
-			const reused = old.find(bound => stateOf(bound) === state);
-			if (reused !== undefined) {
-				kept.add(reused);
-				return reused;
-			}
-			return this.bound(host, state, target);
-		};
-		const binding: Binding = Array.isArray(selected) ? (selected as readonly AnyState[]).map(pick) : pick(selected as AnyState);
-		for (const bound of old) {
-			if (!kept.has(bound) && bound instanceof InputRecord) {
-				bound.detach();
-			}
-		}
-		this.bindings.set(host, binding);
+		const binding = super.bind(host, selected, previous);
 		if (this.ownReads.size !== before) {
 			rebuild(this.fields);
 		}
 		return binding;
 	}
 
-	private bound (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): Bound {
-		if (!isOwner(state) || !("value" in state)) {
-			throw new TypeError(`compose.${this.key}: an input must select states.`);
-		}
-
+	protected override bound (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): Bound {
 		const field = hostFields.get(state);
 		if (field?.host === host) {
 			this.ownReads.add(field.key);
 			return state;
 		}
-		return this.record(host, state, target);
+		return super.bound(host, state, target);
 	}
 
-	private record (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): InputRecord {
-		let hub = this.hubs.get(state);
-		if (!hub || hub.source === null) {
-			this.hubs.set(state, hub = new InputHub(state));
-			this.hubRefs.push(new WeakRef(hub));
-			if (this.hubRefs.length >= this.compactAt) {
-				this.hubRefs = this.hubRefs.filter(ref => (ref.deref()?.source ?? null) !== null);
-				this.compactAt = Math.max(64, this.hubRefs.length * 2);
-			}
-		}
-
-		const record = new InputRecord(this, hub, host, target);
-		linkCleanup(host, new HostRelease(record));
-		return record;
+	protected override targetOf (host: FieldHost & Owner): DirtyTarget {
+		return dirtyTarget(host, this.key);
 	}
 
-	dispose (): void {
-		for (const ref of this.hubRefs) {
-			ref.deref()?.unsubscribe();
-		}
-		this.hubRefs = [];
-	}
-}
-
-/**
- * The one link an entry keeps on each input state, however many hosts read it. Hosts are held weakly, so ones nobody releases,
- * like previews, aren't pinned by long-lived inputs; their records leave on the next change or are swept as new ones arrive.
- */
-class InputHub extends StateLink<unknown> {
-	head: InputRecord | null = null;
-	sweep: InputRecord | null = null;
-	private running = false;
-
-	constructor (readonly state: AnyState) {
-		super(true);
-		if (!state.disposed) {
-			attachLink(state as State<unknown>, this);
-		}
-	}
-
-	add (record: InputRecord): void {
-		const next = this.head;
-		record.next = next;
-		if (next !== null) {
-			next.previous = record;
-		}
-		this.head = record;
-
-		// Two checks per add keeps dead records below the live count without a finalizer.
-		for (let index = 0; index < 2; index++) {
-			const candidate: InputRecord | null = this.sweep ?? this.head;
-			if (candidate === null) {
-				break;
-			}
-			this.sweep = candidate.next;
-			if (candidate.host.deref() === undefined) {
-				candidate.remove();
-			}
-		}
-	}
-
-	notify (): void {
-		// A host whose consumers read back into this input would otherwise loop.
-		if (this.running) {
-			return;
-		}
-
-		this.running = true;
-		try {
-			let record = this.head;
-			while (record !== null) {
-				const next = record.next;
-				const host = record.host.deref();
-				if (host === undefined) {
-					record.remove();
-				} else {
-					changed(host, record.target, record.entry.key);
-				}
-				record = next;
-			}
-		} finally {
-			this.running = false;
-		}
-	}
-
-	invalidate (): void {
-		this.notify();
-	}
-
-	get lazy (): boolean {
-		return true;
-	}
-}
-
-/**
- * Makes a `state` field that reads through another state act as written whenever that state changes:
- * the host's consumers of the field dirty and its `$x` hears, as from the field's own setter.
- */
-class FieldForward extends StateLink<unknown> {
-	private running = false;
-
-	constructor (private readonly host: FieldHost, private readonly key: string, private readonly target: DirtyTarget) {
-		super(true);
-	}
-
-	notify (): void {
-		this.invalidate();
-	}
-
-	get lazy (): boolean {
-		return true;
-	}
-
-	invalidate (): void {
-		// A forward selecting a state that leads back to this field would otherwise loop.
-		if (this.running) {
-			return;
-		}
-
-		this.running = true;
-		try {
-			changed(this.host, this.target, this.key);
-		} finally {
-			this.running = false;
-		}
-	}
-}
-
-class InputRecord {
-	previous: InputRecord | null = null;
-	next: InputRecord | null = null;
-	attached = true;
-	readonly host: WeakRef<FieldHost>;
-
-	constructor (readonly entry: ComposeEntry, readonly hub: InputHub, host: FieldHost, readonly target: DirtyTarget) {
-		this.host = new WeakRef(host);
-		hub.add(this);
-	}
-
-	/** Leaves the hub, and the hub leaves its state once nobody is left. Its HostRelease stays on the host as a no-op until release. */
-	detach (): void {
-		this.remove();
-		if (this.hub.head === null) {
-			this.hub.unsubscribe();
-		}
-	}
-
-	remove (): void {
-		if (!this.attached) {
-			return;
-		}
-
-		this.attached = false;
-		const hub = this.hub;
-		if (hub.sweep === this) {
-			hub.sweep = this.next;
-		}
-		if (this.previous !== null) {
-			this.previous.next = this.next;
-		} else {
-			hub.head = this.next;
-		}
-		if (this.next !== null) {
-			this.next.previous = this.previous;
-		}
-		this.previous = this.next = null;
-	}
-}
-
-/** Registered on the host, which holds it. Nothing points from the record back here, so the record's hold on the host stays weak. */
-class HostRelease extends CleanupLink {
-	constructor (private readonly record: InputRecord) {
-		super();
-	}
-
-	runCleanup (): void {
-		const record = this.record;
-		if (!record.attached || record.hub.source === null) {
-			return;
-		}
-
-		record.detach();
-		const host = record.host.deref();
-		// A released host can be reused: it must rebind and recompute, not keep a value nothing watches anymore.
-		if (host !== undefined) {
-			record.entry.bindings.delete(host);
-			changed(host, record.target, record.entry.key);
-		}
+	dirtied (host: FieldHost, target: DirtyTarget): void {
+		changed(host, target, this.key);
 	}
 }
 
@@ -405,7 +148,10 @@ function targetWords (lineage: readonly ClassFields[], keys: ReadonlySet<string>
 export interface Table {
 	/** Unique within an inheritance chain; prefixes the class's slots. */
 	readonly name: string;
+	/** Plain and forward-section keys alike: each is a state, read from its own slot or through a forward. */
 	readonly state: readonly string[];
+	/** The keys of the declaration's forward section: states read through a forward, which `forward` contributors can't pick. */
+	readonly forwards: readonly string[];
 	/** Each derived with the state and derived of the lineage it reads unguarded. Order gives each its dirty bit. */
 	readonly derived: Readonly<Record<string, readonly string[]>>;
 	/**
@@ -417,7 +163,7 @@ export interface Table {
 	readonly volatile: readonly string[];
 }
 
-const EMPTY_TABLE: Table = { derived: {}, guards: {}, name: "", state: [], volatile: [] };
+const EMPTY_TABLE: Table = { derived: {}, forwards: [], guards: {}, name: "", state: [], volatile: [] };
 
 /**
  * One guard, by the path it reads. Rooted at a state or derived of the lineage, it is pushed like any read: a write reaching the root
@@ -437,16 +183,20 @@ function parseGuard (path: string): Guard {
 		: { root: null, deep: false };
 }
 
-/** What one class declared, and what mods have composed at that class. Everything on its prototype is rebuilt from these. */
+/** What one class declared, and what mods have composed and forwarded at that class. Everything on its prototype is rebuilt from these. */
 class ClassFields {
 	readonly children: ClassFields[] = [];
 	readonly entries = new Map<string, ComposeEntry[]>();
+	readonly forwards = new Map<string, ForwardEntry[]>();
 	readonly dirtyTargets = new Map<string, DirtyTarget>();
 	readonly derivedKeys: readonly string[];
 	readonly guards: ReadonlyMap<string, readonly Guard[]>;
 	/** For each key of the lineage, the derived a change to it dirties, itself included when derived. Refilled by rebuild. */
 	reach = new Map<string, ReadonlySet<string>>();
+	/** For each key, the forward contributors of the lineage in registration order. Refilled with the prototype's chain slots. */
+	forwardChains: ReadonlyMap<string, ForwardChain> = new Map();
 	compose: Record<string, unknown> | undefined;
+	forward: Record<string, ForwardAdder> | undefined;
 
 	constructor (readonly cls: Function, readonly parent: ClassFields | null, readonly table: Table) {
 		this.derivedKeys = Object.keys(table.derived);
@@ -600,6 +350,8 @@ function rebuild (fields: ClassFields): void {
 	prototype[AFFECTED_SLOT] = affected;
 	prototype[POLLED_SLOT] = pushless;
 
+	forwards.writeSlots(fields);
+
 	for (const [key, target] of fields.dirtyTargets) {
 		fillDirtyTarget(fields, key, target);
 	}
@@ -690,6 +442,21 @@ function addComposed (fields: ClassFields, owner: Owner, entry: ComposeEntry): v
 	});
 }
 
+const forwards = new FieldForwards({
+	changed,
+	dirtyTarget,
+	fieldsOf,
+	invalidate () {
+		// A forward changes what hosts read, like a compose, but `$x` observers must hear even when nothing has computed since the last bump.
+		bumpGeneration();
+		runtime.touchAll();
+	},
+	isOwnField (state, host, key) {
+		const field = hostFields.get(state);
+		return field?.host === host && field.key === key;
+	},
+});
+
 const locks = new Set<State.Readonly<boolean>>();
 /** Classes whose composes changed while locked. Rebuilt on unlock, or by the next compute, which must see them. */
 let pendingRebuild: Set<ClassFields> | null = null;
@@ -703,6 +470,7 @@ function isLocked (): boolean {
 	return false;
 }
 
+/** A compose changed what a class's hosts compute: rebuilds now, or at unlock, then bumps the generation of cached reads. */
 function composeChanged (fields: ClassFields): void {
 	if (isLocked()) {
 		(pendingRebuild ??= new Set()).add(fields);
@@ -756,6 +524,7 @@ function register (cls: Function, table: Table): void {
 	const prototype = cls.prototype as object;
 	if (!(LAZY_SLOT in prototype)) {
 		(prototype as FieldHost)[LAZY_SLOT] = null;
+		(prototype as FieldHost)[FORWARDS_SLOT] = null;
 	}
 
 	const parent = parentFields(cls) ?? null;
@@ -766,6 +535,12 @@ function register (cls: Function, table: Table): void {
 			configurable: true,
 			get (this: Function) {
 				return composeOf(this);
+			},
+		});
+		Object.defineProperty(cls, "forward", {
+			configurable: true,
+			get (this: Function) {
+				return forwards.adders(fieldsOf(this)!);
 			},
 		});
 	}
@@ -854,8 +629,19 @@ export const runtime = {
 		if (!(state instanceof State)) {
 			throw new TypeError(`Fields.define: the forward field "${key}" must select a state.`);
 		}
-		forwardField(host, key, state);
+		if (!isOwner(host)) {
+			throw new TypeError(`Fields.define: the host of the forward field "${key}" must be an Owner.`);
+		}
+		forwards.bind(host as FieldHost & Owner, key, state as State<unknown>);
 		return state as State<unknown>;
+	},
+	/** What a plain state field reads while its class has forward contributors for it. */
+	forwardRead (host: object, key: string, chain: unknown, own: unknown): unknown {
+		return forwards.read(host as FieldHost, key, chain as ForwardChain, own);
+	},
+	/** Writes a plain state field through its pick, if it has one; says whether it did. */
+	forwardWrite (host: object, key: string, chain: unknown, value: unknown): boolean {
+		return forwards.write(host as FieldHost, key, chain as ForwardChain, value);
 	},
 	enter (): void {
 		if (pendingRebuild !== null) {
@@ -877,18 +663,6 @@ export const runtime = {
 		return value;
 	},
 };
-
-function forwardField (host: object, key: string, state: State.Readonly<unknown>): void {
-	if (!isOwner(host)) {
-		throw new TypeError(`Fields.forward: the host of "${key}" must be an Owner.`);
-	}
-	if (!fieldsOf(host.constructor)?.lineage().some(each => each.table.state.includes(key))) {
-		throw new Error(`Fields.forward: "${key}" isn't a state of ${host.constructor.name}.`);
-	}
-
-	const target = host as FieldHost & Owner;
-	(state as State<unknown>)._link(target, new FieldForward(target, key, dirtyTarget(target, key)));
-}
 
 /** Forces the closure accessors, as under a Content-Security-Policy that refuses code generation. For tests. @internal */
 export const accessorMode = { closures: false };
@@ -935,6 +709,7 @@ function define (Base: abstract new (...args: never[]) => object, name: string, 
 	const cls = buildModel(Base, { derived: layoutDerived, forward, name, state }, runtime, accessorMode.closures || undefined);
 	register(cls, {
 		derived: Object.fromEntries(Object.entries(derived).map(([key, entry]) => [key, entry.reads ?? []])),
+		forwards: Object.keys(forward),
 		guards,
 		name,
 		state: [...Object.keys(state), ...Object.keys(forward)],
@@ -975,6 +750,7 @@ function define (Base: abstract new (...args: never[]) => object, name: string, 
  *
  * Plugins wrap derived values through the class's `compose`, owned so they unload cleanly. Use compose for values that are state, read by
  * formulas, stats or UI; use an `Emitter`'s `reduce` or `first` for decisions made from one call's arguments, like the damage of one hit.
+ * A plugin can also make a state field read and write through another state, per host, with the class's `forward`.
  *
  * Accessors are generated code, as fast as hand-written ones. Where code generation is refused, as under a Content-Security-Policy
  * without `unsafe-eval`, they're built from closures instead: the same behaviour, slower once many classes share them.
@@ -1001,11 +777,16 @@ export const Fields = {
 	 */
 	define: define as <BASE extends abstract new (...args: never[]) => object, DECLARATION extends Fields.Declaration> (Base: BASE, name: string, declaration: DECLARATION) => Fields.Model<BASE, DECLARATION>,
 	/**
-	 * Declares that the `state` field `host[key]` reads through `state`, such as a forward: whenever that state changes, the host's
-	 * consumers of the field dirty and its `$x` hears, exactly as from the field's setter. Lasts until the host releases or disposes.
-	 * Forward fields declared in `define` do this themselves.
+	 * Whether a class's `forward` contributor currently picks a State for `host[key]`, so a saver can skip the field. Exact on every call.
+	 * Fields of a declaration's `forward` section always read through a state, and aren't counted.
+	 * @example
+	 * ```
+	 * if (!Fields.isForwarded(item, "quality")) save(item.quality);
+	 * ```
 	 */
-	forward: forwardField,
+	isForwarded (host: object, key: string): boolean {
+		return forwards.isForwarded(host, key);
+	},
 	/**
 	 * While `locked` is true, adding or removing composes only marks their class, and going false rebuilds each marked class once.
 	 * Wrap bursts of compose changes, like loading or unloading mods, in it. Reads stay exact: a derived computing while
@@ -1058,11 +839,27 @@ export namespace Fields {
 	/** The fields a declaration gives each instance, with a `$x` State for each. */
 	export type Instance<DECLARATION extends Declaration> = StateFields<Section<DECLARATION, "state">> & DerivedFields<Section<DECLARATION, "derived">> & ForwardFields<Section<DECLARATION, "forward">>;
 
-	/** The class {@link Fields.define} returns: `Base`, plus the declared fields and a `compose` for the derived ones. */
+	/**
+	 * The class {@link Fields.define} returns: `Base`, plus the declared fields, a `compose` for the derived ones and a `forward` for the state ones.
+	 */
 	export type Model<BASE extends abstract new (...args: never[]) => object, DECLARATION extends Declaration> = Omit<BASE, "prototype"> & {
 		new (...args: ConstructorParameters<BASE>): InstanceType<BASE> & Instance<DECLARATION>;
 		readonly prototype: InstanceType<BASE> & Instance<DECLARATION>;
 		readonly compose: Compose<Instance<DECLARATION>, keyof Section<DECLARATION, "derived"> & keyof Instance<DECLARATION>>;
+		/**
+		 * Makes a state field of every instance read and write through another state, chosen per host, the state-field sibling of `compose`.
+		 * Contributors run in registration order; the first whose `select` returns a live State wins, and `null`, `undefined` or a disposed
+		 * state pick nothing. With no pick, the field keeps its own value, which reads return again once the pick goes. A host's pick is
+		 * kept until its `input` states change, the host is released, the picked state is disposed, or contributors are added or removed;
+		 * `select` runs only then. Picks stay owned by whoever made them, and writing through a readonly one throws. Lasts until the owner
+		 * is disposed.
+		 *
+		 * ```ts
+		 * Item.forward.quality(mod, item => item.$heldDoodad, (item, doodad) => doodad?.$quality);
+		 * Item.forward.quality(mod, item => item.sharedQuality);
+		 * ```
+		 */
+		readonly forward: Forwards<Instance<DECLARATION>, keyof Section<DECLARATION, "state"> & keyof Instance<DECLARATION>>;
 	};
 
 	export interface Mismatch {
@@ -1107,4 +904,25 @@ export namespace Fields {
 
 	/** The static `compose` of a class, for the named derived members. */
 	export type Compose<HOST, KEYS extends keyof HOST> = { readonly [KEY in KEYS]: Composer<HOST, HOST[KEY]> };
+
+	/**
+	 * The State a forwarded field of `VALUE` reads and writes through: the same State type `$x` gives that field, so `null` stands in for `undefined`.
+	 */
+	export type Picked<VALUE> = State<Exclude<VALUE, undefined> | (undefined extends VALUE ? null : never)>;
+
+	/**
+	 * Makes a state field of `HOST` read and write through the State `select` picks for each host, as a forward does. With `input`, the
+	 * input states are watched per host and `select` runs again when they change. The first contributor to pick a live State wins.
+	 * @example
+	 * ```
+	 * Item.forward.quality(mod, item => item.$heldDoodad, (item, doodad) => doodad?.$quality);
+	 * ```
+	 */
+	export interface Forwarder<HOST, VALUE> {
+		(owner: Owner, select: (host: HOST) => Picked<VALUE> | null | undefined): void;
+		<const INPUT extends Input> (owner: Owner, input: (host: HOST) => INPUT, select: (host: HOST, input: InputValue<INPUT>) => Picked<VALUE> | null | undefined): void;
+	}
+
+	/** The static `forward` of a class, for the named state members. */
+	export type Forwards<HOST, KEYS extends keyof HOST> = { readonly [KEY in KEYS]: Forwarder<HOST, HOST[KEY]> };
 }

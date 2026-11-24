@@ -20,6 +20,8 @@ export interface AccessorRuntime {
 	of (host: object, key: string, writable: boolean): unknown;
 	onWrite (host: object, key: string): void;
 	bindForward (host: object, key: string, state: unknown): ForwardSlot;
+	forwardRead (host: object, key: string, chain: unknown, own: unknown): unknown;
+	forwardWrite (host: object, key: string, chain: unknown, value: unknown): boolean;
 }
 
 export interface ForwardSlot {
@@ -103,9 +105,11 @@ function generate (Base: Constructor, layout: Layout, runtime: AccessorRuntime):
 
 	for (const key of stateKeys) {
 		const slot = `${p}${key}`;
+		// The class's forward contributors for the key, or null while it has none.
+		const chain = `${p}w_${key}`;
 		const marks = Array.from({ length: words }, (_, word) => `this.${p}d${word} |= this.${p}m${word}_${key};`).join(" ");
-		members.push(`get ${key} () { return this.${slot}; }`);
-		members.push(`set ${key} (v) { if (this.${slot} !== v) { this.${slot} = v; ${marks} const t = this.${p}t_${key}; if (t !== null) F.dirty(this, t); if (this._$lazy !== null || F.observing !== 0) F.onWrite(this, "${key}"); } }`);
+		members.push(`get ${key} () { const c = this.${chain}; return c === null ? this.${slot} : F.forwardRead(this, "${key}", c, this.${slot}); }`);
+		members.push(`set ${key} (v) { const c = this.${chain}; if (c !== null && F.forwardWrite(this, "${key}", c, v)) return; if (this.${slot} !== v) { this.${slot} = v; ${marks} const t = this.${p}t_${key}; if (t !== null) F.dirty(this, t); if (this._$lazy !== null || F.observing !== 0) F.onWrite(this, "${key}"); } }`);
 		members.push(`get $${key} () { return F.of(this, "${key}", true); }`);
 	}
 
@@ -187,12 +191,18 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 		const slot = `${p}${key}`;
 		const masks = wordSlots.map((wordSlot, word) => [wordSlot, `${p}m${word}_${key}`] as const);
 		const targetSlot = `${p}t_${key}`;
+		const chainSlot = `${p}w_${key}`;
 		Object.defineProperty(prototype, key, {
 			configurable: true,
 			get (this: Host) {
-				return this[slot];
+				const chain = this[chainSlot];
+				return chain === null ? this[slot] : F.forwardRead(this, key, chain, this[slot]);
 			},
 			set (this: Host, value: unknown) {
+				const chain = this[chainSlot];
+				if (chain !== null && F.forwardWrite(this, key, chain, value)) {
+					return;
+				}
 				if (this[slot] === value) {
 					return;
 				}

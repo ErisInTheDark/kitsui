@@ -65,7 +65,8 @@ async function buildOutputs (tree: WorkbenchArcTree, outputDirectory: string, is
 		platform: "browser",
 		plugins: [arcSourcePlugin(tree)],
 		sourcemap: "linked",
-		target: "es2020",
+		// Native class fields: lowering them wraps every field of every allocation in a defineProperty helper.
+		target: "es2022",
 		write: false,
 	};
 
