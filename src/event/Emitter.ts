@@ -1,6 +1,6 @@
 import { CleanupLink, isOwner, linkCleanup, type Owner, type State } from "../state/State";
 import { cachedView, defineVerb, hasVerb, limitVerb, nextVerb, offVerb, onceVerb, onVerb, ownedOnceVerb, ownedOnVerb, targetOf, until, whenVerb, type View, type ViewConstructor } from "./SubscribeVerbs";
-import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, resolveHandlers, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type InstanceLists, type Subscription } from "./Subscriptions";
+import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, resolveHandlers, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type HostFilter, type InstanceLists, type Subscription } from "./Subscriptions";
 
 type ArgsOf<F> = F extends (...args: infer A) => unknown ? A : never;
 type ReturnOf<F> = F extends (...args: never[]) => infer R ? R : never;
@@ -10,6 +10,7 @@ type UndefinedFromVoid<V> = V extends void ? undefined : V;
 // Each verb below is a method-shorthand indexed type: its parameters stay bivariant, so an emitter redeclared down a class
 // hierarchy with polymorphic `this` remains assignable to its base. `this: object` rejects calling a verb method detached from its view.
 type OnMethod<H, F, R> = { on (this: object, owner: Owner | null, handler: Emitter.HandlerInput<H, F>, priority?: number): R }["on"];
+type ClassOnMethod<H, F> = { on (this: object, owner: Owner | null, handler: Emitter.HandlerInput<H, F>, priority?: number, filter?: Emitter.HostFilter<H>): void }["on"];
 type OwnedOnMethod<H, F, R> = { on (this: object, handler: Emitter.HandlerInput<H, F>, priority?: number): R }["on"];
 type UntilOnMethod<H, F> = {
 	on (this: object, handler: Emitter.HandlerInput<H, F>, priority?: number): H;
@@ -227,7 +228,7 @@ export class Emitter<out H, out E> {
 		return this.eventHost;
 	}
 
-	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean): void {
+	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean, filter: HostFilter | null): void {
 		if (this.closedValue) {
 			warn({ event: cell.name, host: this.eventHost, kind: "closed-subscribe" });
 			return;
@@ -244,7 +245,7 @@ export class Emitter<out H, out E> {
 			}
 		}
 
-		subscribe(list, this.cellLimits?.get(cell), owner, handler, priority, once, this.eventHost);
+		subscribe(list, this.cellLimits?.get(cell), owner, handler, priority, once, this.eventHost, filter);
 	}
 
 	private unsubscribeCell (cell: EventCell, handler: HandlerInput, priority = 0): void {
@@ -259,7 +260,7 @@ export class Emitter<out H, out E> {
 		if (handler !== undefined) {
 			return findInstanceList(this.instanceLists, cell)?.find(handler, priority) !== undefined;
 		}
-		return !this.closedValue && anyHandler(resolveHandlers(this.classInfo, this.instanceLists, cell));
+		return !this.closedValue && anyHandler(resolveHandlers(this.classInfo, this.instanceLists, cell), this.eventHost);
 	}
 
 	private nextValue (received: readonly unknown[]): unknown {
@@ -273,6 +274,9 @@ export namespace Emitter {
 
 	/** A handler, or a state holding one, which follows it and fires nothing while it holds `null`. */
 	export type HandlerInput<H, F> = Handler<H, F> | State.Readonly<Handler<H, F> | null | undefined>;
+
+	/** Which emitting hosts a class-level subscription fires for. Runs on every emit it is reached in, before the handler. */
+	export type HostFilter<H> = (host: H) => boolean;
 
 	export type On<H, E> = { [K in keyof E]-?: OnMethod<H, E[K], H> };
 	export type Off<H, E> = { [K in keyof E]-?: OffMethod<H, E[K], H> };
@@ -298,18 +302,25 @@ export namespace Emitter {
 	/** Class-level subscribing verbs, returned by {@link Emitter.of}. */
 	export interface ClassLevel<out H, out E> {
 		/**
-		 * `on.x(owner, handler, priority?)`: observes every instance of this class and its subclasses. `null` lives as long as the class.
+		 * `on.x(owner, handler, priority?, filter?)`: observes every instance of this class and its subclasses. `null` lives as long as the class.
 		 * At equal priority, observers of a subclass run before observers of its parent.
+		 *
+		 * `filter` limits it to the instances it accepts: it is skipped for the rest, keeping its place in the order, and their `has.x()`
+		 * doesn't count it. Subscribing the same handler and priority again replaces the filter, as it replaces the owner.
+		 * @example
+		 * ```
+		 * Emitter.of(Doodad).on.decayed(mod, handler, 0, doodad => doodad.type === DoodadType.Torch);
+		 * ```
 		 */
-		readonly on: { [K in keyof E]-?: OnMethod<H, E[K], void> };
-		/** Like `on`, consumed by the first emit it fires in, from any instance. */
-		readonly once: { [K in keyof E]-?: OnMethod<H, E[K], void> };
+		readonly on: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
+		/** Like `on`, consumed by the first emit it fires in, from any instance its filter accepts. */
+		readonly once: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
 		/**
-		 * `self.x(owner, handler, priority?)`: the class's own behaviour for this event, for every instance of it and its subclasses, like
+		 * `self.x(owner, handler, priority?, filter?)`: the class's own behaviour for this event, for every instance of it and its subclasses, like
 		 * a method. At equal priority it runs after observers, parent class first, so a subclass's behaviour extends its parent's as an
-		 * override calling `super` would. Ends with `owner`; `null` lives as long as the class.
+		 * override calling `super` would. Ends with `owner`; `null` lives as long as the class. `filter` limits it as it does for `on`.
 		 */
-		readonly self: { [K in keyof E]-?: OnMethod<H, E[K], void> };
+		readonly self: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
 		/** `off.x(handler, priority?)`: removes an `on` or `once` subscription made at this class. */
 		readonly off: { [K in keyof E]-?: OffMethod<H, E[K], void> };
 		/** `has.x()`: whether any class-level handler applies here. `has.x(handler, priority?)`: whether `on` or `once` holds it at this class. */
@@ -416,8 +427,8 @@ class ClassEmitter {
 		return this.verbView(limitVerb);
 	}
 
-	private subscribeSelf (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined): void {
-		subscribe(this.classInfo.selfList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, false, this.cls);
+	private subscribeSelf (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, filter: HostFilter | null): void {
+		subscribe(this.classInfo.selfList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, false, this.cls, filter);
 	}
 
 	private eventsClosed (): boolean {
@@ -428,8 +439,8 @@ class ClassEmitter {
 		return null;
 	}
 
-	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean): void {
-		subscribe(this.classInfo.classList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, once, this.cls);
+	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean, filter: HostFilter | null): void {
+		subscribe(this.classInfo.classList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, once, this.cls, filter);
 	}
 
 	private unsubscribeCell (cell: EventCell, handler: HandlerInput, priority = 0): void {
@@ -444,7 +455,8 @@ class ClassEmitter {
 		if (handler !== undefined) {
 			return this.classInfo.classList(cell).find(handler, priority) !== undefined;
 		}
-		return anyHandler(this.classInfo.handlers(cell));
+		// No host to filter for: a filtered handler may apply here.
+		return this.classInfo.handlers(cell).some(record => record.handler !== null);
 	}
 
 	private nextValue (received: readonly unknown[]): unknown {
@@ -453,8 +465,8 @@ class ClassEmitter {
 }
 
 const classSelfVerb = defineVerb<ClassEmitter>(cell => ({
-	value (this: View<ClassEmitter>, owner: unknown, handler: HandlerInput, priority?: number) {
-		targetOf(this)["subscribeSelf"](cell, owner, handler, priority);
+	value (this: View<ClassEmitter>, owner: unknown, handler: HandlerInput, priority?: number, filter?: HostFilter) {
+		targetOf(this)["subscribeSelf"](cell, owner, handler, priority, filter ?? null);
 	},
 }));
 
@@ -469,7 +481,7 @@ const emitVerb = defineVerb<AnyEmitter>(cell => ({
 		const handlers = emitter["snapshotCell"](cell);
 		for (let index = 0; index < handlers.length; index++) {
 			const record = handlers[index];
-			const handler = record.take();
+			const handler = record.take(host);
 			if (handler !== null) {
 				handler(host, ...args);
 			}
@@ -487,7 +499,7 @@ const firstVerb = defineVerb<AnyEmitter>(cell => ({
 		let result: unknown;
 		for (let index = 0; index < handlers.length; index++) {
 			const record = handlers[index];
-			const handler = record.take();
+			const handler = record.take(host);
 			if (handler !== null) {
 				const value = handler(host, ...args);
 				result ??= value;
@@ -506,7 +518,7 @@ const reduceVerb = defineVerb<AnyEmitter>(cell => ({
 		let current = value;
 		for (let index = 0; index < handlers.length; index++) {
 			const record = handlers[index];
-			const handler = record.take();
+			const handler = record.take(host);
 			if (handler !== null) {
 				current = handler(host, current, ...args) as never;
 			}
@@ -521,7 +533,7 @@ const collectVerb = defineVerb<AnyEmitter>(cell => ({
 		const host = targetOf(this)["eventHost"];
 		const results: unknown[] = [];
 		for (const record of snapshotOf(this, cell)) {
-			const handler = record.take();
+			const handler = record.take(host);
 			if (handler !== null) {
 				results.push(handler(host, ...args));
 			}
@@ -536,7 +548,7 @@ const asyncVerb = defineVerb<AnyEmitter>(cell => ({
 		const host = targetOf(this)["eventHost"];
 		const results: unknown[] = [];
 		for (const record of snapshotOf(this, cell)) {
-			const handler = record.take();
+			const handler = record.take(host);
 			if (handler !== null) {
 				results.push(await handler(host, ...args));
 			}
@@ -551,7 +563,7 @@ const parallelVerb = defineVerb<AnyEmitter>(cell => ({
 		const host = targetOf(this)["eventHost"];
 		const results: unknown[] = [];
 		for (const record of snapshotOf(this, cell)) {
-			const handler = record.take();
+			const handler = record.take(host);
 			if (handler !== null) {
 				results.push(handler(host, ...args));
 			}

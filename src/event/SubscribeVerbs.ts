@@ -1,6 +1,6 @@
 import { isOwner, Owner, State } from "../state/State";
 import type { Emitter } from "./Emitter";
-import { cellFor, warn, type EventCell, type HandlerInput, type StoredHandler } from "./Subscriptions";
+import { cellFor, warn, type EventCell, type HandlerInput, type HostFilter, type StoredHandler } from "./Subscriptions";
 
 const TARGET = Symbol("event verb target");
 
@@ -64,7 +64,8 @@ interface Scope {
 	eventsClosed (): boolean;
 	/** The owner `owned` verbs subscribe with. */
 	eventOwner (): unknown;
-	subscribeCell (cell: EventCell, owner: unknown, handler: HandlerInput, priority: number | undefined, once: boolean): void;
+	/** `filter` limits a class-level subscription to the emitting hosts it accepts; other scopes only ever pass `null`. */
+	subscribeCell (cell: EventCell, owner: unknown, handler: HandlerInput, priority: number | undefined, once: boolean, filter: HostFilter | null): void;
 	unsubscribeCell (cell: EventCell, handler: HandlerInput, priority: number | undefined): void;
 	setCellLimit (cell: EventCell, max: number): void;
 	/** Whether anything would fire, or with a handler, whether this scope holds that subscription. */
@@ -81,9 +82,9 @@ function scopeOf (view: View<EventScope>): Scope {
 }
 
 const defineOnVerb = (once: boolean): ViewConstructor<EventScope> => defineVerb<EventScope>(cell => ({
-	value (this: View<EventScope>, owner: unknown, handler: HandlerInput, priority?: number) {
+	value (this: View<EventScope>, owner: unknown, handler: HandlerInput, priority?: number, filter?: HostFilter) {
 		const scope = scopeOf(this);
-		scope.subscribeCell(cell, owner, handler, priority, once);
+		scope.subscribeCell(cell, owner, handler, priority, once, filter ?? null);
 		return scope.eventHost;
 	},
 }));
@@ -102,7 +103,7 @@ export const offVerb = defineVerb<EventScope>(cell => ({
 const defineOwnedOnVerb = (once: boolean): ViewConstructor<EventScope> => defineVerb<EventScope>(cell => ({
 	value (this: View<EventScope>, handler: HandlerInput, priority?: number) {
 		const scope = scopeOf(this);
-		scope.subscribeCell(cell, scope.eventOwner(), handler, priority, once);
+		scope.subscribeCell(cell, scope.eventOwner(), handler, priority, once, null);
 		return scope.eventHost;
 	},
 }));
@@ -132,7 +133,7 @@ export const nextVerb = defineVerb<EventScope>(cell => ({
 
 			// Owned by the host when it's an owner, so a host that goes away takes the waiting subscription with it.
 			const owner = scope.eventOwner();
-			scope.subscribeCell(cell, isOwner(owner) ? owner : null, handler, priority, true);
+			scope.subscribeCell(cell, isOwner(owner) ? owner : null, handler, priority, true, null);
 			signal?.addEventListener("abort", onAbort, { once: true });
 		});
 	},
@@ -172,7 +173,7 @@ class EventTrigger implements Emitter.EventTrigger {
 	}
 
 	attach (lifetime: Owner, end: StoredHandler): void {
-		this.scope.subscribeCell(this.cell, lifetime, end, 0, false);
+		this.scope.subscribeCell(this.cell, lifetime, end, 0, false, null);
 	}
 }
 
@@ -231,7 +232,7 @@ export class UntilSubscriber {
 			this.lifetime.dispose();
 		}
 
-		scope.subscribeCell(cell, owner === null || owner === undefined || closed ? this.lifetime : this.scopeTo(owner), handler, priority, once);
+		scope.subscribeCell(cell, owner === null || owner === undefined || closed ? this.lifetime : this.scopeTo(owner), handler, priority, once, null);
 		return scope.eventHost;
 	}
 

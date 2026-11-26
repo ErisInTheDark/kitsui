@@ -7,6 +7,9 @@ export type StoredHandler = (subject: unknown, ...args: never[]) => unknown;
 /** What a subscription is made with: a handler, or a state holding one, which `null` turns off. */
 export type HandlerInput = StoredHandler | State.Readonly<StoredHandler | null | undefined>;
 
+/** Decides whether a class-level subscription fires for one emitting host. */
+export type HostFilter = (host: unknown) => boolean;
+
 type EventWarning = Emitter.Warning;
 
 /** How many subscriptions an event can have before the `possible-leak` warning, unless a `limit` says otherwise. */
@@ -89,6 +92,8 @@ export class Subscription extends CleanupLink {
 	readonly sequence = nextSequence++;
 	/** What fires now; `null` while a handler state holds none. */
 	handler: StoredHandler | null;
+	/** Which emitting hosts this fires for; `null` for every one. */
+	filter: HostFilter | null = null;
 	private consumed = false;
 	private source: HandlerSource | null = null;
 
@@ -102,14 +107,22 @@ export class Subscription extends CleanupLink {
 		this.handler = typeof key === "function" ? key : null;
 	}
 
+	/** Whether this would fire for `host` now. */
+	firesFor (host: unknown): boolean {
+		return this.handler !== null && (this.filter === null || this.filter(host));
+	}
+
 	/**
-	 * The handler to fire now, or `null` if this mustn't fire. A once subscription is consumed before its handler runs, so a reentrant
+	 * The handler to fire for `host` now, or `null` if this mustn't fire. A once subscription is consumed before its handler runs, so a reentrant
 	 * emit, or an outer emit still walking its snapshot, cannot fire it again and a throwing handler cannot keep it.
-	 * One whose handler state holds nothing is skipped, and a once one stays for when it holds a handler again.
+	 * One whose handler state holds nothing, or whose filter rejects the host, is skipped, and a once one stays for a later emit.
 	 */
-	take (): StoredHandler | null {
+	take (host: unknown): StoredHandler | null {
 		const handler = this.handler;
-		if (handler === null || !this.once) {
+		if (handler === null || this.filter !== null && !this.filter(host)) {
+			return null;
+		}
+		if (!this.once) {
 			return handler;
 		}
 
@@ -122,9 +135,10 @@ export class Subscription extends CleanupLink {
 		return handler;
 	}
 
-	/** Links this to `owner`, and to its handler state, replacing earlier links. */
-	bind (owner: Owner | null, once: boolean): void {
+	/** Links this to `owner`, and to its handler state, replacing earlier links and filter. */
+	bind (owner: Owner | null, once: boolean, filter: HostFilter | null): void {
 		this.once = once;
+		this.filter = filter;
 		this.releaseCleanup();
 		this.source?.unsubscribe();
 		this.source = null;
@@ -171,16 +185,16 @@ export abstract class SubscriptionList {
 	protected abstract changed (): void;
 
 	/** @returns the new record count, so the caller can apply its subscription limit. */
-	add (owner: Owner | null, key: HandlerInput, priority: number, once: boolean): number {
+	add (owner: Owner | null, key: HandlerInput, priority: number, once: boolean, filter: HostFilter | null): number {
 		const existing = this.find(key, priority);
 		if (existing !== undefined) {
-			existing.bind(owner, once);
+			existing.bind(owner, once, filter);
 			return this.records.length;
 		}
 
 		const record = new Subscription(this, key, priority, once);
 		this.records = [...this.records, record];
-		record.bind(owner, once);
+		record.bind(owner, once, filter);
 		this.changed();
 		return this.records.length;
 	}
@@ -215,22 +229,25 @@ export abstract class SubscriptionList {
  * Adds a subscription, warning once the list passes its limit.
  * @param limit The event's own limit, if it set one.
  */
-export function subscribe (list: SubscriptionList, limit: number | undefined, owner: Owner | null, key: HandlerInput, priority = 0, once: boolean, host: unknown): void {
+export function subscribe (list: SubscriptionList, limit: number | undefined, owner: Owner | null, key: HandlerInput, priority = 0, once: boolean, host: unknown, filter: HostFilter | null = null): void {
 	if (typeof priority !== "number") {
 		throw new TypeError(`Invalid event priority ${String(priority)}`);
 	}
+	if (filter !== null && typeof filter !== "function") {
+		throw new TypeError("An event subscription filter must be a function.");
+	}
 
-	const count = list.add(owner, key, priority, once);
+	const count = list.add(owner, key, priority, once, filter);
 	const max = limit ?? DEFAULT_LIMIT;
 	if (count > max) {
 		warn({ count, event: list.cell.name, host, kind: "possible-leak", max });
 	}
 }
 
-/** Whether any of `subscriptions` would fire. */
-export function anyHandler (subscriptions: readonly Subscription[]): boolean {
+/** Whether any of `subscriptions` would fire for `host`. */
+export function anyHandler (subscriptions: readonly Subscription[], host: unknown): boolean {
 	for (let index = 0; index < subscriptions.length; index++) {
-		if (subscriptions[index].handler !== null) {
+		if (subscriptions[index].firesFor(host)) {
 			return true;
 		}
 	}

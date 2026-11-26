@@ -185,6 +185,91 @@ describe("Emitter", () => {
 		});
 	});
 
+	describe("class-level host filters", () => {
+		it("skips a filtered subscription for hosts it rejects, keeping its place for the hosts it accepts", () => {
+			const { A, B, C } = hierarchy();
+			const chosen = new C();
+			const other = new C();
+			chosen.event.on.ping(null, recording("instance"));
+			Emitter.of(A).on.ping(null, recording("A 1"));
+			Emitter.of(A).on.ping(null, recording("A filtered"), 0, host => host === chosen);
+			Emitter.of(A).on.ping(null, recording("A 2"));
+			Emitter.of(B).self.ping(null, recording("B self filtered"), 0, host => host === chosen);
+			Emitter.of(C).on.ping(null, recording("C high filtered"), 10, host => host === chosen);
+
+			expect(pingLog(chosen.event)).toEqual(["C high filtered", "A 1", "A filtered", "A 2", "B self filtered", "instance"]);
+			expect(pingLog(other.event)).toEqual(["A 1", "A 2"]);
+		});
+
+		it("applies to every verb, passing the emitting host to the filter", () => {
+			const { A, C } = hierarchy();
+			const chosen = new C();
+			const other = new C();
+			const filtered: unknown[] = [];
+			Emitter.of(A).on.add(null, (_host, total) => total + 10, 0, host => (filtered.push(host), host === chosen));
+			Emitter.of(A).on.check(null, () => true, 0, host => host === chosen);
+
+			expect(chosen.event.reduce.add(1, 0)).toBe(11);
+			expect(other.event.reduce.add(1, 0)).toBe(1);
+			expect(filtered).toEqual([chosen, other]);
+			expect(chosen.event.first.check(0)).toBe(true);
+			expect(other.event.first.check(0)).toBe(undefined);
+			expect(other.event.collect.add(1, 0)).toEqual([]);
+		});
+
+		it("answers has per host, while the class-level has counts the filtered subscription", () => {
+			const { A, C } = hierarchy();
+			const chosen = new C();
+			const other = new C();
+			Emitter.of(A).on.ping(null, recording("filtered"), 0, host => host === chosen);
+
+			expect(chosen.event.has.ping()).toBe(true);
+			expect(other.event.has.ping()).toBe(false);
+			expect(Emitter.of(A).has.ping()).toBe(true);
+			other.event.on.ping(null, recording("instance"));
+			expect(other.event.has.ping()).toBe(true);
+		});
+
+		it("lets only a host its filter accepts consume a once", () => {
+			const { A, C } = hierarchy();
+			const chosen = new C();
+			const other = new C();
+			Emitter.of(A).once.ping(null, recording("once"), 0, host => host === chosen);
+
+			expect(pingLog(other.event)).toEqual([]);
+			expect(pingLog(chosen.event)).toEqual(["once"]);
+			expect(pingLog(chosen.event)).toEqual([]);
+		});
+
+		it("replaces the filter when the same handler and priority subscribe again, and rejects a filter that isn't a function", () => {
+			const { A, C } = hierarchy();
+			const first = new C();
+			const second = new C();
+			const handler = recording("filtered");
+			Emitter.of(A).on.ping(null, handler, 0, host => host === first);
+			Emitter.of(A).on.ping(null, handler, 0, host => host === second);
+
+			expect(pingLog(first.event)).toEqual([]);
+			expect(pingLog(second.event)).toEqual(["filtered"]);
+			expect(Emitter.of(A).has.ping(handler)).toBe(true);
+			Emitter.of(A).off.ping(handler);
+			expect(pingLog(second.event)).toEqual([]);
+			expect(() => Emitter.of(A).on.ping(null, handler, 0, 1 as never)).toThrow(TypeError);
+		});
+
+		it("ends a filtered subscription with its owner", () => {
+			const { A, C } = hierarchy();
+			const owner = Owner();
+			const chosen = new C();
+			Emitter.of(A).on.ping(owner, recording("filtered"), 0, host => host === chosen);
+			expect(pingLog(chosen.event)).toEqual(["filtered"]);
+
+			owner.dispose();
+			expect(pingLog(chosen.event)).toEqual([]);
+			expect(chosen.event.has.ping()).toBe(false);
+		});
+	});
+
 	describe("class behaviour through self", () => {
 		it("fires parent first, after outside class observers and before instance subscriptions", () => {
 			const { A, B, C } = hierarchy();
