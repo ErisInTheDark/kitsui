@@ -187,7 +187,7 @@ class ElementEventList extends InstanceSubscriptionList implements EventListener
 
 		try {
 			for (let index = 0; index < handlers.length; index++) {
-				const handler = handlers[index].take(this.host);
+				const handler = handlers[index].take();
 				if (handler === null) {
 					continue;
 				}
@@ -347,7 +347,7 @@ export class EventManipulator<THost extends Owner = Component, THostKey extends 
 		if (listener !== undefined && listener !== null) {
 			return list?.find(listener, priority) !== undefined;
 		}
-		return anyHandler(list?.records ?? [], this.owner);
+		return anyHandler(list?.records ?? []);
 	}
 
 	private nextValue (received: readonly unknown[]): unknown {

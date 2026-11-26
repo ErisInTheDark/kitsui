@@ -1,6 +1,7 @@
 import { CleanupLink, isOwner, linkCleanup, type Owner, type State } from "../state/State";
 import { cachedView, defineVerb, hasVerb, limitVerb, nextVerb, offVerb, onceVerb, onVerb, ownedOnceVerb, ownedOnVerb, targetOf, until, whenVerb, type View, type ViewConstructor } from "./SubscribeVerbs";
-import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, resolveHandlers, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type HostFilter, type InstanceLists, type Subscription } from "./Subscriptions";
+import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type InstanceLists, type Subscription, type WhereFilter } from "./Subscriptions";
+import { HostSelection } from "./Where";
 
 type ArgsOf<F> = F extends (...args: infer A) => unknown ? A : never;
 type ReturnOf<F> = F extends (...args: never[]) => infer R ? R : never;
@@ -10,7 +11,7 @@ type UndefinedFromVoid<V> = V extends void ? undefined : V;
 // Each verb below is a method-shorthand indexed type: its parameters stay bivariant, so an emitter redeclared down a class
 // hierarchy with polymorphic `this` remains assignable to its base. `this: object` rejects calling a verb method detached from its view.
 type OnMethod<H, F, R> = { on (this: object, owner: Owner | null, handler: Emitter.HandlerInput<H, F>, priority?: number): R }["on"];
-type ClassOnMethod<H, F> = { on (this: object, owner: Owner | null, handler: Emitter.HandlerInput<H, F>, priority?: number, filter?: Emitter.HostFilter<H>): void }["on"];
+type ClassOnMethod<H, F> = { on (this: object, owner: Owner | null, handler: Emitter.HandlerInput<H, F>, priority?: number): void }["on"];
 type OwnedOnMethod<H, F, R> = { on (this: object, handler: Emitter.HandlerInput<H, F>, priority?: number): R }["on"];
 type UntilOnMethod<H, F> = {
 	on (this: object, handler: Emitter.HandlerInput<H, F>, priority?: number): H;
@@ -78,6 +79,7 @@ export class Emitter<out H, out E> {
 
 	private readonly classInfo: ClassInfo;
 	private instanceLists: InstanceLists | null = null;
+	private selections: HostSelection[] | null = null;
 	private cellLimits: Map<EventCell, number> | null = null;
 	private closedValue = false;
 	private emitView: object | null = null;
@@ -195,6 +197,11 @@ export class Emitter<out H, out E> {
 		this.closedValue = true;
 		const lists = this.instanceLists;
 		this.instanceLists = null;
+		const selections = this.selections;
+		this.selections = null;
+		for (const selection of selections ?? NO_SUBSCRIPTIONS) {
+			selection.release();
+		}
 		for (const list of lists ?? NO_SUBSCRIPTIONS) {
 			list.clear();
 		}
@@ -217,7 +224,25 @@ export class Emitter<out H, out E> {
 			return NO_SUBSCRIPTIONS;
 		}
 
-		return resolveHandlers(this.classInfo, this.instanceLists, cell);
+		return this.handlersFor(cell);
+	}
+
+	/** The handlers that fire for this host: the class's and its own, less those whose where is `false` for it. */
+	private handlersFor (cell: EventCell): readonly Subscription[] {
+		const table = this.classInfo.table(cell);
+		const list = findInstanceList(this.instanceLists, cell);
+		const where = table.where;
+		if (where === null) {
+			return list === undefined ? table.handlers : list.mergedWith(table.handlers);
+		}
+
+		let selection = findSelection(this.selections, cell);
+		if (selection === undefined) {
+			selection = new HostSelection(cell);
+			(this.selections ??= []).push(selection);
+		}
+
+		return selection.handlers(this.eventHost, table, where, list);
 	}
 
 	private eventsClosed (): boolean {
@@ -228,7 +253,7 @@ export class Emitter<out H, out E> {
 		return this.eventHost;
 	}
 
-	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean, filter: HostFilter | null): void {
+	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean): void {
 		if (this.closedValue) {
 			warn({ event: cell.name, host: this.eventHost, kind: "closed-subscribe" });
 			return;
@@ -245,7 +270,7 @@ export class Emitter<out H, out E> {
 			}
 		}
 
-		subscribe(list, this.cellLimits?.get(cell), owner, handler, priority, once, this.eventHost, filter);
+		subscribe(list, this.cellLimits?.get(cell), owner, handler, priority, once, this.eventHost);
 	}
 
 	private unsubscribeCell (cell: EventCell, handler: HandlerInput, priority = 0): void {
@@ -260,7 +285,7 @@ export class Emitter<out H, out E> {
 		if (handler !== undefined) {
 			return findInstanceList(this.instanceLists, cell)?.find(handler, priority) !== undefined;
 		}
-		return !this.closedValue && anyHandler(resolveHandlers(this.classInfo, this.instanceLists, cell), this.eventHost);
+		return !this.closedValue && anyHandler(this.handlersFor(cell));
 	}
 
 	private nextValue (received: readonly unknown[]): unknown {
@@ -275,8 +300,19 @@ export namespace Emitter {
 	/** A handler, or a state holding one, which follows it and fires nothing while it holds `null`. */
 	export type HandlerInput<H, F> = Handler<H, F> | State.Readonly<Handler<H, F> | null | undefined>;
 
-	/** Which emitting hosts a class-level subscription fires for. Runs on every emit it is reached in, before the handler. */
-	export type HostFilter<H> = (host: H) => boolean;
+	/**
+	 * Which instances class-level subscriptions fire for, as a state per instance. It is called once per instance, and again only after the
+	 * subscriptions of the instance's class change. The states it returns are followed, so when one changes only the instances that returned it
+	 * pick again, and a state per instance, such as one forwarded from the instance's own type, stays cheap.
+	 */
+	export type Where<H> = (host: H) => State.Readonly<boolean>;
+
+	/** Class-level subscribing verbs limited by a {@link Where}, returned by `Emitter.of(C).where`. */
+	export interface ClassWhere<out H, out E> {
+		readonly on: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
+		readonly once: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
+		readonly self: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
+	}
 
 	export type On<H, E> = { [K in keyof E]-?: OnMethod<H, E[K], H> };
 	export type Off<H, E> = { [K in keyof E]-?: OffMethod<H, E[K], H> };
@@ -302,25 +338,28 @@ export namespace Emitter {
 	/** Class-level subscribing verbs, returned by {@link Emitter.of}. */
 	export interface ClassLevel<out H, out E> {
 		/**
-		 * `on.x(owner, handler, priority?, filter?)`: observes every instance of this class and its subclasses. `null` lives as long as the class.
+		 * `on.x(owner, handler, priority?)`: observes every instance of this class and its subclasses. `null` lives as long as the class.
 		 * At equal priority, observers of a subclass run before observers of its parent.
-		 *
-		 * `filter` limits it to the instances it accepts: it is skipped for the rest, keeping its place in the order, and their `has.x()`
-		 * doesn't count it. Subscribing the same handler and priority again replaces the filter, as it replaces the owner.
-		 * @example
-		 * ```
-		 * Emitter.of(Doodad).on.decayed(mod, handler, 0, doodad => doodad.type === DoodadType.Torch);
-		 * ```
 		 */
 		readonly on: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
-		/** Like `on`, consumed by the first emit it fires in, from any instance its filter accepts. */
+		/** Like `on`, consumed by the first emit it fires in. */
 		readonly once: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
 		/**
-		 * `self.x(owner, handler, priority?, filter?)`: the class's own behaviour for this event, for every instance of it and its subclasses, like
+		 * `self.x(owner, handler, priority?)`: the class's own behaviour for this event, for every instance of it and its subclasses, like
 		 * a method. At equal priority it runs after observers, parent class first, so a subclass's behaviour extends its parent's as an
-		 * override calling `super` would. Ends with `owner`; `null` lives as long as the class. `filter` limits it as it does for `on`.
+		 * override calling `super` would. Ends with `owner`; `null` lives as long as the class.
 		 */
 		readonly self: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
+		/**
+		 * `where(host => state).on.x(owner, handler, priority?)`: like `on`, `once` and `self`, for the instances whose state is `true`.
+		 * The rest skip it, as if it weren't there, and their `has.x()` doesn't count it. Subscribing the same handler and priority again
+		 * replaces the where, or removes it when subscribed without one, as it replaces the owner.
+		 * @example
+		 * ```
+		 * Emitter.of(Doodad).where(doodad => handlesType(doodad.type)).on.specialTick(mod, handler);
+		 * ```
+		 */
+		where (filter: Where<H>): ClassWhere<H, E>;
 		/** `off.x(handler, priority?)`: removes an `on` or `once` subscription made at this class. */
 		readonly off: { [K in keyof E]-?: OffMethod<H, E[K], void> };
 		/** `has.x()`: whether any class-level handler applies here. `has.x(handler, priority?)`: whether `on` or `once` holds it at this class. */
@@ -354,6 +393,18 @@ export namespace Emitter {
 }
 
 type EventsOf<THost extends { readonly event: Emitter<unknown, unknown> }> = THost["event"] extends Emitter<unknown, infer E> ? E : never;
+
+function findSelection (selections: readonly HostSelection[] | null, cell: EventCell): HostSelection | undefined {
+	if (selections !== null) {
+		for (let index = 0; index < selections.length; index++) {
+			if (selections[index].cell === cell) {
+				return selections[index];
+			}
+		}
+	}
+
+	return undefined;
+}
 
 type AnyEmitter = Emitter<unknown, unknown>;
 
@@ -427,8 +478,16 @@ class ClassEmitter {
 		return this.verbView(limitVerb);
 	}
 
-	private subscribeSelf (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, filter: HostFilter | null): void {
-		subscribe(this.classInfo.selfList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, false, this.cls, filter);
+	where (filter: WhereFilter): object {
+		if (typeof filter !== "function") {
+			throw new TypeError("where takes a function returning a state.");
+		}
+
+		return new WhereScope(this, filter);
+	}
+
+	private subscribeSelf (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, where: WhereFilter | null): void {
+		subscribe(this.classInfo.selfList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, false, this.cls, where);
 	}
 
 	private eventsClosed (): boolean {
@@ -439,8 +498,8 @@ class ClassEmitter {
 		return null;
 	}
 
-	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean, filter: HostFilter | null): void {
-		subscribe(this.classInfo.classList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, once, this.cls, filter);
+	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean, where: WhereFilter | null = null): void {
+		subscribe(this.classInfo.classList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, once, this.cls, where);
 	}
 
 	private unsubscribeCell (cell: EventCell, handler: HandlerInput, priority = 0): void {
@@ -455,8 +514,8 @@ class ClassEmitter {
 		if (handler !== undefined) {
 			return this.classInfo.classList(cell).find(handler, priority) !== undefined;
 		}
-		// No host to filter for: a filtered handler may apply here.
-		return this.classInfo.handlers(cell).some(record => record.handler !== null);
+		// No host to ask: a handler with a where may apply here.
+		return this.classInfo.table(cell).handlers.some(record => record.handler !== null);
 	}
 
 	private nextValue (received: readonly unknown[]): unknown {
@@ -465,8 +524,46 @@ class ClassEmitter {
 }
 
 const classSelfVerb = defineVerb<ClassEmitter>(cell => ({
-	value (this: View<ClassEmitter>, owner: unknown, handler: HandlerInput, priority?: number, filter?: HostFilter) {
-		targetOf(this)["subscribeSelf"](cell, owner, handler, priority, filter ?? null);
+	value (this: View<ClassEmitter>, owner: unknown, handler: HandlerInput, priority?: number) {
+		targetOf(this)["subscribeSelf"](cell, owner, handler, priority, null);
+	},
+}));
+
+/** Class-level subscribing verbs that pass one where to every subscription they make. */
+class WhereScope {
+	private onView: object | null = null;
+	private onceView: object | null = null;
+	private selfView: object | null = null;
+
+	constructor (readonly classEmitter: ClassEmitter, readonly filter: WhereFilter) { }
+
+	get on (): object {
+		return this.onView ??= new whereOnVerb(this);
+	}
+
+	get once (): object {
+		return this.onceView ??= new whereOnceVerb(this);
+	}
+
+	get self (): object {
+		return this.selfView ??= new whereSelfVerb(this);
+	}
+}
+
+const defineWhereOnVerb = (once: boolean): ViewConstructor<WhereScope> => defineVerb<WhereScope>(cell => ({
+	value (this: View<WhereScope>, owner: unknown, handler: HandlerInput, priority?: number) {
+		const scope = targetOf(this);
+		scope.classEmitter["subscribeCell"](cell, owner, handler, priority, once, scope.filter);
+	},
+}));
+
+const whereOnVerb = defineWhereOnVerb(false);
+const whereOnceVerb = defineWhereOnVerb(true);
+
+const whereSelfVerb = defineVerb<WhereScope>(cell => ({
+	value (this: View<WhereScope>, owner: unknown, handler: HandlerInput, priority?: number) {
+		const scope = targetOf(this);
+		scope.classEmitter["subscribeSelf"](cell, owner, handler, priority, scope.filter);
 	},
 }));
 
@@ -481,7 +578,7 @@ const emitVerb = defineVerb<AnyEmitter>(cell => ({
 		const handlers = emitter["snapshotCell"](cell);
 		for (let index = 0; index < handlers.length; index++) {
 			const record = handlers[index];
-			const handler = record.take(host);
+			const handler = record.take();
 			if (handler !== null) {
 				handler(host, ...args);
 			}
@@ -499,7 +596,7 @@ const firstVerb = defineVerb<AnyEmitter>(cell => ({
 		let result: unknown;
 		for (let index = 0; index < handlers.length; index++) {
 			const record = handlers[index];
-			const handler = record.take(host);
+			const handler = record.take();
 			if (handler !== null) {
 				const value = handler(host, ...args);
 				result ??= value;
@@ -518,7 +615,7 @@ const reduceVerb = defineVerb<AnyEmitter>(cell => ({
 		let current = value;
 		for (let index = 0; index < handlers.length; index++) {
 			const record = handlers[index];
-			const handler = record.take(host);
+			const handler = record.take();
 			if (handler !== null) {
 				current = handler(host, current, ...args) as never;
 			}
@@ -533,7 +630,7 @@ const collectVerb = defineVerb<AnyEmitter>(cell => ({
 		const host = targetOf(this)["eventHost"];
 		const results: unknown[] = [];
 		for (const record of snapshotOf(this, cell)) {
-			const handler = record.take(host);
+			const handler = record.take();
 			if (handler !== null) {
 				results.push(handler(host, ...args));
 			}
@@ -548,7 +645,7 @@ const asyncVerb = defineVerb<AnyEmitter>(cell => ({
 		const host = targetOf(this)["eventHost"];
 		const results: unknown[] = [];
 		for (const record of snapshotOf(this, cell)) {
-			const handler = record.take(host);
+			const handler = record.take();
 			if (handler !== null) {
 				results.push(await handler(host, ...args));
 			}
@@ -563,7 +660,7 @@ const parallelVerb = defineVerb<AnyEmitter>(cell => ({
 		const host = targetOf(this)["eventHost"];
 		const results: unknown[] = [];
 		for (const record of snapshotOf(this, cell)) {
-			const handler = record.take(host);
+			const handler = record.take();
 			if (handler !== null) {
 				results.push(handler(host, ...args));
 			}

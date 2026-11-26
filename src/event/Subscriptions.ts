@@ -1,5 +1,7 @@
 import { attachLink, CleanupLink, linkCleanup, State, StateLink, type Owner } from "../state/State";
 import type { Emitter } from "./Emitter";
+import { byPriorityDescending, mergeByPriority } from "./priority";
+import { WhereSelection } from "./Where";
 
 /** The erased shape every event handler is stored as: an emitter's host or a DOM event first. Typed handlers are cast to this at the public boundary. */
 export type StoredHandler = (subject: unknown, ...args: never[]) => unknown;
@@ -7,8 +9,8 @@ export type StoredHandler = (subject: unknown, ...args: never[]) => unknown;
 /** What a subscription is made with: a handler, or a state holding one, which `null` turns off. */
 export type HandlerInput = StoredHandler | State.Readonly<StoredHandler | null | undefined>;
 
-/** Decides whether a class-level subscription fires for one emitting host. */
-export type HostFilter = (host: unknown) => boolean;
+/** The erased shape of `Emitter.Where`: which emitting hosts a class-level subscription fires for, as a state per host. */
+export type WhereFilter = (host: unknown) => State.Readonly<boolean>;
 
 type EventWarning = Emitter.Warning;
 
@@ -39,13 +41,9 @@ export function warn (warning: EventWarning): void {
 let nextCellIndex = 0;
 const cells = new Map<string, EventCell>();
 
-/**
- * One event name, interned for the whole process. Its index addresses per-class tables without a map lookup,
- * and its version invalidates every table for this event, and only this event, when class-level subscriptions change.
- */
+/** One event name, interned for the whole process. Its index addresses per-class tables and versions without a map lookup. */
 export class EventCell {
 	readonly index = nextCellIndex++;
-	version = 0;
 
 	constructor (readonly name: string) { }
 }
@@ -92,8 +90,8 @@ export class Subscription extends CleanupLink {
 	readonly sequence = nextSequence++;
 	/** What fires now; `null` while a handler state holds none. */
 	handler: StoredHandler | null;
-	/** Which emitting hosts this fires for; `null` for every one. */
-	filter: HostFilter | null = null;
+	/** Which emitting hosts this fires for, decided by the class table's {@link WhereSelection}; `null` for every one. */
+	where: WhereFilter | null = null;
 	private consumed = false;
 	private source: HandlerSource | null = null;
 
@@ -107,19 +105,14 @@ export class Subscription extends CleanupLink {
 		this.handler = typeof key === "function" ? key : null;
 	}
 
-	/** Whether this would fire for `host` now. */
-	firesFor (host: unknown): boolean {
-		return this.handler !== null && (this.filter === null || this.filter(host));
-	}
-
 	/**
-	 * The handler to fire for `host` now, or `null` if this mustn't fire. A once subscription is consumed before its handler runs, so a reentrant
+	 * The handler to fire now, or `null` if this mustn't fire. A once subscription is consumed before its handler runs, so a reentrant
 	 * emit, or an outer emit still walking its snapshot, cannot fire it again and a throwing handler cannot keep it.
-	 * One whose handler state holds nothing, or whose filter rejects the host, is skipped, and a once one stays for a later emit.
+	 * One whose handler state holds nothing is skipped, and a once one stays for a later emit.
 	 */
-	take (host: unknown): StoredHandler | null {
+	take (): StoredHandler | null {
 		const handler = this.handler;
-		if (handler === null || this.filter !== null && !this.filter(host)) {
+		if (handler === null) {
 			return null;
 		}
 		if (!this.once) {
@@ -135,10 +128,10 @@ export class Subscription extends CleanupLink {
 		return handler;
 	}
 
-	/** Links this to `owner`, and to its handler state, replacing earlier links and filter. */
-	bind (owner: Owner | null, once: boolean, filter: HostFilter | null): void {
+	/** Links this to `owner`, and to its handler state, replacing earlier links and where. */
+	bind (owner: Owner | null, once: boolean, where: WhereFilter | null): void {
 		this.once = once;
-		this.filter = filter;
+		this.where = where;
 		this.releaseCleanup();
 		this.source?.unsubscribe();
 		this.source = null;
@@ -185,16 +178,18 @@ export abstract class SubscriptionList {
 	protected abstract changed (): void;
 
 	/** @returns the new record count, so the caller can apply its subscription limit. */
-	add (owner: Owner | null, key: HandlerInput, priority: number, once: boolean, filter: HostFilter | null): number {
+	add (owner: Owner | null, key: HandlerInput, priority: number, once: boolean, where: WhereFilter | null): number {
 		const existing = this.find(key, priority);
 		if (existing !== undefined) {
-			existing.bind(owner, once, filter);
+			existing.bind(owner, once, where);
+			// The where may have changed, and with it which hosts this fires for.
+			this.changed();
 			return this.records.length;
 		}
 
 		const record = new Subscription(this, key, priority, once);
 		this.records = [...this.records, record];
-		record.bind(owner, once, filter);
+		record.bind(owner, once, where);
 		this.changed();
 		return this.records.length;
 	}
@@ -229,25 +224,25 @@ export abstract class SubscriptionList {
  * Adds a subscription, warning once the list passes its limit.
  * @param limit The event's own limit, if it set one.
  */
-export function subscribe (list: SubscriptionList, limit: number | undefined, owner: Owner | null, key: HandlerInput, priority = 0, once: boolean, host: unknown, filter: HostFilter | null = null): void {
+export function subscribe (list: SubscriptionList, limit: number | undefined, owner: Owner | null, key: HandlerInput, priority = 0, once: boolean, host: unknown, where: WhereFilter | null = null): void {
 	if (typeof priority !== "number") {
 		throw new TypeError(`Invalid event priority ${String(priority)}`);
 	}
-	if (filter !== null && typeof filter !== "function") {
-		throw new TypeError("An event subscription filter must be a function.");
+	if (where !== null && typeof where !== "function") {
+		throw new TypeError("where takes a function returning a state.");
 	}
 
-	const count = list.add(owner, key, priority, once, filter);
+	const count = list.add(owner, key, priority, once, where);
 	const max = limit ?? DEFAULT_LIMIT;
 	if (count > max) {
 		warn({ count, event: list.cell.name, host, kind: "possible-leak", max });
 	}
 }
 
-/** Whether any of `subscriptions` would fire for `host`. */
-export function anyHandler (subscriptions: readonly Subscription[], host: unknown): boolean {
+/** Whether any of `subscriptions` would fire. */
+export function anyHandler (subscriptions: readonly Subscription[]): boolean {
 	for (let index = 0; index < subscriptions.length; index++) {
-		if (subscriptions[index].firesFor(host)) {
+		if (subscriptions[index].handler !== null) {
 			return true;
 		}
 	}
@@ -256,8 +251,12 @@ export function anyHandler (subscriptions: readonly Subscription[], host: unknow
 }
 
 class ClassSubscriptionList extends SubscriptionList {
+	constructor (cell: EventCell, private readonly info: ClassInfo) {
+		super(cell);
+	}
+
 	protected changed (): void {
-		this.cell.version++;
+		this.info.invalidate(this.cell);
 	}
 }
 
@@ -277,45 +276,39 @@ export function findInstanceList<LIST extends InstanceSubscriptionList> (lists: 
 }
 
 export class InstanceSubscriptionList extends SubscriptionList {
-	merged: readonly Subscription[] | null = null;
-	mergedVersion = -1;
+	private sortedRecords: readonly Subscription[] | null = null;
+	private merged: readonly Subscription[] | null = null;
+	/** The class handlers `merged` was made from. */
+	private mergedFrom: readonly Subscription[] | null = null;
 
 	protected changed (): void {
+		this.sortedRecords = null;
 		this.merged = null;
 	}
-}
 
-function byPriorityDescending (left: Subscription, right: Subscription): number {
-	return left.priority > right.priority ? -1 : left.priority < right.priority ? 1 : 0;
-}
-
-/** Stable merge of two priority-sorted lists; at equal priority every entry of `first` precedes `second`. */
-function mergeByPriority (first: readonly Subscription[], second: readonly Subscription[]): readonly Subscription[] {
-	if (first.length === 0 || second.length === 0) {
-		return first.length === 0 ? second : first;
+	/** These subscriptions by descending priority, until they change. */
+	get sorted (): readonly Subscription[] {
+		return this.sortedRecords ??= this.records.slice().sort(byPriorityDescending);
 	}
 
-	// Sized up front: thousands of instances each keep one of these, and an array grown by push over-allocates.
-	const result = new Array<Subscription>(first.length + second.length);
-	let firstIndex = 0;
-	let secondIndex = 0;
-	for (let index = 0; index < result.length; index++) {
-		const takeFirst = secondIndex === second.length || (firstIndex < first.length && first[firstIndex].priority >= second[secondIndex].priority);
-		result[index] = takeFirst ? first[firstIndex++] : second[secondIndex++];
+	/** `handlers` merged with these, kept while neither changes. */
+	mergedWith (handlers: readonly Subscription[]): readonly Subscription[] {
+		if (this.merged === null || this.mergedFrom !== handlers) {
+			this.merged = mergeByPriority(handlers, this.sorted);
+			this.mergedFrom = handlers;
+		}
+
+		return this.merged;
 	}
-
-	return result;
-}
-
-function sortedRecords (list: SubscriptionList): readonly Subscription[] {
-	return list.records.slice().sort(byPriorityDescending);
 }
 
 /** The resolved class-level handlers of one event for one concrete class. Immutable once built, so a running emit can hold it. */
-interface ClassTable {
+export interface ClassTable {
 	readonly version: number;
 	/** The class chain's subscriptions, by descending priority. */
 	readonly handlers: readonly Subscription[];
+	/** Picks the handlers each host passes, when any of them has a where. */
+	readonly where: WhereSelection | null;
 }
 
 const classInfos = new WeakMap<object, ClassInfo>();
@@ -328,30 +321,51 @@ export class ClassInfo {
 	private readonly classLists = new Map<EventCell, ClassSubscriptionList>();
 	/** The class's own behaviour, through `Emitter.of(C).self`. */
 	private readonly selfLists = new Map<EventCell, ClassSubscriptionList>();
+	/** The class chain's handlers of each event, by cell index. */
 	private readonly tables: Array<ClassTable | undefined> = [];
+	/** Per event, by cell index: bumped when this class's or a superclass's subscriptions change, so only tables including them rebuild. */
+	private readonly versions: number[] = [];
+	/** Subclasses, held weakly so classes defined and dropped at runtime can still be collected. */
+	private readonly children: Array<WeakRef<ClassInfo>> = [];
 
 	constructor (parent: ClassInfo | null) {
 		this.chain = parent === null ? [this] : [this, ...parent.chain];
+		parent?.children.push(new WeakRef(this));
 	}
 
 	classList (cell: EventCell): SubscriptionList {
-		return listIn(this.classLists, cell);
+		return listIn(this, this.classLists, cell);
 	}
 
 	selfList (cell: EventCell): SubscriptionList {
-		return listIn(this.selfLists, cell);
+		return listIn(this, this.selfLists, cell);
 	}
 
-	handlers (cell: EventCell): readonly Subscription[] {
+	/** This class's subscriptions of `cell` changed: its table, and its subclasses', are stale. */
+	invalidate (cell: EventCell): void {
+		this.versions[cell.index] = (this.versions[cell.index] ?? 0) + 1;
+		let live = 0;
+		for (const child of this.children) {
+			const info = child.deref();
+			if (info !== undefined) {
+				info.invalidate(cell);
+				this.children[live++] = child;
+			}
+		}
+		this.children.length = live;
+	}
+
+	table (cell: EventCell): ClassTable {
+		const version = this.versions[cell.index] ?? 0;
 		const table = this.tables[cell.index];
-		if (table !== undefined && table.version === cell.version) {
-			return table.handlers;
+		if (table !== undefined && table.version === version) {
+			return table;
 		}
 
-		return this.buildTable(cell).handlers;
+		return this.buildTable(cell, version);
 	}
 
-	private buildTable (cell: EventCell): ClassTable {
+	private buildTable (cell: EventCell, version: number): ClassTable {
 		// Observers run concrete class first, behaviour parent first, as an override extends what it overrides.
 		const observers: Subscription[] = [];
 		const behaviour: Subscription[] = [];
@@ -363,16 +377,17 @@ export class ClassInfo {
 		// Array.prototype.sort is stable, so equal priorities keep chain order, and registration order within a class.
 		observers.sort(byPriorityDescending);
 		behaviour.sort(byPriorityDescending);
-		const table: ClassTable = { handlers: mergeByPriority(observers, behaviour), version: cell.version };
+		const handlers = mergeByPriority(observers, behaviour);
+		const table: ClassTable = { handlers, version, where: WhereSelection.of(handlers) };
 		this.tables[cell.index] = table;
 		return table;
 	}
 }
 
-function listIn (lists: Map<EventCell, ClassSubscriptionList>, cell: EventCell): SubscriptionList {
+function listIn (info: ClassInfo, lists: Map<EventCell, ClassSubscriptionList>, cell: EventCell): SubscriptionList {
 	let list = lists.get(cell);
 	if (list === undefined) {
-		list = new ClassSubscriptionList(cell);
+		list = new ClassSubscriptionList(cell, info);
 		lists.set(cell, list);
 	}
 
@@ -398,23 +413,8 @@ export function classInfoForHost (host: object | null): ClassInfo {
 	return typeof constructor === "function" ? classInfoFor(constructor) : NO_CLASS;
 }
 
-/** The snapshot an emit walks: resolved class handlers merged with one scope's subscriptions. */
-export function resolveHandlers (info: ClassInfo, lists: readonly InstanceSubscriptionList[] | null, cell: EventCell): readonly Subscription[] {
-	return resolveListHandlers(info, findInstanceList(lists, cell), cell);
-}
-
-/** Like {@link resolveHandlers}, for a list already found. */
+/** The class table's handlers of `cell` merged with one scope's subscriptions. */
 export function resolveListHandlers (info: ClassInfo, list: InstanceSubscriptionList | undefined, cell: EventCell): readonly Subscription[] {
-	if (list === undefined) {
-		return info.handlers(cell);
-	}
-
-	if (list.merged !== null && list.mergedVersion === cell.version) {
-		return list.merged;
-	}
-
-	const merged = mergeByPriority(info.handlers(cell), sortedRecords(list));
-	list.merged = merged;
-	list.mergedVersion = cell.version;
-	return merged;
+	const handlers = info.table(cell).handlers;
+	return list === undefined ? handlers : list.mergedWith(handlers);
 }

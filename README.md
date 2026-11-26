@@ -264,6 +264,12 @@ Emitter.of(Human).on.creatureKilled(owner, (human, creature) => recordKill(human
 Emitter.of(Human).self.getDefense(null, (human, defense) => human.applyArmor(defense))
 ```
 
+`where` limits class-level subscriptions to the instances whose state is `true`. It is called once per instance, and again only after the class's subscriptions change. The states it returns are followed, so when one changes only the instances that returned it pick again, and a state per instance, such as one forwarded from the instance's own type, stays cheap.
+
+```ts
+Emitter.of(Doodad).where(doodad => doodad.$type.forward(doodad, type => handlesType(type))).on.specialTick(owner, handler)
+```
+
 `close()` drops every instance subscription and stops the emitter firing, for an object that is removed but may come back; `open()` brings it back with none. Class-level subscriptions stay through both. `Emitter.warnings(handler)` receives misuse reports, such as an event passing its `limit`, for the whole process.
 
 ## Subscribing To Events

@@ -185,88 +185,233 @@ describe("Emitter", () => {
 		});
 	});
 
-	describe("class-level host filters", () => {
-		it("skips a filtered subscription for hosts it rejects, keeping its place for the hosts it accepts", () => {
-			const { A, B, C } = hierarchy();
-			const chosen = new C();
-			const other = new C();
-			chosen.event.on.ping(null, recording("instance"));
-			Emitter.of(A).on.ping(null, recording("A 1"));
-			Emitter.of(A).on.ping(null, recording("A filtered"), 0, host => host === chosen);
-			Emitter.of(A).on.ping(null, recording("A 2"));
-			Emitter.of(B).self.ping(null, recording("B self filtered"), 0, host => host === chosen);
-			Emitter.of(C).on.ping(null, recording("C high filtered"), 10, host => host === chosen);
-
-			expect(pingLog(chosen.event)).toEqual(["C high filtered", "A 1", "A filtered", "A 2", "B self filtered", "instance"]);
-			expect(pingLog(other.event)).toEqual(["A 1", "A 2"]);
-		});
-
-		it("applies to every verb, passing the emitting host to the filter", () => {
-			const { A, C } = hierarchy();
-			const chosen = new C();
-			const other = new C();
-			const filtered: unknown[] = [];
-			Emitter.of(A).on.add(null, (_host, total) => total + 10, 0, host => (filtered.push(host), host === chosen));
-			Emitter.of(A).on.check(null, () => true, 0, host => host === chosen);
-
-			expect(chosen.event.reduce.add(1, 0)).toBe(11);
-			expect(other.event.reduce.add(1, 0)).toBe(1);
-			expect(filtered).toEqual([chosen, other]);
-			expect(chosen.event.first.check(0)).toBe(true);
-			expect(other.event.first.check(0)).toBe(undefined);
-			expect(other.event.collect.add(1, 0)).toEqual([]);
-		});
-
-		it("answers has per host, while the class-level has counts the filtered subscription", () => {
-			const { A, C } = hierarchy();
-			const chosen = new C();
-			const other = new C();
-			Emitter.of(A).on.ping(null, recording("filtered"), 0, host => host === chosen);
-
-			expect(chosen.event.has.ping()).toBe(true);
-			expect(other.event.has.ping()).toBe(false);
-			expect(Emitter.of(A).has.ping()).toBe(true);
-			other.event.on.ping(null, recording("instance"));
-			expect(other.event.has.ping()).toBe(true);
-		});
-
-		it("lets only a host its filter accepts consume a once", () => {
-			const { A, C } = hierarchy();
-			const chosen = new C();
-			const other = new C();
-			Emitter.of(A).once.ping(null, recording("once"), 0, host => host === chosen);
-
-			expect(pingLog(other.event)).toEqual([]);
-			expect(pingLog(chosen.event)).toEqual(["once"]);
-			expect(pingLog(chosen.event)).toEqual([]);
-		});
-
-		it("replaces the filter when the same handler and priority subscribe again, and rejects a filter that isn't a function", () => {
-			const { A, C } = hierarchy();
-			const first = new C();
-			const second = new C();
-			const handler = recording("filtered");
-			Emitter.of(A).on.ping(null, handler, 0, host => host === first);
-			Emitter.of(A).on.ping(null, handler, 0, host => host === second);
-
-			expect(pingLog(first.event)).toEqual([]);
-			expect(pingLog(second.event)).toEqual(["filtered"]);
-			expect(Emitter.of(A).has.ping(handler)).toBe(true);
-			Emitter.of(A).off.ping(handler);
-			expect(pingLog(second.event)).toEqual([]);
-			expect(() => Emitter.of(A).on.ping(null, handler, 0, 1 as never)).toThrow(TypeError);
-		});
-
-		it("ends a filtered subscription with its owner", () => {
-			const { A, C } = hierarchy();
+	describe("class-level where", () => {
+		/** Hosts of kinds, and one shared state per kind saying whether it is handled, as a game would keep one per type. */
+		function kinds () {
+			const { A, B, C, Sibling } = hierarchy();
 			const owner = Owner();
-			const chosen = new C();
-			Emitter.of(A).on.ping(owner, recording("filtered"), 0, host => host === chosen);
-			expect(pingLog(chosen.event)).toEqual(["filtered"]);
+			const kindOf = new WeakMap<object, string>();
+			const states = new Map<string, State<boolean>>();
+			const asked: string[] = [];
+			const handled = (kind: string) => {
+				let state = states.get(kind);
+				if (state === undefined) {
+					state = State(owner, kind === "torch");
+					states.set(kind, state);
+				}
+				return state;
+			};
+			const handles = (host: Root) => {
+				const kind = kindOf.get(host) ?? "";
+				asked.push(kind);
+				return handled(kind);
+			};
+			const host = (kind: string) => {
+				const created = new C();
+				kindOf.set(created, kind);
+				return created;
+			};
+			return { A, asked, B, C, handled, handles, host, owner, Sibling };
+		}
+
+		it("skips a subscription whose state is false for the host, keeping its place for the hosts it passes", () => {
+			const { A, B, C, handles, host } = kinds();
+			const torch = host("torch");
+			const rock = host("rock");
+			torch.event.on.ping(null, recording("instance"));
+			Emitter.of(A).on.ping(null, recording("A 1"));
+			Emitter.of(A).where(handles).on.ping(null, recording("A where"));
+			Emitter.of(A).on.ping(null, recording("A 2"));
+			Emitter.of(B).where(handles).self.ping(null, recording("B self where"));
+			Emitter.of(C).where(handles).on.ping(null, recording("C high where"), 10);
+
+			expect(pingLog(torch.event)).toEqual(["C high where", "A 1", "A where", "A 2", "B self where", "instance"]);
+			expect(pingLog(rock.event)).toEqual(["A 1", "A 2"]);
+			expect(pingLog(host("torch").event)).toEqual(["C high where", "A 1", "A where", "A 2", "B self where"]);
+		});
+
+		it("applies to every verb", async () => {
+			const { A, handles, host } = kinds();
+			const torch = host("torch");
+			const rock = host("rock");
+			const torches = Emitter.of(A).where(handles);
+			torches.on.add(null, (_host, total) => total + 10);
+			torches.on.check(null, () => true);
+			torches.on.wait(null, () => 5);
+
+			expect(torch.event.reduce.add(1, 0)).toBe(11);
+			expect(rock.event.reduce.add(1, 0)).toBe(1);
+			expect(torch.event.first.check(0)).toBe(true);
+			expect(rock.event.first.check(0)).toBe(undefined);
+			expect(torch.event.collect.add(1, 0)).toEqual([11]);
+			expect(rock.event.collect.add(1, 0)).toEqual([]);
+			expect(await torch.event.async.wait()).toEqual([5]);
+			expect(await rock.event.parallel.wait()).toEqual([]);
+		});
+
+		it("asks once per host, and follows the states it returned without asking again", () => {
+			const { A, asked, handled, handles, host } = kinds();
+			Emitter.of(A).where(handles).on.ping(null, recording("where"));
+			const torches = [host("torch"), host("torch")];
+			const rock = host("rock");
+
+			expect(torches.map(torch => pingLog(torch.event))).toEqual([["where"], ["where"]]);
+			expect(pingLog(rock.event)).toEqual([]);
+			expect(pingLog(torches[0].event)).toEqual(["where"]);
+			expect(rock.event.has.ping()).toBe(false);
+			expect(asked).toEqual(["torch", "torch", "rock"]);
+
+			handled("rock").set(true);
+			expect(pingLog(rock.event)).toEqual(["where"]);
+			expect(pingLog(torches[0].event)).toEqual(["where"]);
+
+			handled("torch").set(false);
+			expect(pingLog(torches[1].event)).toEqual([]);
+			expect(pingLog(rock.event)).toEqual(["where"]);
+			expect(asked).toEqual(["torch", "torch", "rock"]);
+		});
+
+		it("follows a state per host, so one host's change leaves the others alone", () => {
+			const { A, C } = kinds();
+			const owner = Owner();
+			const lit = new WeakMap<object, State<boolean>>();
+			const asked: unknown[] = [];
+			Emitter.of(A).where(subject => {
+				asked.push(subject);
+				let state = lit.get(subject);
+				if (state === undefined) {
+					state = State(owner, false);
+					lit.set(subject, state);
+				}
+				return state;
+			}).on.ping(null, recording("lit"));
+			const hosts = [new C(), new C(), new C()];
+
+			expect(hosts.map(subject => pingLog(subject.event))).toEqual([[], [], []]);
+			lit.get(hosts[1])!.set(true);
+			expect(hosts.map(subject => pingLog(subject.event))).toEqual([[], ["lit"], []]);
+			lit.get(hosts[1])!.set(false);
+			lit.get(hosts[2])!.set(true);
+			expect(hosts.map(subject => pingLog(subject.event))).toEqual([[], [], ["lit"]]);
+			expect(asked).toEqual(hosts);
+			owner.dispose();
+		});
+
+		it("asks again after subscriptions change on the host's class chain, and not for unrelated classes", () => {
+			const { A, asked, C, handles, host, Sibling } = kinds();
+			Emitter.of(A).where(handles).on.ping(null, recording("where"));
+			const torch = host("torch");
+			expect(pingLog(torch.event)).toEqual(["where"]);
+
+			Emitter.of(Sibling).on.ping(null, recording("sibling"));
+			expect(pingLog(torch.event)).toEqual(["where"]);
+			expect(asked).toEqual(["torch"]);
+
+			Emitter.of(C).on.ping(null, recording("C"));
+			expect(pingLog(torch.event)).toEqual(["C", "where"]);
+			expect(asked).toEqual(["torch", "torch"]);
+		});
+
+		it("follows derived states", () => {
+			const { A, C } = kinds();
+			const owner = Owner();
+			const size = State(owner, 1);
+			const big = size.map(owner, value => value > 1);
+			Emitter.of(A).where(() => big).on.ping(null, recording("big"));
+			const instance = new C();
+
+			expect(pingLog(instance.event)).toEqual([]);
+			size.set(2);
+			expect(pingLog(instance.event)).toEqual(["big"]);
+			size.set(0);
+			expect(pingLog(instance.event)).toEqual([]);
+			owner.dispose();
+		});
+
+		it("picks among a host's own subscriptions too, and follows state changes for it", () => {
+			const { A, asked, handled, handles, host } = kinds();
+			Emitter.of(A).where(handles).on.ping(null, recording("where"));
+			const torches = [host("torch"), host("torch")];
+			for (const torch of torches) {
+				torch.event.on.ping(null, recording("instance"));
+			}
+
+			expect(torches.map(torch => pingLog(torch.event))).toEqual([["where", "instance"], ["where", "instance"]]);
+			expect(torches.map(torch => pingLog(torch.event))).toEqual([["where", "instance"], ["where", "instance"]]);
+			expect(asked).toEqual(["torch", "torch"]);
+
+			handled("torch").set(false);
+			expect(pingLog(torches[0].event)).toEqual(["instance"]);
+			torches[1].event.on.ping(null, recording("second"));
+			expect(pingLog(torches[1].event)).toEqual(["instance", "second"]);
+			handled("torch").set(true);
+			expect(pingLog(torches[1].event)).toEqual(["where", "instance", "second"]);
+			expect(asked).toEqual(["torch", "torch"]);
+		});
+
+		it("answers has per host, while the class-level has counts the subscription", () => {
+			const { A, handles, host } = kinds();
+			const torch = host("torch");
+			const rock = host("rock");
+			Emitter.of(A).where(handles).on.ping(null, recording("where"));
+
+			expect(torch.event.has.ping()).toBe(true);
+			expect(rock.event.has.ping()).toBe(false);
+			expect(Emitter.of(A).has.ping()).toBe(true);
+			rock.event.on.ping(null, recording("instance"));
+			expect(rock.event.has.ping()).toBe(true);
+			expect(pingLog(rock.event)).toEqual(["instance"]);
+		});
+
+		it("lets only a host it passes consume a once", () => {
+			const { A, handles, host } = kinds();
+			const torch = host("torch");
+			const rock = host("rock");
+			Emitter.of(A).where(handles).once.ping(null, recording("once"));
+
+			expect(pingLog(rock.event)).toEqual([]);
+			expect(pingLog(torch.event)).toEqual(["once"]);
+			expect(pingLog(torch.event)).toEqual([]);
+			expect(torch.event.has.ping()).toBe(false);
+		});
+
+		it("ends with its owner", () => {
+			const { A, handles, host } = kinds();
+			const owner = Owner();
+			const torch = host("torch");
+			Emitter.of(A).where(handles).on.ping(owner, recording("where"));
+			expect(pingLog(torch.event)).toEqual(["where"]);
 
 			owner.dispose();
-			expect(pingLog(chosen.event)).toEqual([]);
-			expect(chosen.event.has.ping()).toBe(false);
+			expect(pingLog(torch.event)).toEqual([]);
+			expect(torch.event.has.ping()).toBe(false);
+		});
+
+		it("replaces the where when the same handler and priority subscribe again, and removes it when subscribed without one", () => {
+			const { A, handled, host } = kinds();
+			const torch = host("torch");
+			const rock = host("rock");
+			const handler = recording("where");
+			Emitter.of(A).where(subject => handled(subject === torch ? "torch" : "rock")).on.ping(null, handler);
+			expect(pingLog(torch.event)).toEqual(["where"]);
+			expect(pingLog(rock.event)).toEqual([]);
+
+			Emitter.of(A).where(subject => handled(subject === torch ? "rock" : "torch")).on.ping(null, handler);
+			expect(pingLog(torch.event)).toEqual([]);
+			expect(pingLog(rock.event)).toEqual(["where"]);
+
+			Emitter.of(A).on.ping(null, handler);
+			expect(pingLog(torch.event)).toEqual(["where"]);
+			expect(pingLog(rock.event)).toEqual(["where"]);
+			expect(Emitter.of(A).has.ping(handler)).toBe(true);
+		});
+
+		it("rejects a where that isn't a function or doesn't return a state", () => {
+			const { A, host } = kinds();
+			expect(() => Emitter.of(A).where(1 as never)).toThrow(TypeError);
+
+			Emitter.of(A).where(() => true as never).on.ping(null, recording("where"));
+			expect(() => pingLog(host("torch").event)).toThrow(TypeError);
 		});
 	});
 

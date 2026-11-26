@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Emitter } from "../src/event/Emitter";
+import { Owner, State } from "../src/state/State";
 
 const HOT_ITERATIONS = 3_000_000;
 const MEASURED_RUNS = 7;
@@ -191,6 +192,117 @@ function measure (adapter: BenchAdapter): Measurement {
 	return { adapter: adapter.name, results };
 }
 
+const FILTER_HOSTS = 5400;
+const FILTER_SUBS = 10;
+const FILTER_ROUNDS = 100;
+const FILTER_TYPES = 60;
+
+interface DoodadEvents {
+	tick (value: number): void;
+	pick (value: number): number | undefined;
+}
+
+/** `handler check`: each handler returns early for types it doesn't handle, the cost of not limiting subscriptions at all. */
+type FilterMode = "handler check" | "where";
+
+interface FilterFixture {
+	readonly hosts: Array<{ readonly event: Emitter<unknown, DoodadEvents> }>;
+	/** Flips one state and back: whether a type is handled, as registering a mod would, or with states per host, one host's own. */
+	flip (): void;
+}
+
+/**
+ * Class-level subscriptions for some types of host each, like a game registering handlers per doodad type. Each host passes about one.
+ * The states saying whether a subscription handles a host are shared per type, or with `perHost`, each host's own, as states forwarded
+ * from a host's own type would be.
+ */
+function filterHosts (mode: FilterMode, instanceSubs: boolean, perHost: boolean): FilterFixture {
+	class Doodad {
+		readonly event = new Emitter<this, DoodadEvents>(this);
+		readonly own: Array<State<boolean>>;
+
+		constructor (readonly type: number) {
+			this.own = perHost ? handled.map(states => State(owner, states[type].value)) : [];
+		}
+	}
+
+	const owner = Owner();
+	const handlers = createHandlers(FILTER_SUBS, `${mode} ${instanceSubs} ${perHost}`);
+	const handled: Array<Array<State<boolean>>> = [];
+	for (let index = 0; index < FILTER_SUBS; index++) {
+		const states = Array.from({ length: FILTER_TYPES }, (_, type) => State(owner, type % FILTER_SUBS === index));
+		handled.push(states);
+		const handler = handlers[index];
+		const stateOf = perHost ? (doodad: Doodad) => doodad.own[index] : (doodad: Doodad) => states[doodad.type];
+		if (mode === "where") {
+			const where = Emitter.of(Doodad).where(stateOf);
+			where.on.tick(null, handler);
+			where.on.pick(null, handler);
+		} else {
+			const checked = (doodad: Doodad, value: number) => stateOf(doodad).value ? handler(doodad, value) : undefined;
+			Emitter.of(Doodad).on.tick(null, checked);
+			Emitter.of(Doodad).on.pick(null, checked);
+		}
+	}
+
+	const hosts = Array.from({ length: FILTER_HOSTS }, (_, index) => new Doodad(index % FILTER_TYPES));
+	if (instanceSubs) {
+		const [instanceHandler] = createHandlers(1, `instance ${mode}`);
+		for (const host of hosts) {
+			host.event.on.tick(null, instanceHandler);
+		}
+	}
+
+	const flipped = perHost ? hosts[0].own[0] : handled[0][0];
+	return {
+		flip () {
+			flipped.set(!flipped.value);
+			flipped.set(!flipped.value);
+		},
+		hosts,
+	};
+}
+
+function measureFilters (mode: FilterMode): Measurement {
+	const results: Record<string, number> = {};
+	const iterations = FILTER_HOSTS * FILTER_ROUNDS;
+	for (const [instanceSubs, perHost] of [[false, false], [true, false], [false, true], [true, true]]) {
+		const { flip, hosts } = filterHosts(mode, instanceSubs, perHost);
+		const label = `${FILTER_SUBS} class subs${instanceSubs ? " + 1 instance sub" : ""}${perHost ? ", states per host" : ""}, ${FILTER_HOSTS} hosts`;
+		results[`emit after a state change ${label} ns`] = fastestNanoseconds(iterations, () => {
+			for (let round = 0; round < FILTER_ROUNDS; round++) {
+				flip();
+				for (const host of hosts) {
+					host.event.emit.tick(round);
+				}
+			}
+		});
+		results[`emit ${label} ns`] = fastestNanoseconds(iterations, () => {
+			for (let round = 0; round < FILTER_ROUNDS; round++) {
+				for (const host of hosts) {
+					host.event.emit.tick(round);
+				}
+			}
+		});
+		results[`first ${label} ns`] = fastestNanoseconds(iterations, () => {
+			for (let round = 0; round < FILTER_ROUNDS; round++) {
+				for (const host of hosts) {
+					sink += host.event.first.pick(round) ?? 0;
+				}
+			}
+		});
+		results[`has ${label} ns`] = fastestNanoseconds(iterations, () => {
+			for (let round = 0; round < FILTER_ROUNDS; round++) {
+				for (const host of hosts) {
+					sink += host.event.has.tick() ? 1 : 0;
+				}
+			}
+		});
+	}
+
+	return { adapter: mode, results };
+}
+
 function print (measurements: readonly Measurement[]): void {
 	const names = Object.keys(measurements[0]?.results ?? {});
 	const width = Math.max(...names.map(name => name.length));
@@ -216,12 +328,15 @@ async function main (): Promise<void> {
 
 	const measurements = adapters.map(measure);
 	print(measurements);
+	console.log();
+	const filterMeasurements = [measureFilters("handler check"), measureFilters("where")];
+	print(filterMeasurements);
 	console.log(`(sink ${sink})`);
 
 	if (values.save) {
 		const directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".bench");
 		await mkdir(directory, { recursive: true });
-		await writeFile(path.join(directory, `${values.save}.json`), `${JSON.stringify(measurements, null, "\t")}\n`, "utf8");
+		await writeFile(path.join(directory, `${values.save}.json`), `${JSON.stringify([...measurements, ...filterMeasurements], null, "\t")}\n`, "utf8");
 	}
 }
 
