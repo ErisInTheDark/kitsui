@@ -35,6 +35,8 @@ graph.prepare = () => {
 		}
 	}
 
+	// This flush is no longer pending, so the next write must ask for another.
+	refreshWake();
 	if (failed) {
 		throw failure;
 	}
@@ -72,10 +74,16 @@ runtime.of = (host, key, writable) => of(host, key, writable);
 
 runtime.onWrite = (host, key) => {
 	runtime.propagate(host, key);
-	if (polled.size !== 0) {
+	if (runtime.wake !== 0) {
 		scheduleGraphFlush(graph);
+		runtime.wake = 0;
 	}
 };
+
+/** Polled states hear only through flushes: until one is pending, every model write must schedule it. */
+function refreshWake (): void {
+	runtime.wake = polled.size !== 0 && !graph.scheduled ? 1 : 0;
+}
 
 function toStateValue (value: unknown): unknown {
 	return value === undefined ? null : value;
@@ -84,9 +92,16 @@ function toStateValue (value: unknown): unknown {
 // Typed loosely so an accessor can replace `value`, which State declares as a property.
 const StateBase = State.extend() as unknown as new (owner: Owner, value: unknown, options: StateOptions<unknown>) => any;
 
+/** A host's `$x` states by key. `live` counts the ones with links: while it's zero, a write has nobody to tell. */
+class LazyFields extends Map<string, LazyStateClass> {
+	live = 0;
+}
+
 /** A real state over one field of a model. The field stays the source of truth, so `value` is exact mid-tick. */
 class LazyStateClass extends StateBase {
 	isObserved = false;
+	/** Whether this has links, as counted in its host's `live`. */
+	private linked = false;
 
 	constructor (private readonly host: Host, private readonly key: string, private readonly writable: boolean) {
 		super(host, toStateValue(host[key]), { equals: Fields.equals, graph } as StateOptions<unknown>);
@@ -133,6 +148,19 @@ class LazyStateClass extends StateBase {
 		return super.subscribeImmediateUnbound(listener);
 	}
 
+	protected linksChanged (): void {
+		if (!this.disposed) {
+			this.setLinked(this.immediateLinks !== null || this.queuedLinks !== null);
+		}
+	}
+
+	private setLinked (linked: boolean): void {
+		if (linked !== this.linked) {
+			this.linked = linked;
+			(this.host._$lazy as LazyFields).live += linked ? 1 : -1;
+		}
+	}
+
 	hasImmediateListener (): boolean {
 		return this.immediateLinks?.some((link: StateLink<unknown>) => link.isListener) ?? false;
 	}
@@ -156,6 +184,7 @@ class LazyStateClass extends StateBase {
 			polled.delete(this);
 		}
 		runtime.observing = polled.size;
+		refreshWake();
 	}
 
 	/** Commits the field's current value, so listeners hear if it changed. */
@@ -180,13 +209,17 @@ class LazyStateClass extends StateBase {
 		this.unobserve();
 		pending.delete(this);
 		// Undefined when the host was disposed before this was asked for: State disposes inside its constructor.
-		(this.host?._$lazy as Map<string, LazyStateClass> | null | undefined)?.delete(this.key);
+		if (this.host !== undefined) {
+			// Disposal drops the links without telling linksChanged.
+			this.setLinked(false);
+			(this.host._$lazy as LazyFields).delete(this.key);
+		}
 	}
 }
 
 function of<T> (host: object, key: string, writable: boolean): State<T> {
 	const target = host as Host;
-	let states = target._$lazy as Map<string, LazyStateClass> | null | undefined;
+	let states = target._$lazy as LazyFields | null | undefined;
 	const known = states?.get(key);
 	if (known) {
 		return known as unknown as State<T>;
@@ -197,7 +230,7 @@ function of<T> (host: object, key: string, writable: boolean): State<T> {
 	}
 
 	if (!states) {
-		states = new Map();
+		states = new LazyFields();
 		// Non-enumerable, so copies and serializer walks of the host don't carry its states along.
 		Object.defineProperty(host, "_$lazy", { configurable: true, enumerable: false, value: states, writable: true });
 	}

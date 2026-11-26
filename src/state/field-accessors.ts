@@ -12,7 +12,7 @@ type Constructor = abstract new (...args: never[]) => object;
 /** What generated code reaches at runtime. */
 export interface AccessorRuntime {
 	generation: number;
-	observing: number;
+	wake: number;
 	dirty (host: object, target: unknown): void;
 	enter (): void;
 	exit (): void;
@@ -109,7 +109,7 @@ function generate (Base: Constructor, layout: Layout, runtime: AccessorRuntime):
 		const chain = `${p}w_${key}`;
 		const marks = Array.from({ length: words }, (_, word) => `this.${p}d${word} |= this.${p}m${word}_${key};`).join(" ");
 		members.push(`get ${key} () { const c = this.${chain}; return c === null ? this.${slot} : F.forwardRead(this, "${key}", c, this.${slot}); }`);
-		members.push(`set ${key} (v) { const c = this.${chain}; if (c !== null && F.forwardWrite(this, "${key}", c, v)) return; if (this.${slot} !== v) { this.${slot} = v; ${marks} const t = this.${p}t_${key}; if (t !== null) F.dirty(this, t); if (this._$lazy !== null || F.observing !== 0) F.onWrite(this, "${key}"); } }`);
+		members.push(`set ${key} (v) { const c = this.${chain}; if (c !== null && F.forwardWrite(this, "${key}", c, v)) return; if (this.${slot} !== v) { this.${slot} = v; ${marks} const t = this.${p}t_${key}; if (t !== null) F.dirty(this, t); const l = this._$lazy; if (l !== null && l.live !== 0 || F.wake !== 0) F.onWrite(this, "${key}"); } }`);
 		members.push(`get $${key} () { return F.of(this, "${key}", true); }`);
 	}
 
@@ -214,7 +214,8 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 				if (target !== null) {
 					F.dirty(this, target);
 				}
-				if (this._$lazy !== null || F.observing !== 0) {
+				const lazy = this._$lazy as { readonly live: number } | null;
+				if (lazy !== null && lazy.live !== 0 || F.wake !== 0) {
 					F.onWrite(this, key);
 				}
 			},

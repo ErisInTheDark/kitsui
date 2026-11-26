@@ -75,14 +75,19 @@ interface LazyField {
 	readonly immediateLinks: readonly StateLink<unknown>[] | null;
 }
 
+/** A host's `$x` states by key, and how many of them have links. Kept by LazyState. */
+interface LazyFields extends ReadonlyMap<string, LazyField> {
+	readonly live: number;
+}
+
 /**
- * A field of a host changed, or a derived of it was dirtied: every `$x` of it and of its own-class consumers hears now. Lazy readers,
+ * A field of a host changed, or a derived of it was dirtied: every linked `$x` of it and of its own-class consumers hears now. Lazy readers,
  * like input hubs dirtying their hosts, are invalidated at once, which carries on through those hosts' `$x`, so lazy values stay exact
  * mid-tick across hosts. Cycles end at those readers, which ignore an invalidation arriving while they pass one on. Eager listeners are left to the next flush.
  */
 function propagate (host: FieldHost, key: string): void {
-	const lazy = host[LAZY_SLOT] as ReadonlyMap<string, LazyField> | null;
-	if (lazy === null) {
+	const lazy = host[LAZY_SLOT] as LazyFields | null;
+	if (lazy === null || lazy.live === 0) {
 		return;
 	}
 
@@ -594,8 +599,10 @@ function equals (a: unknown, b: unknown): boolean {
 export const runtime = {
 	/** The compose generation, already shifted into the high bits of a dirty word. Never zero, so an unset word reads as stale. */
 	generation: GENERATION_STEP,
-	/** How many observed lazy states must be polled every flush. While above zero, every model write schedules a flush. Written by LazyState. */
+	/** How many observed lazy states must be polled every flush. Written by LazyState. */
 	observing: 0,
+	/** Nonzero while a model write must schedule a flush: something is polled and no flush is pending. Written by LazyState. */
+	wake: 0,
 	/** Above zero while a derived computes. Anything that must not run inside one, like a seeded random, can throw on this. */
 	computing: 0,
 	/** A lazy state's value may have changed: queues it for the next flush if anything eager listens. Set by LazyState. */
@@ -606,7 +613,7 @@ export const runtime = {
 	of: (_host: object, _key: string, _writable: boolean): unknown => {
 		throw new Error("kitsui: LazyState isn't loaded.");
 	},
-	/** A model's state was written, on a host with a `$x` or while something is polled. Set by LazyState. */
+	/** A model's state was written, on a host with a linked `$x` or while `wake` is set. Set by LazyState. */
 	onWrite: (_host: object, _key: string): void => { },
 	/** Carries a write to `host[key]` to everything lazy that reads it. */
 	propagate (host: object, key: string): void {

@@ -42,6 +42,7 @@
   "scripts": {
     "bench": "node --expose-gc --import tsx ./scripts/bench.ts",
     "bench:emitter": "node --expose-gc --import tsx ./scripts/bench-emitter.ts",
+    "bench:fields": "node --import tsx ./scripts/bench-fields.ts",
     "build": "tsx ./scripts/build.ts",
     "build:dts": "tsx ./scripts/dts.ts",
     "build:docs": "tsx ./scripts/docs.ts",

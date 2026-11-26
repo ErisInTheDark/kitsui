@@ -1115,6 +1115,124 @@ describe("LazyState", () => {
 	});
 });
 
+describe.each([["generated", false], ["closures", true]] as const)("LazyState: writes while a host's $x states have no links (%s)", (_, closures) => {
+	let Stock: any;
+	accessorMode.closures = closures;
+	try {
+		Stock = emit({
+			derived: { worth: { body: self => self.decay * self.quality, edges: ["decay", "quality"] } },
+			name: closures ? "UnlinkedStockClosures" : "UnlinkedStock",
+			state: { decay: 0, quality: 1 },
+		});
+	} finally {
+		accessorMode.closures = false;
+	}
+
+	it("leaves a later immediate or queued listener hearing from the latest value", async () => {
+		const owner = Owner();
+		const stock = new Stock();
+		const decay = stock.$decay as State<number>;
+		const worth = stock.$worth as State.Readonly<number>;
+		for (let value = 1; value <= 5; value++) {
+			stock.decay = value;
+		}
+		expect(decay.value).toBe(5);
+		expect(worth.value).toBe(5);
+
+		const immediate: Array<[number, number]> = [];
+		decay.subscribeImmediate(owner, (value, previous) => immediate.push([value, previous]));
+		stock.decay = 6;
+		expect(immediate).toEqual([[6, 5]]);
+
+		const queued: Array<[number, number]> = [];
+		worth.subscribe(owner, (value, previous) => queued.push([value, previous]));
+		stock.quality = 2;
+		await tick();
+		expect(queued).toEqual([[12, 6]]);
+		owner.dispose();
+	});
+
+	it("keeps a map over an unlinked $x exact, then hearing once it listens", async () => {
+		const owner = Owner();
+		const stock = new Stock();
+		const label = (stock.$decay as State<number>).map(owner, (value: number) => `decay ${value}`);
+		stock.decay = 3;
+		expect(label.value).toBe("decay 3");
+		stock.decay = 4;
+		expect(label.value).toBe("decay 4");
+
+		const heard: string[] = [];
+		label.subscribe(owner, value => heard.push(value));
+		stock.decay = 5;
+		await tick();
+		expect(heard).toEqual(["decay 5"]);
+		owner.dispose();
+	});
+
+	it("hears again after its last link leaves and a new one arrives", () => {
+		const owner = Owner();
+		const stock = new Stock();
+		const heard: number[] = [];
+		const unsubscribe = (stock.$decay as State<number>).subscribeImmediate(owner, value => heard.push(value));
+		stock.decay = 1;
+		unsubscribe();
+		stock.decay = 2;
+		(stock.$decay as State<number>).subscribeImmediate(owner, value => heard.push(value));
+		stock.decay = 3;
+		expect(heard).toEqual([1, 3]);
+		owner.dispose();
+	});
+
+	it("keeps telling the host's other linked $x after one is disposed", () => {
+		const owner = Owner();
+		const stock = new Stock();
+		const heard: number[] = [];
+		(stock.$decay as State<number>).subscribeImmediate(owner, () => { });
+		(stock.$quality as State<number>).subscribeImmediate(owner, value => heard.push(value));
+		(stock.$decay as State<number>).dispose();
+		stock.quality = 2;
+		expect(heard).toEqual([2]);
+		owner.dispose();
+	});
+
+	it("dirties a compose consumer the same tick when its input is a $x made before anything linked it", () => {
+		const mod = Owner();
+		const Holder = emit({ derived: { total: { body: () => 0 } }, name: closures ? "UnlinkedHolderClosures" : "UnlinkedHolder" });
+		const stock = new Stock();
+		void stock.$decay;
+		stock.decay = 1;
+		Holder.compose.total(mod, (holder: Slots): State<number> => holder.stock.$decay, (_: unknown, value: number, decay: number) => value + decay);
+		const holder = new Holder();
+		holder.stock = stock;
+		expect(holder.total).toBe(1);
+		stock.decay = 7;
+		expect(holder.total).toBe(7);
+		mod.dispose();
+	});
+});
+
+describe("LazyState: polled states", () => {
+	it("schedule the next flush on the first write after each flush", async () => {
+		const owner = Owner();
+		const watched = new Item({ preservation: 0 });
+		const written = new Item({ attack: 1 });
+		const heard: number[] = [];
+		watched.$preservation.subscribe(owner, (value: number) => heard.push(value));
+		await tick();
+
+		watched.description.preservation = 1;
+		written.power = 1;
+		await tick();
+		expect(heard).toEqual([1]);
+
+		watched.description.preservation = 2;
+		written.power = 2;
+		await tick();
+		expect(heard).toEqual([1, 2]);
+		owner.dispose();
+	});
+});
+
 describe("Fields: forward", () => {
 	const Doodad = emit({ name: "FwdDoodad", state: { quality: 1 } });
 	const Holder = emit({
