@@ -1,6 +1,7 @@
 import { CleanupLink, isOwner, linkCleanup, type Owner, type State } from "../state/State";
 import { cachedView, defineVerb, hasVerb, limitVerb, nextVerb, offVerb, onceVerb, onVerb, ownedOnceVerb, ownedOnVerb, targetOf, until, whenVerb, type View, type ViewConstructor } from "./SubscribeVerbs";
-import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type InstanceLists, type Subscription, type WhereFilter } from "./Subscriptions";
+import { reportUncaught } from "../utility/reportUncaught";
+import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type InstanceLists, type StoredHandler, type Subscription, type WhereFilter } from "./Subscriptions";
 import { HostSelection } from "./Where";
 
 type ArgsOf<F> = F extends (...args: infer A) => unknown ? A : never;
@@ -35,7 +36,8 @@ type LimitMethod<R> = { limit (this: object, max: number): R }["limit"];
  *
  * Handlers run highest priority first. At equal priority the order is the concrete class, each superclass up the chain,
  * then instance subscriptions, each in subscription order.
- * A running emit keeps its snapshot; subscription changes apply from the next emit. A throwing handler stops the emit and propagates.
+ * A running emit keeps its snapshot; subscription changes apply from the next emit. A throwing or rejecting handler is reported as
+ * uncaught and the rest still run, with its result left out: `reduce` keeps the running value, `collect` and `async` omit it.
  *
  * Verb methods read their emitter from `this`: call them through the verb, as `emitter.emit.x()`, rather than holding `emitter.emit.x`.
  *
@@ -571,16 +573,25 @@ function snapshotOf (view: View<AnyEmitter>, cell: EventCell): readonly Subscrip
 	return targetOf(view)["snapshotCell"](cell);
 }
 
+// The sync verbs enter one try per emit, not per handler: a throw reports, skips past the failed handler and resumes the loop.
+
 const emitVerb = defineVerb<AnyEmitter>(cell => ({
 	value (this: View<AnyEmitter>, ...args: never[]) {
 		const emitter = targetOf(this);
 		const host = emitter["eventHost"];
 		const handlers = emitter["snapshotCell"](cell);
-		for (let index = 0; index < handlers.length; index++) {
-			const record = handlers[index];
-			const handler = record.take();
-			if (handler !== null) {
-				handler(host, ...args);
+		let index = 0;
+		while (index < handlers.length) {
+			try {
+				for (; index < handlers.length; index++) {
+					const handler = handlers[index].take();
+					if (handler !== null) {
+						handler(host, ...args);
+					}
+				}
+			} catch (error) {
+				reportUncaught(error);
+				index++;
 			}
 		}
 
@@ -594,12 +605,19 @@ const firstVerb = defineVerb<AnyEmitter>(cell => ({
 		const host = emitter["eventHost"];
 		const handlers = emitter["snapshotCell"](cell);
 		let result: unknown;
-		for (let index = 0; index < handlers.length; index++) {
-			const record = handlers[index];
-			const handler = record.take();
-			if (handler !== null) {
-				const value = handler(host, ...args);
-				result ??= value;
+		let index = 0;
+		while (index < handlers.length) {
+			try {
+				for (; index < handlers.length; index++) {
+					const handler = handlers[index].take();
+					if (handler !== null) {
+						const value = handler(host, ...args);
+						result ??= value;
+					}
+				}
+			} catch (error) {
+				reportUncaught(error);
+				index++;
 			}
 		}
 
@@ -613,11 +631,18 @@ const reduceVerb = defineVerb<AnyEmitter>(cell => ({
 		const host = emitter["eventHost"];
 		const handlers = emitter["snapshotCell"](cell);
 		let current = value;
-		for (let index = 0; index < handlers.length; index++) {
-			const record = handlers[index];
-			const handler = record.take();
-			if (handler !== null) {
-				current = handler(host, current, ...args) as never;
+		let index = 0;
+		while (index < handlers.length) {
+			try {
+				for (; index < handlers.length; index++) {
+					const handler = handlers[index].take();
+					if (handler !== null) {
+						current = handler(host, current, ...args) as never;
+					}
+				}
+			} catch (error) {
+				reportUncaught(error);
+				index++;
 			}
 		}
 
@@ -628,17 +653,38 @@ const reduceVerb = defineVerb<AnyEmitter>(cell => ({
 const collectVerb = defineVerb<AnyEmitter>(cell => ({
 	value (this: View<AnyEmitter>, ...args: never[]) {
 		const host = targetOf(this)["eventHost"];
+		const handlers = snapshotOf(this, cell);
 		const results: unknown[] = [];
-		for (const record of snapshotOf(this, cell)) {
-			const handler = record.take();
-			if (handler !== null) {
-				results.push(handler(host, ...args));
+		let index = 0;
+		while (index < handlers.length) {
+			try {
+				for (; index < handlers.length; index++) {
+					const handler = handlers[index].take();
+					if (handler !== null) {
+						results.push(handler(host, ...args));
+					}
+				}
+			} catch (error) {
+				reportUncaught(error);
+				index++;
 			}
 		}
 
 		return results;
 	},
 }));
+
+/** Marks a handler result left out because the handler threw or rejected. */
+const omitted: unique symbol = Symbol("omitted");
+
+async function settleHandler (handler: StoredHandler, host: unknown, args: never[]): Promise<unknown> {
+	try {
+		return await handler(host, ...args);
+	} catch (error) {
+		reportUncaught(error);
+		return omitted;
+	}
+}
 
 const asyncVerb = defineVerb<AnyEmitter>(cell => ({
 	async value (this: View<AnyEmitter>, ...args: never[]) {
@@ -647,7 +693,10 @@ const asyncVerb = defineVerb<AnyEmitter>(cell => ({
 		for (const record of snapshotOf(this, cell)) {
 			const handler = record.take();
 			if (handler !== null) {
-				results.push(await handler(host, ...args));
+				const result = await settleHandler(handler, host, args);
+				if (result !== omitted) {
+					results.push(result);
+				}
 			}
 		}
 
@@ -658,14 +707,15 @@ const asyncVerb = defineVerb<AnyEmitter>(cell => ({
 const parallelVerb = defineVerb<AnyEmitter>(cell => ({
 	async value (this: View<AnyEmitter>, ...args: never[]) {
 		const host = targetOf(this)["eventHost"];
-		const results: unknown[] = [];
+		const pending: Array<Promise<unknown>> = [];
 		for (const record of snapshotOf(this, cell)) {
 			const handler = record.take();
 			if (handler !== null) {
-				results.push(handler(host, ...args));
+				pending.push(settleHandler(handler, host, args));
 			}
 		}
 
-		return Promise.all(results);
+		const results = await Promise.all(pending);
+		return results.filter(result => result !== omitted);
 	},
 }));

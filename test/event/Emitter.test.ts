@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Emitter, Owner, State } from "../../src/index";
+import { captureReported } from "../utility/captureReported";
 
 interface BaseEvents {
 	ping (log: string[]): void;
@@ -730,9 +731,15 @@ describe("Emitter", () => {
 				throw new Error("bad");
 			});
 
-			expect(() => instance.event.emit.ping([])).toThrow("bad");
-			instance.event.emit.ping([]);
-			expect(count).toBe(1);
+			const reported = captureReported();
+			try {
+				expect(() => instance.event.emit.ping([])).not.toThrow();
+				instance.event.emit.ping([]);
+				expect(count).toBe(1);
+				expect(reported.messages()).toEqual(["bad"]);
+			} finally {
+				reported.restore();
+			}
 		});
 	});
 
@@ -757,16 +764,62 @@ describe("Emitter", () => {
 			expect(receiver).toBeUndefined();
 		});
 
-		it("a throwing handler stops the emit and propagates", () => {
+		it("a throwing handler is reported and the rest still run", () => {
 			const instance = new (hierarchy().C)();
 			const log: string[] = [];
 			instance.event.on.ping(null, () => {
 				throw new Error("stop");
 			}, 1);
 			instance.event.on.ping(null, recording("after"));
+			const reported = captureReported();
 
-			expect(() => instance.event.emit.ping(log)).toThrow("stop");
-			expect(log).toEqual([]);
+			try {
+				expect(instance.event.emit.ping(log)).toBe(instance);
+				expect(log).toEqual(["after"]);
+				expect(reported.messages()).toEqual(["stop"]);
+			} finally {
+				reported.restore();
+			}
+		});
+
+		it("first, reduce and collect skip a throwing handler's result", () => {
+			const instance = new (hierarchy().C)();
+			instance.event.on.check(null, () => {
+				throw new Error("check failed");
+			}, 1);
+			instance.event.on.check(null, () => true);
+			instance.event.on.add(null, () => {
+				throw new Error("add failed");
+			}, 1);
+			instance.event.on.add(null, (_, total, extra) => total + extra);
+			const reported = captureReported();
+
+			try {
+				expect(instance.event.first.check(1)).toBe(true);
+				expect(instance.event.reduce.add(1, 2)).toBe(3);
+				expect(instance.event.collect.check(1)).toEqual([true]);
+				expect(reported.messages()).toEqual(["check failed", "add failed", "check failed"]);
+			} finally {
+				reported.restore();
+			}
+		});
+
+		it("async and parallel leave out a rejecting handler", async () => {
+			const instance = new (hierarchy().C)();
+			instance.event.on.wait(null, () => Promise.reject(new Error("wait failed")), 1);
+			instance.event.on.wait(null, () => {
+				throw new Error("wait threw");
+			}, 1);
+			instance.event.on.wait(null, () => 2);
+			const reported = captureReported();
+
+			try {
+				await expect(instance.event.async.wait()).resolves.toEqual([2]);
+				await expect(instance.event.parallel.wait()).resolves.toEqual([2]);
+				expect(reported.messages().sort()).toEqual(["wait failed", "wait failed", "wait threw", "wait threw"]);
+			} finally {
+				reported.restore();
+			}
 		});
 
 		it("first returns the first non-nullish result in priority order, while running every handler", () => {
@@ -853,7 +906,7 @@ describe("Emitter", () => {
 			expect(log).toEqual(["first start", "first end", "second"]);
 		});
 
-		it("parallel starts every handler before any finishes, and a sync throw rejects", async () => {
+		it("parallel starts every handler before any finishes", async () => {
 			const instance = new (hierarchy().C)();
 			const log: string[] = [];
 			let release!: () => void;
@@ -874,12 +927,6 @@ describe("Emitter", () => {
 			expect(log).toEqual(["first", "second"]);
 			release();
 			expect(await results).toEqual([1, 2]);
-
-			const throwing = new (hierarchy().C)();
-			throwing.event.on.wait(null, () => {
-				throw new Error("sync");
-			});
-			await expect(throwing.event.parallel.wait()).rejects.toThrow("sync");
 		});
 
 		it("has reports class-level and instance subscriptions", () => {
