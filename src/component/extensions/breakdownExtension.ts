@@ -1,5 +1,6 @@
 import { isOwner, Owner, State, type CleanupFunction } from "../../state/State";
 import { cleanupAndRethrow, runCleanupSteps } from "../../utility/cleanup";
+import { rejectDisposed } from "../../utility/rejectDisposed";
 import { Component, type ComponentStaticExtensions } from "../Component";
 import { beginDOMTreeTransaction, DOMTree } from "../DOMTree";
 
@@ -135,12 +136,6 @@ function validateCreatedPartComponent (component: unknown): Component {
 	}
 
 	return component;
-}
-
-function ensureActive (component: Component): void {
-	if (component.disposed) {
-		throw new Error("Disposed components cannot be modified.");
-	}
 }
 
 /**
@@ -346,7 +341,10 @@ export default function breakdownExtension (): void {
 		state: State.Readonly<TValue>,
 		breakdown: ComponentBreakdownRenderer<TValue>,
 	): Component {
-		ensureActive(this);
+		if (rejectDisposed(this, "Disposed components cannot be modified.")) {
+			return this;
+		}
+
 		Breakdown(this, state, (Part, value) => {
 			breakdown(this, Part, value);
 		});

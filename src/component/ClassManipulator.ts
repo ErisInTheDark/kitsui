@@ -1,4 +1,5 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
+import { rejectDisposed } from "../utility/rejectDisposed";
 import { Style } from "./Style";
 
 /**
@@ -120,7 +121,6 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * @param classes Static or reactive styles to add. Accepts individual styles,
 	 * falsy values for conditional logic, or reactive style sources (States).
 	 * @returns The owner of this manipulator.
-	 * @throws If the owner is disposed.
 	 *
 	 * @example
 	 * // Static
@@ -134,7 +134,9 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * component.class.add(selection);
 	 */
 	add (...classes: StyleInput[]): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 
 		for (const style of classes) {
 			this.installAddInput(style);
@@ -150,10 +152,11 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * @param classes Static or reactive styles to remove. Accepts individual styles,
 	 * falsy values for conditional logic, or reactive style sources (States).
 	 * @returns The owner of this manipulator.
-	 * @throws If the owner is disposed.
 	 */
 	remove (...classes: StyleInput[]): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 
 		for (const style of classes) {
 			this.installRemoveInput(style);
@@ -171,7 +174,6 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * @param classes Styles to bind to the state. Accepts individual styles, falsy
 	 * values, or reactive style sources.
 	 * @returns The owner of this manipulator.
-	 * @throws If the owner is disposed.
 	 *
 	 * @example
 	 * const isActive = State(component, false);
@@ -179,7 +181,9 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * // activeStyle is present iff isActive.value is true
 	 */
 	bind (state: State.Readonly<boolean>, ...classes: StyleInput[]): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 
 		for (const style of classes.filter((value): value is Exclude<StyleInput, Falsy> => Boolean(value))) {
 			if (isStyleInputState(style)) {
@@ -217,7 +221,6 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * @param owner The external owner managing the lifetime of these class additions.
 	 * @param classes Static or reactive styles to add.
 	 * @returns The owner of this manipulator.
-	 * @throws If this manipulator's owner is disposed.
 	 *
 	 * @example
 	 * const externalOwner = ComponentOwner(); // some lifecycle manager
@@ -225,7 +228,9 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * // externalStyle is removed when externalOwner is cleaned up
 	 */
 	addFrom (owner: Owner, ...classes: StyleInput[]): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 
 		for (const style of classes.filter((value): value is Exclude<StyleInput, Falsy> => Boolean(value))) {
 			if (isStyleInputState(style)) {
@@ -253,10 +258,8 @@ export class ClassManipulator<OWNER extends Owner> {
 		return this.owner;
 	}
 
-	private ensureActive (): void {
-		if (this.owner.disposed) {
-			throw new Error("Modifications are not allowed after owner disposal.");
-		}
+	private rejectDisposed (): boolean {
+		return rejectDisposed(this.owner, "Modifications are not allowed after owner disposal.");
 	}
 
 	private installAddInput (style: StyleInput): void {

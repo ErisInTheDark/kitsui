@@ -1,22 +1,15 @@
+import { reportUncaught } from "./reportUncaught";
+
 export type CleanupStep = () => void;
 
+/** Runs every step even when some throw. Each failure is reported rather than thrown, since the caller asked for cleanup, not for the steps' errors. */
 export function runCleanupSteps (cleanupSteps: Iterable<CleanupStep>): void {
-	let firstError: unknown;
-	let failed = false;
-
 	for (const cleanupStep of cleanupSteps) {
 		try {
 			cleanupStep();
 		} catch (error) {
-			if (!failed) {
-				failed = true;
-				firstError = error;
-			}
+			reportUncaught(error);
 		}
-	}
-
-	if (failed) {
-		throw firstError;
 	}
 }
 

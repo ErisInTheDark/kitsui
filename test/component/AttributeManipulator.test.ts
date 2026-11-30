@@ -3,6 +3,7 @@ import { AttributeManipulator } from "../../src/component/AttributeManipulator";
 import { Component } from "../../src/component/Component";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { State } from "../../src/state/State";
+import { captureReported } from "../utility/captureReported";
 
 placeExtension();
 
@@ -298,9 +299,13 @@ describe("AttributeManipulator", () => {
 		component.attribute.set({ name: "aria-label", value });
 		component.remove();
 
-		expect(() => {
-			value.set("Submit");
-		}).toThrow("Disposed states cannot be modified.");
+		const reported = captureReported();
+		try {
+			expect(() => value.set("Submit")).not.toThrow();
+			expect(reported.messages()).toEqual(["Disposed states cannot be modified."]);
+		} finally {
+			reported.restore();
+		}
 		expect(component.element.getAttribute("aria-label")).toBeNull();
 	});
 });

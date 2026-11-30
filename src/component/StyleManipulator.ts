@@ -3,6 +3,7 @@ import type { StyleValue } from "./Style";
 import { staticPropertySource, type PropertySource } from "./GenericPropertyManipulator";
 import { compileStyleValue, toCssPropertyName } from "./styleValue";
 import { resolveStyleTokenReference } from "./StyleTokens";
+import { rejectDisposed } from "../utility/rejectDisposed";
 import { reportUncaught } from "../utility/reportUncaught";
 
 /** Inline style values accepted by {@link StyleManipulator}. */
@@ -118,7 +119,10 @@ export class StyleManipulator<OWNER extends Owner> {
 	 * @returns The owner of this manipulator.
 	 */
 	set (value: StyleAttributeInput): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
+
 		const definitionSource = toStyleAttributeSource(value);
 		const layer: LayerRecord = {
 			active: true,
@@ -302,9 +306,7 @@ export class StyleManipulator<OWNER extends Owner> {
 		this.element.style.setProperty(cssPropertyName, serialized);
 	}
 
-	private ensureActive (): void {
-		if (this.owner.disposed) {
-			throw new Error("Modifications are not allowed after owner disposal.");
-		}
+	private rejectDisposed (): boolean {
+		return rejectDisposed(this.owner, "Modifications are not allowed after owner disposal.");
 	}
 }

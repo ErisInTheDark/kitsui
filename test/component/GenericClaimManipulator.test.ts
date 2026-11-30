@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GenericClaimManipulator } from "../../src/component/GenericClaimManipulator";
 import { Owner, State, type CleanupFunction } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 class TestOwner extends Owner { }
 
@@ -142,14 +143,7 @@ describe("GenericClaimManipulator", () => {
 		manipulator.register(null, claimant);
 		manipulator.nextClaimsChangedError = cleanupError;
 
-		let thrown: unknown;
-		try {
-			manipulator.deregisterClaimant(claimant);
-		} catch (error) {
-			thrown = error;
-		}
-
-		expect.soft(thrown).toBe(cleanupError);
+		expect.soft(reportedBy(() => manipulator.deregisterClaimant(claimant))).toEqual([cleanupError]);
 		expect.soft(manipulator.registered("slot")).toBeNull();
 		expect.soft(manipulator.registeredClaimants()).toEqual([]);
 		expect.soft(manipulator.claimState.value).toBe(false);
@@ -245,13 +239,14 @@ describe("GenericClaimManipulator", () => {
 		expect(manipulator.claimState.value, "stale cleanup from a deregistered keyed claim should stay ignored").toBe(false);
 	});
 
-	it("rejects registration after the owning owner is disposed", () => {
+	it("ignores and reports registration after the owning owner is disposed", () => {
 		const owner = new TestOwner();
 		const manipulator = new ClaimManipulatorHarness(owner);
 
 		owner.dispose();
 
-		expect(() => manipulator.register("late", new TestOwner()), "Disposed owners should reject late claim registration").toThrowError("Disposed owners cannot be modified.");
+		expect(reportedBy(() => manipulator.register("late", new TestOwner()))).toHaveLength(1);
+		expect(manipulator.registered("late")).toBeNull();
 	});
 
 	it.each([
@@ -266,15 +261,15 @@ describe("GenericClaimManipulator", () => {
 			claimantOwner.dispose();
 			return claimant;
 		}],
-	] as const)("rejects an already-disposed %s claimant atomically", (_claimantType, createClaimant) => {
+	] as const)("ends an already-disposed %s claimant's claim at once, as if it had just disposed", (_claimantType, createClaimant) => {
 		const owner = new TestOwner();
 		const manipulator = new ClaimManipulatorHarness(owner);
 		const claimant = createClaimant();
 
-		expect.soft(() => manipulator.register("slot", claimant)).toThrow("Disposed owners cannot be modified.");
+		expect.soft(reportedBy(() => manipulator.register("slot", claimant))).toHaveLength(1);
 		expect.soft(manipulator.registered("slot")).toBeNull();
 		expect.soft(manipulator.claimState.value).toBe(false);
-		expect(manipulator.claimChanges).toEqual([]);
+		expect(manipulator.claimChanges).toEqual([true]);
 	});
 
 	it("publishes a keyed claimant before immediate observers see hasClaim become true", () => {
@@ -293,28 +288,20 @@ describe("GenericClaimManipulator", () => {
 		expect(observedClaimants).toEqual([claimant]);
 	});
 
-	it("rolls back keyed claim activation when a hasClaim observer throws and allows retry", () => {
+	it("keeps a keyed claim active when a hasClaim observer throws, reporting the observer", () => {
 		const owner = new TestOwner();
 		const observerOwner = new TestOwner();
 		const manipulator = new ClaimManipulatorHarness(owner);
 		const claimant = new TrackingOwner();
 		const observerError = new Error("hasClaim activation observer failed");
-		let failActivation = true;
 		manipulator.claimState.subscribeImmediate(observerOwner, (hasClaim) => {
-			if (hasClaim && failActivation) {
-				failActivation = false;
+			if (hasClaim) {
 				throw observerError;
 			}
 		});
 
 		try {
-			expect.soft(() => manipulator.register("slot", claimant)).toThrow(observerError);
-			expect.soft(manipulator.registered("slot")).toBeNull();
-			expect.soft(manipulator.registeredClaimants()).toEqual([]);
-			expect.soft(manipulator.claimState.value).toBe(false);
-			expect.soft(claimant.retainedCleanupCount).toBe(0);
-
-			expect.soft(() => manipulator.register("slot", claimant)).not.toThrow();
+			expect.soft(reportedBy(() => manipulator.register("slot", claimant))).toEqual([observerError]);
 			expect.soft(manipulator.registered("slot")).toBe(claimant);
 			expect.soft(manipulator.registeredClaimants()).toEqual([claimant]);
 			expect.soft(manipulator.claimState.value).toBe(true);

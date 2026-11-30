@@ -4,6 +4,7 @@ import { type StyleValue } from "../../src/component/Style";
 import { StyleManipulator, type StyleAttributeDefinition } from "../../src/component/StyleManipulator";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { Owner, State } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 placeExtension();
 
@@ -348,14 +349,13 @@ describe("StyleManipulator", () => {
 		expect(component.element.style.getPropertyValue("--negated-resolved-fallback"), "negative shorthand should also wrap braced fallback accesses when the negation appears first").toBe("calc(-1 * var(--fallback, var(--css-var-name)))");
 	});
 
-	it("throws when trying to set styles on a disposed component", () => {
+	it("ignores and reports styles set on a disposed component", () => {
 		const component = mountedComponent("div");
 		const style = component.style;
 		component.remove();
 
-		expect(() => {
-			style.set({ color: "rebeccapurple" });
-		}).toThrow("Modifications are not allowed after owner disposal.");
+		expect(reportedBy(() => style.set({ color: "rebeccapurple" }))).toHaveLength(1);
+		expect(component.element.style.getPropertyValue("color")).toBe("");
 	});
 
 	it("enforces the public StyleAttributeDefinition typing contract", () => {

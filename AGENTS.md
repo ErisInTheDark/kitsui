@@ -5,6 +5,8 @@
 
 ## 📐 REQUIRED PATTERNS
 
+- kitsui never throws into a caller for lifecycle timing or another party's callback failure. Disposed targets: `rejectDisposed` (report once, no-op). Fan-out of others' listeners/cleanups: catch each, `reportUncaught`, keep going (hot loops: one try per loop, resume past the failed index). Only argument misuse, or a callback passed into that same call failing, throws.
+
 - New *suites* of `Component` or `State` methods (not one-off core features) belong in their own extension files rather than growing the base classes.
 - New manipulators should be created just-in-time and memoized on the component instance like the existing `.class` and `.attribute` accessors.
   - Extension getters should follow the same pattern when a manipulator is introduced outside`Component.ts`.

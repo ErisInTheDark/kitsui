@@ -1,4 +1,5 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
+import { rejectDisposed } from "../utility/rejectDisposed";
 import type { Falsy } from "./ClassManipulator";
 import { staticPropertySource, type PropertySource } from "./GenericPropertyManipulator";
 
@@ -150,7 +151,9 @@ export class AttributeManipulator<OWNER extends Owner> {
 	 * @returns The owner of this manipulator.
 	 */
 	add (...attributes: AttributeNameInput[]): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 
 		for (const attribute of attributes) {
 			this.installAttributePresence(attribute, () => "", isStateSource(attribute));
@@ -175,7 +178,9 @@ export class AttributeManipulator<OWNER extends Owner> {
 	 */
 	set (...entries: AttributeEntry[]): OWNER;
 	set (...argumentsList: [AttributeNameInput, AttributeValueInput] | AttributeEntry[]): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 
 		const entries = this.resolveSetEntries(argumentsList);
 
@@ -192,7 +197,9 @@ export class AttributeManipulator<OWNER extends Owner> {
 	 * @returns The owner of this manipulator.
 	 */
 	remove (...attributes: AttributeNameInput[]): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 
 		for (const attribute of attributes) {
 			this.installAttributePresence(attribute, () => null, isStateSource(attribute));
@@ -208,7 +215,9 @@ export class AttributeManipulator<OWNER extends Owner> {
 	 * @returns The owner of this manipulator.
 	 */
 	toggle (attribute: AttributeNameInput, enabled: boolean): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 		this.installAttributePresence(attribute, () => enabled ? "" : null, isStateSource(attribute));
 
 		return this.owner;
@@ -233,7 +242,9 @@ export class AttributeManipulator<OWNER extends Owner> {
 		state: State.Readonly<boolean>,
 		...inputs: Array<AttributeNameInput | AttributeEntry>
 	): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
 
 		if (inputs.some(isAttributeEntry)) {
 			for (const entry of inputs as AttributeEntry[]) {
@@ -260,10 +271,8 @@ export class AttributeManipulator<OWNER extends Owner> {
 		return this.owner;
 	}
 
-	private ensureActive (): void {
-		if (this.owner.disposed) {
-			throw new Error("Modifications are not allowed after owner disposal.");
-		}
+	private rejectDisposed (): boolean {
+		return rejectDisposed(this.owner, "Modifications are not allowed after owner disposal.");
 	}
 
 	private resolveSetEntries (argumentsList: [AttributeNameInput, AttributeValueInput] | AttributeEntry[]): AttributeEntry[] {

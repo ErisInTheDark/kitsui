@@ -1,5 +1,6 @@
 import { Fields, runtime } from "./Fields";
 import { createStateGraph, flushGraph, isOwner, scheduleGraphFlush, State, type CleanupFunction, type Owner, type StateLink, type StateOptions } from "./State";
+import { reportUncaught } from "../utility/reportUncaught";
 
 type Host = Owner & Record<string, unknown>;
 
@@ -22,24 +23,16 @@ graph.prepare = () => {
 		states.add(state);
 	}
 
-	let failed = false;
-	let failure: unknown;
 	for (const state of states) {
 		try {
 			state.poll();
 		} catch (error) {
-			if (!failed) {
-				failed = true;
-				failure = error;
-			}
+			reportUncaught(error);
 		}
 	}
 
 	// This flush is no longer pending, so the next write must ask for another.
 	refreshWake();
-	if (failed) {
-		throw failure;
-	}
 };
 
 runtime.touch = state => {
@@ -121,7 +114,10 @@ class LazyStateClass extends StateBase {
 			throw new Error(`"${this.key}" is derived and can't be set.`);
 		}
 
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.value;
+		}
+
 		this.host[this.key] = next === null ? undefined : next;
 		return this.value;
 	}

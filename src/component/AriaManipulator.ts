@@ -1,4 +1,5 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
+import { rejectDisposed } from "../utility/rejectDisposed";
 import type { AttributeManipulator, AttributeValueInput } from "./AttributeManipulator";
 import type { Falsy } from "./ClassManipulator";
 
@@ -211,10 +212,6 @@ function resolveReferenceSelection (value: AriaReferenceSelection): string | nul
  * @internal
  */
 function toReferenceValueInput (owner: Owner, value: AriaReferenceInput): AttributeValueInput {
-	if (owner.disposed) {
-		throw new Error("Modifications are not allowed after owner disposal.");
-	}
-
 	if (!(value instanceof State)) {
 		return resolveReferenceSelection(value as AriaReferenceSelection);
 	}
@@ -293,7 +290,7 @@ export class AriaManipulator<OWNER extends Owner> {
 	 * @param value Element reference(s) or reactive State.
 	 */
 	labelledBy (value: AriaReferenceInput): OWNER {
-		return this.set("aria-labelledby", toReferenceValueInput(this.owner, value));
+		return this.setReference("aria-labelledby", value);
 	}
 
 	/**
@@ -301,7 +298,7 @@ export class AriaManipulator<OWNER extends Owner> {
 	 * @param value Element reference(s) or reactive State.
 	 */
 	describedBy (value: AriaReferenceInput): OWNER {
-		return this.set("aria-describedby", toReferenceValueInput(this.owner, value));
+		return this.setReference("aria-describedby", value);
 	}
 
 	/**
@@ -309,7 +306,7 @@ export class AriaManipulator<OWNER extends Owner> {
 	 * @param value Element reference(s) or reactive State.
 	 */
 	controls (value: AriaReferenceInput): OWNER {
-		return this.set("aria-controls", toReferenceValueInput(this.owner, value));
+		return this.setReference("aria-controls", value);
 	}
 
 	/**
@@ -317,7 +314,7 @@ export class AriaManipulator<OWNER extends Owner> {
 	 * @param value Element reference(s) or reactive State.
 	 */
 	details (value: AriaReferenceInput): OWNER {
-		return this.set("aria-details", toReferenceValueInput(this.owner, value));
+		return this.setReference("aria-details", value);
 	}
 
 	/**
@@ -325,7 +322,7 @@ export class AriaManipulator<OWNER extends Owner> {
 	 * @param value Element reference(s) or reactive State.
 	 */
 	owns (value: AriaReferenceInput): OWNER {
-		return this.set("aria-owns", toReferenceValueInput(this.owner, value));
+		return this.setReference("aria-owns", value);
 	}
 
 	/**
@@ -333,7 +330,7 @@ export class AriaManipulator<OWNER extends Owner> {
 	 * @param value Element reference(s) or reactive State.
 	 */
 	flowTo (value: AriaReferenceInput): OWNER {
-		return this.set("aria-flowto", toReferenceValueInput(this.owner, value));
+		return this.setReference("aria-flowto", value);
 	}
 
 	/**
@@ -411,5 +408,14 @@ export class AriaManipulator<OWNER extends Owner> {
 	private set (name: string, value: AttributeValueInput): OWNER {
 		this.attribute.set(name, value);
 		return this.owner;
+	}
+
+	/** Checked before resolving, so a disposed owner never gets a mapped reference state. */
+	private setReference (name: string, value: AriaReferenceInput): OWNER {
+		if (rejectDisposed(this.owner, "Modifications are not allowed after owner disposal.")) {
+			return this.owner;
+		}
+
+		return this.set(name, toReferenceValueInput(this.owner, value));
 	}
 }

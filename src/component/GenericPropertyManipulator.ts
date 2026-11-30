@@ -1,4 +1,5 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
+import { rejectDisposed } from "../utility/rejectDisposed";
 
 interface DeterminerRecord {
 	cleanup: CleanupFunction;
@@ -41,7 +42,10 @@ export abstract class GenericPropertyManipulator<OWNER extends Owner, INPUT, SEL
 	 * @returns The owner of this manipulator.
 	 */
 	set (value: INPUT): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
+
 		const source = this.toSource(value);
 
 		if (!(source instanceof State)) {
@@ -70,7 +74,10 @@ export abstract class GenericPropertyManipulator<OWNER extends Owner, INPUT, SEL
 	 * @returns The owner of this manipulator.
 	 */
 	bind (visible: State.Readonly<boolean>, value: INPUT): OWNER {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
+
 		const source = this.toSource(value);
 
 		this.replaceDeterminer((applyIfCurrent) => {
@@ -141,9 +148,7 @@ export abstract class GenericPropertyManipulator<OWNER extends Owner, INPUT, SEL
 		return trackedCleanup;
 	}
 
-	private ensureActive (): void {
-		if (this.owner.disposed) {
-			throw new Error("Modifications are not allowed after owner disposal.");
-		}
+	private rejectDisposed (): boolean {
+		return rejectDisposed(this.owner, "Modifications are not allowed after owner disposal.");
 	}
 }

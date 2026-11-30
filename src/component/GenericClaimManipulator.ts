@@ -1,5 +1,6 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
 import { cleanupAndRethrow, runCleanupSteps } from "../utility/cleanup";
+import { rejectDisposed } from "../utility/rejectDisposed";
 
 type Claimant = Owner | State<boolean>;
 
@@ -52,9 +53,14 @@ export abstract class GenericClaimManipulator<OWNER extends Owner> {
 	 * @param claim Owner or boolean state contributing the claim.
 	 */
 	protected registerClaim (id: string | null, claim: Claimant): void {
-		this.ensureActive();
-		if (claim.disposed) {
-			throw new Error("Disposed owners cannot be modified.");
+		if (this.rejectDisposed()) {
+			return;
+		}
+
+		// A claim by a disposed claimant ends as it starts, as if the claimant had just disposed.
+		if (rejectDisposed(claim, "Disposed owners cannot be modified.")) {
+			this.onClaimsChanged(true);
+			return;
 		}
 
 		if (id === null) {
@@ -133,7 +139,9 @@ export abstract class GenericClaimManipulator<OWNER extends Owner> {
 	 */
 	protected deregisterClaim (id: string | null, claimant: Claimant): void;
 	protected deregisterClaim (idOrClaimant: string | Claimant | null, claimant?: Claimant): void {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return;
+		}
 
 		if (claimant !== undefined) {
 			if (idOrClaimant === null) {
@@ -348,9 +356,7 @@ export abstract class GenericClaimManipulator<OWNER extends Owner> {
 		this.hasClaim.set(nextValue);
 	}
 
-	private ensureActive (): void {
-		if (this.owner.disposed) {
-			throw new Error("Disposed owners cannot be modified.");
-		}
+	private rejectDisposed (): boolean {
+		return rejectDisposed(this.owner, "Disposed owners cannot be modified.");
 	}
 }

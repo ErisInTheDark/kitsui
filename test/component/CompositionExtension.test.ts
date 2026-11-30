@@ -3,6 +3,7 @@ import { Component, type ComponentBuilderFunction } from "../../src/component/Co
 import compositionExtension from "../../src/component/extensions/compositionExtension";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { State } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 compositionExtension();
 placeExtension();
@@ -179,13 +180,12 @@ describe("compositionExtension", () => {
 		}
 	});
 
-	it("rejects composition after disposal", () => {
+	it("reports composition after disposal but still builds, so the composed members exist", () => {
 		const component = Component("div");
 
 		component.remove();
 
-		expect(() => {
-			component.and(Toggle);
-		}).toThrow("Disposed components cannot be modified.");
+		expect(reportedBy(() => component.and(Toggle))).toHaveLength(1);
+		expect(component.is(Toggle)).toBe(true);
 	});
 });

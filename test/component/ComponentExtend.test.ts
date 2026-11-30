@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Component, type ComponentExtensionFactory } from "../../src/component/Component";
+import { reportedBy } from "../utility/captureReported";
 
 interface BadgeExtensions {
 	readonly label: string;
@@ -136,13 +137,13 @@ describe("Component.extend", () => {
 		}
 	});
 
-	it("rejects extension after disposal", () => {
+	it("reports extension after disposal but still assigns the members", () => {
 		const component = Component("div");
 
 		component.remove();
 
-		expect(() => {
-			component.extend(() => ({}));
-		}).toThrow("Disposed components cannot be modified.");
+		let extended!: Component & { readonly late: true };
+		expect(reportedBy(() => extended = component.extend(() => ({ late: true as const })))).toHaveLength(1);
+		expect(extended.late).toBe(true);
 	});
 });

@@ -7,21 +7,12 @@ import { Marker } from "../../src/component/Marker";
 import { Owner } from "../../src/state/State";
 import { OrphanError, traceOrphans } from "../../src/utility/orphanCheck";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
+import { reportedBy } from "../utility/captureReported";
 
 placeExtension();
 
 function mountedComponent<NAME extends keyof HTMLElementTagNameMap = "div">(tagName: NAME = "div" as NAME): Component<HTMLElementTagNameMap[NAME]> {
 	return Component(tagName).appendTo(document.body);
-}
-
-function captureThrown (action: () => void): unknown {
-	try {
-		action();
-	} catch (error) {
-		return error;
-	}
-
-	throw new Error("Expected action to throw.");
 }
 
 async function flushEffects (): Promise<void> {
@@ -84,7 +75,7 @@ describe("Marker", () => {
 		}, () => phases.push("later onDispose"));
 
 		try {
-			expect.soft(() => marker.appendTo(host)).toThrow(mountError);
+			expect.soft(reportedBy(() => marker.appendTo(host))).toEqual([mountError]);
 			expect.soft(phases).toEqual(["first Mount", "later Mount"]);
 			marker.remove();
 			expect.soft(phases).toEqual(["first Mount", "later Mount", "later cleanup", "later onDispose"]);
@@ -109,7 +100,7 @@ describe("Marker", () => {
 		marker.appendTo(host);
 
 		try {
-			expect.soft(() => marker.remove()).toThrow(cleanupError);
+			expect.soft(reportedBy(() => marker.remove())).toEqual([cleanupError]);
 			expect.soft(phases).toEqual([
 				"first cleanup",
 				"first onDispose",
@@ -145,7 +136,7 @@ describe("Marker", () => {
 		});
 
 		try {
-			expect.soft(captureThrown(() => marker.appendTo(host))).toBe(cleanupError);
+			expect.soft(reportedBy(() => marker.appendTo(host))).toEqual([cleanupError, disposeError]);
 			expect.soft(phases).toEqual(["Mount", "cleanup", "onDispose"]);
 			expect.soft(marker.disposed).toBe(true);
 			expect.soft(marker.disposing).toBe(false);
@@ -198,7 +189,7 @@ describe("Marker", () => {
 		const onDispose = vi.fn();
 		marker.use(() => mountCleanup, onDispose).appendTo(host);
 
-		expect.soft(() => marker.remove()).toThrow(cleanupError);
+		expect.soft(reportedBy(() => marker.remove())).toEqual([cleanupError]);
 		expect.soft(mountCleanup).toHaveBeenCalledOnce();
 		expect.soft(onDispose).toHaveBeenCalledOnce();
 		expect.soft(marker.disposed).toBe(true);

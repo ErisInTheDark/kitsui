@@ -4,6 +4,7 @@ import { DOMTree } from "../../src/component/DOMTree";
 import breakdownExtension from "../../src/component/extensions/breakdownExtension";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { State } from "../../src/state/State";
+import { captureReported } from "../utility/captureReported";
 
 placeExtension();
 breakdownExtension();
@@ -1303,12 +1304,15 @@ describe("Component.Breakdown", () => {
 			}
 		});
 
+		const reported = captureReported();
 		try {
-			expect.soft(() => cleanup()).toThrow(cleanupError);
+			expect.soft(() => cleanup()).not.toThrow();
+			expect.soft(reported.errors).toEqual([cleanupError]);
 			expect.soft(partStates.map(state => state.disposed)).toEqual([true, true]);
 			expect.soft(parts.map(part => part.disposed)).toEqual([true, true]);
 			expect(owner.element.childNodes).toHaveLength(0);
 		} finally {
+			reported.restore();
 			if (!owner.disposed) owner.remove();
 		}
 	});
@@ -1352,6 +1356,7 @@ describe("Component.Breakdown", () => {
 		const source = State(owner, "initial");
 		let built!: Component;
 		let partState!: State<string>;
+		const reported = captureReported();
 
 		try {
 			expect(() => {
@@ -1363,14 +1368,16 @@ describe("Component.Breakdown", () => {
 						return built;
 					});
 				});
-			}).toThrow("Disposed owners cannot be modified.");
+			}).not.toThrow();
 
+			expect.soft(reported.messages()).toContain("Disposed owners cannot be modified.");
 			expect.soft(partState.disposed).toBe(true);
 			expect.soft(built.disposed).toBe(true);
 			await vi.runAllTimersAsync();
 			await Promise.resolve();
 			expect(queuedErrors).toEqual([]);
 		} finally {
+			reported.restore();
 			queueMicrotaskSpy.mockRestore();
 			vi.useRealTimers();
 			if (built && !built.disposed) built.remove();

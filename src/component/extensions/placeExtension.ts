@@ -1,5 +1,7 @@
 import { Owner, State, type CleanupFunction } from "../../state/State";
 import { cleanupAndRethrow, runCleanupSteps } from "../../utility/cleanup";
+import { rejectDisposed } from "../../utility/rejectDisposed";
+import { reportUncaught } from "../../utility/reportUncaught";
 import { Class } from "../../utility/types";
 import type { Falsy } from "../ClassManipulator";
 import {
@@ -40,9 +42,9 @@ declare module "../Component" {
 		 * If placement crosses a ShadowRoot boundary, the nearest wrapped host owns this component's lifetime.
 		 * Ordinary light-DOM placement does not add an explicit owner.
 		 * This authoring call synchronously replaces any prior Kitsui placement authority for this component.
+		 * A disposed component does nothing, and a disposed target component removes this component; both are reported as uncaught.
 		 * @param target The target component or DOM parent.
 		 * @returns This component for chaining.
-		 * @throws If this or the target component is disposed.
 		 */
 		appendTo (target: PlacementContainer): this;
 
@@ -60,9 +62,9 @@ declare module "../Component" {
 		 * If placement crosses a ShadowRoot boundary, the nearest wrapped host owns this component's lifetime.
 		 * Ordinary light-DOM placement does not add an explicit owner.
 		 * This authoring call synchronously replaces any prior Kitsui placement authority for this component.
+		 * A disposed component does nothing, and a disposed target component removes this component; both are reported as uncaught.
 		 * @param target The target component or DOM parent.
 		 * @returns This component for chaining.
-		 * @throws If this or the target component is disposed.
 		 */
 		prependTo (target: PlacementContainer): this;
 
@@ -82,8 +84,8 @@ declare module "../Component" {
 		 * This authoring call synchronously replaces any prior Kitsui placement authority for this component.
 		 * @param where \"before\" or \"after\" the target.
 		 * @param target The reference node, component, place, or null.
+		 * A disposed component, or a target without a parent to insert into, does nothing, reported as uncaught.
 		 * @returns This component for chaining.
-		 * @throws If this component is disposed or target's parent is not a valid insert location.
 		 */
 		insertTo (where: InsertWhere, target: PlacementTarget): this;
 
@@ -102,8 +104,9 @@ declare module "../Component" {
 		 * The placer receives a Place constructor and returns State<Place | null> that controls where the component is inserted.
 		 * @param owner The owner who manages the placement lifecycle.
 		 * @param placer A function that produces State<Place | null> determining the component's location.
+		 * A disposed component, including one its placer disposes, places nothing, reported as uncaught.
 		 * @returns This component for chaining.
-		 * @throws If this component is disposed or the placer does not return a State<Place | null>.
+		 * @throws If the placer does not return a State<Place | null>.
 		 */
 		place (owner: Owner, placer: PlacerFunction): this;
 	}
@@ -153,10 +156,10 @@ function createStorageElement (documentRef: Document): HTMLElement {
 	return documentRef.createElement("kitsui-storage");
 }
 
-function ensureActive (component: Component): void {
-	if (component.disposed) {
-		throw new Error("Disposed components cannot be modified.");
-	}
+const insertTargetMissingMessage = "Insert target was not found.";
+
+function rejectDisposedComponent (component: Component): boolean {
+	return rejectDisposed(component, "Disposed components cannot be modified.");
 }
 
 function isComponent (value: unknown): value is Component {
@@ -268,9 +271,17 @@ function resolvePlacementReferenceNode (target: PlacementTarget): Node | null {
 	return target;
 }
 
-function resolvePlacementContainer (target: PlacementContainer): DOMParent {
+/**
+ * @returns The container `placed` goes into, or null, reported, when there is none. A disposed container component can't own
+ * what it is handed, so `placed` is removed, as a child appended to a disposed component is.
+ */
+function resolvePlacementContainer (target: PlacementContainer, placed: Component | Marker): DOMParent | null {
 	if (isComponent(target)) {
-		ensureActive(target);
+		if (rejectDisposedComponent(target)) {
+			placed.remove();
+			return null;
+		}
+
 		return target.element;
 	}
 
@@ -278,7 +289,19 @@ function resolvePlacementContainer (target: PlacementContainer): DOMParent {
 		return target;
 	}
 
-	throw new Error("Insert target was not found.");
+	reportUncaught(new Error(insertTargetMissingMessage));
+	return null;
+}
+
+/** @returns The parent `reference` is inserted beside, or null, reported, when it has none. */
+function resolveReferenceParent (reference: Node): DOMParent | null {
+	const parentNode = DOMTree.parentOf(reference);
+	if (isDOMParent(parentNode)) {
+		return parentNode;
+	}
+
+	reportUncaught(new Error(insertTargetMissingMessage));
+	return null;
 }
 
 function resolveNearestWrappedAncestor (node: Node | null): Component | null {
@@ -517,7 +540,10 @@ function controlConditionalPlacement (
 	placement: DOMPlacement,
 	resolveOwner: () => Owner | null,
 ): Component {
-	ensureActive(component);
+	if (rejectDisposedComponent(component)) {
+		return component;
+	}
+
 	const fallbackOwner = getPlacementLifecycleOwner(component);
 	const marker = Marker("kitsui:place").owner.add(fallbackOwner, "conditional-place");
 	const authority = replacePlacementAuthority(component.element, marker);
@@ -552,28 +578,26 @@ export default function placeExtension (): void {
 	const markerPrototype = MarkerClass.prototype as Marker;
 
 	markerPrototype.appendTo = function appendTo (target) {
-		const container = resolvePlacementContainer(target);
-		placeMarker(this, { type: "append", parent: container }, () => resolvePlacementContainerOwner(target));
+		const container = resolvePlacementContainer(target, this);
+		if (container !== null) {
+			placeMarker(this, { type: "append", parent: container }, () => resolvePlacementContainerOwner(target));
+		}
 		return this;
 	};
 
 	markerPrototype.prependTo = function prependTo (target) {
-		const container = resolvePlacementContainer(target);
-		placeMarker(this, { type: "prepend", parent: container }, () => resolvePlacementContainerOwner(target));
+		const container = resolvePlacementContainer(target, this);
+		if (container !== null) {
+			placeMarker(this, { type: "prepend", parent: container }, () => resolvePlacementContainerOwner(target));
+		}
 		return this;
 	};
 
 	markerPrototype.insertTo = function insertTo (where, target) {
 		const referenceNode = resolvePlacementReferenceNode(target);
 
-		if (!referenceNode) {
+		if (!referenceNode || resolveReferenceParent(referenceNode) === null) {
 			return this;
-		}
-
-		const parentNode = DOMTree.parentOf(referenceNode);
-
-		if (!isDOMParent(parentNode)) {
-			throw new Error("Insert target was not found.");
 		}
 
 		placeMarker(this, { type: where, reference: referenceNode }, () => resolvePlacementOwner(target));
@@ -581,14 +605,23 @@ export default function placeExtension (): void {
 	};
 
 	prototype.appendTo = function appendTo (target) {
-		ensureActive(this);
-		const container = resolvePlacementContainer(target);
-		placeComponent(this, { type: "append", parent: container });
+		if (rejectDisposedComponent(this)) {
+			return this;
+		}
+
+		const container = resolvePlacementContainer(target, this);
+		if (container !== null) {
+			placeComponent(this, { type: "append", parent: container });
+		}
 		return this;
 	};
 
 	prototype.appendToWhen = function appendToWhen (state, target) {
-		const container = resolvePlacementContainer(target);
+		const container = resolvePlacementContainer(target, this);
+		if (container === null) {
+			return this;
+		}
+
 		return controlConditionalPlacement(
 			this,
 			state,
@@ -598,14 +631,23 @@ export default function placeExtension (): void {
 	};
 
 	prototype.prependTo = function prependTo (target) {
-		ensureActive(this);
-		const container = resolvePlacementContainer(target);
-		placeComponent(this, { type: "prepend", parent: container });
+		if (rejectDisposedComponent(this)) {
+			return this;
+		}
+
+		const container = resolvePlacementContainer(target, this);
+		if (container !== null) {
+			placeComponent(this, { type: "prepend", parent: container });
+		}
 		return this;
 	};
 
 	prototype.prependToWhen = function prependToWhen (state, target) {
-		const container = resolvePlacementContainer(target);
+		const container = resolvePlacementContainer(target, this);
+		if (container === null) {
+			return this;
+		}
+
 		return controlConditionalPlacement(
 			this,
 			state,
@@ -615,18 +657,14 @@ export default function placeExtension (): void {
 	};
 
 	prototype.insertTo = function insertTo (where, target) {
-		ensureActive(this);
-
-		const referenceNode = resolvePlacementReferenceNode(target);
-
-		if (!referenceNode) {
+		if (rejectDisposedComponent(this)) {
 			return this;
 		}
 
-		const parentNode = DOMTree.parentOf(referenceNode);
+		const referenceNode = resolvePlacementReferenceNode(target);
 
-		if (!isDOMParent(parentNode)) {
-			throw new Error("Insert target was not found.");
+		if (!referenceNode || resolveReferenceParent(referenceNode) === null) {
+			return this;
 		}
 
 		placeComponent(this, { type: where, reference: referenceNode });
@@ -640,9 +678,8 @@ export default function placeExtension (): void {
 			return this.place(fallbackOwner, (Place) => toPlaceSource(state, Place()));
 		}
 
-		const parentNode = DOMTree.parentOf(referenceNode);
-		if (!isDOMParent(parentNode)) {
-			throw new Error("Insert target was not found.");
+		if (resolveReferenceParent(referenceNode) === null) {
+			return this;
 		}
 
 		return controlConditionalPlacement(
@@ -654,7 +691,10 @@ export default function placeExtension (): void {
 	};
 
 	prototype.place = function place (owner, placer) {
-		ensureActive(this);
+		if (rejectDisposedComponent(this)) {
+			return this;
+		}
+
 		const placementOwner = owner === this ? getPlacementLifecycleOwner(this) : owner;
 		const authority = replacePlacementAuthority(this.element, placementOwner);
 
@@ -683,10 +723,15 @@ export default function placeExtension (): void {
 			}
 
 			placeState = placerResult;
-			ensureActive(this);
 		}
 		catch (error) {
 			cleanupAndRethrow(error, () => runCleanupSteps([cleanupPlaces, () => authority.release(true)]));
+		}
+
+		// The placer disposed this component: nothing is left to place.
+		if (rejectDisposedComponent(this)) {
+			runCleanupSteps([cleanupPlaces, () => authority.release(true)]);
+			return this;
 		}
 
 		try {

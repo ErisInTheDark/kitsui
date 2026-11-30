@@ -164,7 +164,10 @@ export abstract class ComputedState extends DerivedState {
 
 	/** Recomputes on the next read, and delivers now to listeners. */
 	recompute (): void {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return;
+		}
+
 		this.forced = true;
 		if (this.linking === "eager") {
 			this.publish();

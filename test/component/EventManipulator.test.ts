@@ -3,6 +3,7 @@ import { Component } from "../../src/component/Component";
 import { EventManipulator } from "../../src/component/EventManipulator";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { State } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 placeExtension();
 
@@ -112,7 +113,7 @@ describe("EventManipulator", () => {
 		const component = mountedWidget();
 		const lifecycle: Array<readonly [boolean, boolean]> = [];
 		let receivedValue: string | undefined;
-		let listenerError: unknown;
+		let refreshes = 0;
 
 		component.event.owned.on.WidgetCommit((event) => {
 			receivedValue = event.detail.value;
@@ -123,19 +124,16 @@ describe("EventManipulator", () => {
 				tweak: event => Object.defineProperty(event, "source", { value: "api" }),
 			});
 
-			try {
-				component.event.owned.on.WidgetRefresh(() => undefined);
-			}
-			catch (error) {
-				listenerError = error;
-			}
+			component.event.owned.on.WidgetRefresh(() => void refreshes++);
 		});
 
-		component.remove();
+		const reported = reportedBy(() => component.remove());
+		component.element.dispatchEvent(new CustomEvent("WidgetRefresh"));
 
 		expect(lifecycle).toEqual([[true, true]]);
 		expect(receivedValue).toBe("final");
-		expect(listenerError).toEqual(new Error("Disposed owners cannot be modified."));
+		expect(reported).toEqual([new Error("Disposed owners cannot be modified.")]);
+		expect(refreshes, "a listener registered while disposing should never subscribe").toBe(0);
 		expect(component.disposing).toBe(false);
 	});
 
@@ -146,11 +144,13 @@ describe("EventManipulator", () => {
 
 		component.remove();
 
-		expect(() => event.emit.WidgetCommit({ value: "late" }, {
+		let dispatched: boolean | undefined;
+		expect(reportedBy(() => dispatched = event.emit.WidgetCommit({ value: "late" }, {
 			tweak: () => {
 				tweaked = true;
 			},
-		})).toThrow("Disposed owners cannot be modified.");
+		}))).toHaveLength(1);
+		expect(dispatched).toBe(false);
 		expect(tweaked).toBe(false);
 	});
 

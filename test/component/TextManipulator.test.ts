@@ -4,6 +4,7 @@ import placeExtension from "../../src/component/extensions/placeExtension";
 import { GenericPropertyManipulator } from "../../src/component/GenericPropertyManipulator";
 import { TextManipulator } from "../../src/component/TextManipulator";
 import { State } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 placeExtension();
 
@@ -157,12 +158,13 @@ describe("TextManipulator", () => {
 		expect(host.element.textContent).toBe("done");
 	});
 
-	it("rejects updates after the owning component is disposed", () => {
+	it("ignores and reports updates after the owning component is disposed", () => {
 		const component = mountedComponent();
 		const text = component.text;
 
 		component.dispose();
 
-		expect(() => text.set("late")).toThrowError("Modifications are not allowed after owner disposal.");
+		expect(reportedBy(() => text.set("late"))).toHaveLength(1);
+		expect(component.element.textContent).toBe("");
 	});
 });

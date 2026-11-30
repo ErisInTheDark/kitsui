@@ -10,6 +10,7 @@ import breakdownExtension from "../../src/component/extensions/breakdownExtensio
 import placeExtension, { type Place } from "../../src/component/extensions/placeExtension";
 import { Marker } from "../../src/component/Marker";
 import { State } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 breakdownExtension();
 placeExtension();
@@ -410,17 +411,29 @@ describe("Component movement", () => {
 		second.remove();
 	});
 
-	it.each(["append", "prepend", "insert"] as const)("failed Marker %s against a disposed Component leaves the Marker live and unowned", (mode) => {
+	it.each(["append", "prepend"] as const)("a Marker %sed into a disposed Component is removed with it, reported", (mode) => {
 		const target = mountedComponent();
 		const marker = Marker(`failed-${mode}`);
 		target.remove();
 
 		try {
-			expect(() => {
+			expect(reportedBy(() => {
 				if (mode === "append") marker.appendTo(target);
-				else if (mode === "prepend") marker.prependTo(target);
-				else marker.insertTo("before", target);
-			}).toThrow();
+				else marker.prependTo(target);
+			})).toHaveLength(1);
+			expect(marker.disposed).toBe(true);
+		} finally {
+			if (!marker.disposed) marker.remove();
+		}
+	});
+
+	it("a Marker inserted beside a disposed Component stays live and unowned, reported", () => {
+		const target = mountedComponent();
+		const marker = Marker("failed-insert");
+		target.remove();
+
+		try {
+			expect(reportedBy(() => marker.insertTo("before", target))).toHaveLength(1);
 			expect(marker.disposed).toBe(false);
 			expect(marker.owner.get()).toBeNull();
 		} finally {
@@ -434,7 +447,7 @@ describe("Component movement", () => {
 		const detachedTarget = document.createElement("hr");
 
 		try {
-			expect(() => marker.insertTo(where, detachedTarget)).toThrow("Insert target was not found.");
+			expect(reportedBy(() => marker.insertTo(where, detachedTarget))).toEqual([new Error("Insert target was not found.")]);
 			expect(marker.owner.get()).toBe(host);
 			expect(marker.node.parentNode).toBe(host.element);
 			expect(marker.disposed).toBe(false);
@@ -1050,9 +1063,9 @@ describe("Component movement", () => {
 
 		if (transaction) {
 			place();
-			expect.soft(() => transaction.commit()).toThrow(firstError);
+			expect.soft(reportedBy(() => transaction.commit())).toEqual([firstError]);
 		} else {
-			expect.soft(place).toThrow(firstError);
+			expect.soft(reportedBy(place)).toEqual([firstError]);
 		}
 
 		expect.soft(Array.from(parent.childNodes)).toEqual([first, later]);

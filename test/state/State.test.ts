@@ -4,6 +4,7 @@ import placeExtension from "../../src/component/extensions/placeExtension";
 import { Owner, State } from "../../src/state/State";
 import { OrphanError, traceOrphans } from "../../src/utility/orphanCheck";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
+import { captureReported, reportedBy } from "../utility/captureReported";
 
 if (false) {
 	// @ts-expect-error State<string | undefined> should no longer be accepted.
@@ -276,7 +277,7 @@ describe("Owner", () => {
 		expect(owner.disposing).toBe(false);
 	});
 
-	it("runs later cleanup and afterDispose while exposing the first cleanup error", () => {
+	it("runs later cleanup and afterDispose, reporting every cleanup error instead of throwing", () => {
 		const firstCleanupError = new Error("first cleanup failed");
 		const laterCleanupError = new Error("later cleanup failed");
 		const phases: string[] = [];
@@ -294,14 +295,14 @@ describe("Owner", () => {
 			throw laterCleanupError;
 		});
 
-		let thrown: unknown;
+		const reported = captureReported();
 		try {
-			owner.dispose();
-		} catch (error) {
-			thrown = error;
+			expect.soft(() => owner.dispose()).not.toThrow();
+			expect.soft(reported.errors).toEqual([firstCleanupError, laterCleanupError]);
+		} finally {
+			reported.restore();
 		}
 
-		expect.soft(thrown).toBe(firstCleanupError);
 		expect.soft(phases).toEqual(["first cleanup", "later cleanup", "after"]);
 		expect.soft(owner.disposed).toBe(true);
 		expect(owner.disposing).toBe(false);
@@ -314,7 +315,13 @@ describe("Owner", () => {
 			}
 		}();
 
-		expect(() => owner.dispose()).toThrow("lifecycle failed");
+		const reported = captureReported();
+		try {
+			expect(() => owner.dispose()).not.toThrow();
+			expect(reported.messages()).toEqual(["lifecycle failed"]);
+		} finally {
+			reported.restore();
+		}
 		expect(owner.disposed).toBe(true);
 		expect(owner.disposing).toBe(false);
 	});
@@ -365,16 +372,16 @@ describe("Owner", () => {
 			throw new Error("later cleanup failed");
 		});
 
-		let thrown: unknown;
+		const reported = captureReported();
 		try {
+			expect.soft(() => owner.dispose()).not.toThrow();
 			owner.dispose();
-		} catch (error) {
-			thrown = error;
+			expect.soft(reported.errors[0]).toBe(errors[firstFailure]);
+		} finally {
+			reported.restore();
+			abortSpy?.mockRestore();
 		}
-		owner.dispose();
-		abortSpy?.mockRestore();
 
-		expect.soft(thrown).toBe(errors[firstFailure]);
 		expect.soft(phases).toEqual(["abort", "before", "cleanup", "later cleanup", "after"]);
 		expect.soft(owner.disposed).toBe(true);
 		expect(owner.disposing).toBe(false);
@@ -527,7 +534,7 @@ describe("Owner.release", () => {
 		expect(log).toEqual(["kept 1", "kept 2"]);
 	});
 
-	it("runs every cleanup when some throw, then rethrows the first error", () => {
+	it("runs every cleanup when some throw, reporting each error instead of throwing", () => {
 		const owner = new ReusableOwner();
 		const log: string[] = [];
 		owner.onCleanup(() => {
@@ -538,7 +545,13 @@ describe("Owner.release", () => {
 			throw new Error("second failure");
 		});
 
-		expect(() => owner.release()).toThrow("first failure");
+		const reported = captureReported();
+		try {
+			expect(() => owner.release()).not.toThrow();
+			expect(reported.messages()).toEqual(["first failure", "second failure"]);
+		} finally {
+			reported.restore();
+		}
 		expect(log).toEqual(["still ran"]);
 
 		owner.onCleanup(() => log.push("next generation"));
@@ -774,7 +787,7 @@ describe("State", () => {
 		expect(calls).toEqual([["idle", "done"]]);
 	});
 
-	it("settles every queued listener before rethrowing and does not starve later listeners", () => {
+	it("settles every queued listener, reporting a throwing one, and does not starve later listeners", () => {
 		const scheduled: VoidFunction[] = [];
 		const queueMicrotaskSpy = vi.spyOn(globalThis, "queueMicrotask").mockImplementation(callback => scheduled.push(callback));
 		const owner = mountedOwner();
@@ -789,15 +802,8 @@ describe("State", () => {
 
 		try {
 			state.set(1);
-			let thrown: unknown;
-			try {
-				scheduled.shift()!();
-			} catch (caught) {
-				thrown = caught;
-			}
-
+			expect.soft(reportedBy(() => scheduled.shift()!())).toEqual([error]);
 			expect.soft(calls).toEqual(["first", "later"]);
-			expect.soft(thrown).toBe(error);
 
 			releaseThrowing();
 			state.set(2);
@@ -1593,7 +1599,13 @@ describe("State", () => {
 		source.dispose();
 
 		expect(resolved.disposed, "disposing the source should dispose the derived or-state").toBe(true);
-		expect(() => (resolved as unknown as { recompute (): void }).recompute(), "a disposed or-state should stop responding to recompute calls").toThrowError("Disposed states cannot be modified.");
+		const reported = captureReported();
+		try {
+			expect(() => (resolved as unknown as { recompute (): void }).recompute(), "a disposed or-state should ignore recompute calls").not.toThrow();
+			expect(reported.messages()).toEqual(["Disposed states cannot be modified."]);
+		} finally {
+			reported.restore();
+		}
 
 		owner.remove();
 	});
@@ -2554,5 +2566,49 @@ describe("cleanup and notification ordering", () => {
 
 		expect(cleanupRegistrationCount(subscriber)).toBe(0);
 		subscriber.dispose();
+	});
+});
+
+describe("State failure isolation", () => {
+	it("keeps telling later immediate listeners and finishes the set when one throws", () => {
+		const owner = Owner();
+		const state = State(owner, 0);
+		const failure = new Error("immediate listener failed");
+		const heard: number[] = [];
+		state.subscribeImmediate(owner, () => {
+			throw failure;
+		});
+		state.subscribeImmediate(owner, value => void heard.push(value));
+		const reported = captureReported();
+
+		try {
+			expect(state.set(1)).toBe(1);
+			expect(state.update(value => value + 1)).toBe(2);
+			expect(heard).toEqual([1, 2]);
+			expect(reported.errors).toEqual([failure, failure]);
+		} finally {
+			reported.restore();
+			owner.dispose();
+		}
+	});
+
+	it("ignores writes to a disposed state, reporting it once", () => {
+		const owner = Owner();
+		const state = State(owner, 1);
+		let updated = false;
+		owner.dispose();
+		const reported = captureReported();
+
+		try {
+			expect(() => state.set(2)).not.toThrow();
+			expect(() => state.update(() => {
+				updated = true;
+				return 3;
+			})).not.toThrow();
+			expect(updated).toBe(false);
+			expect(reported.messages()).toEqual(["Disposed states cannot be modified."]);
+		} finally {
+			reported.restore();
+		}
 	});
 });

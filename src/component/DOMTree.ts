@@ -1,4 +1,5 @@
 import { runCleanupSteps } from "../utility/cleanup";
+import { reportUncaught } from "../utility/reportUncaught";
 
 export type DOMParent = ParentNode & Node & {
 	insertBefore (node: Node, child: Node | null): Node;
@@ -699,8 +700,6 @@ function placePhysically (nodes: readonly Node[], placement: DOMPlacement, onPla
 		}
 	}
 
-	let failed = false;
-	let firstError: unknown;
 	for (const placementNode of placedNodes) {
 		if (physicalParentOf(placementNode.node) !== parent) {
 			continue;
@@ -709,15 +708,8 @@ function placePhysically (nodes: readonly Node[], placement: DOMPlacement, onPla
 		try {
 			runPlacementCallbacks(placementNode, onPlaced);
 		} catch (error) {
-			if (!failed) {
-				failed = true;
-				firstError = error;
-			}
+			reportUncaught(error);
 		}
-	}
-
-	if (failed) {
-		throw firstError;
 	}
 }
 

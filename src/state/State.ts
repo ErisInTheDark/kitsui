@@ -1,5 +1,7 @@
 import { cancelNextTickCheck } from "../utility/nextTickCheck";
 import { OrphanError, scheduleOrphanCheck } from "../utility/orphanCheck";
+import { rejectDisposed } from "../utility/rejectDisposed";
+import { reportUncaught } from "../utility/reportUncaught";
 
 /**
  * Function invoked during cleanup to release resources.
@@ -156,25 +158,19 @@ export function createStateGraph (): StateGraph {
 }
 
 /**
- * Delivers everything queued on the graph now.
+ * Delivers everything queued on the graph now. A throwing listener is reported and the rest are still told.
  * @internal
  */
 export function flushGraph (graph: StateGraph): void {
 	graph.scheduled = false;
-	let failed = false;
-	let firstError: unknown;
 	try {
 		graph.prepare?.();
 	} catch (error) {
-		failed = true;
-		firstError = error;
+		reportUncaught(error);
 	}
 
 	const links = graph.pending;
 	if (links.length === 0) {
-		if (failed) {
-			throw firstError;
-		}
 		return;
 	}
 
@@ -196,24 +192,20 @@ export function flushGraph (graph: StateGraph): void {
 		link.pendingFinalValue = undefined;
 	}
 
-	for (let index = 0; index < count; index++) {
-		const link = links[index];
-		if (!deliver[index] || link.source === null) {
-			continue;
-		}
-
+	// One try per flush rather than per link: a throw reports, skips past the failed link and resumes.
+	let index = 0;
+	while (index < count) {
 		try {
-			link.notify(finals[index], originals[index]);
-		} catch (error) {
-			if (!failed) {
-				failed = true;
-				firstError = error;
+			for (; index < count; index++) {
+				const link = links[index];
+				if (deliver[index] && link.source !== null) {
+					link.notify(finals[index], originals[index]);
+				}
 			}
+		} catch (error) {
+			reportUncaught(error);
+			index++;
 		}
-	}
-
-	if (failed) {
-		throw firstError;
 	}
 }
 
@@ -400,6 +392,7 @@ abstract class OwnerClass {
 	 * Disposes this owner and invokes all registered cleanup functions.
 	 * Once disposed, an owner cannot be used again.
 	 * Subsequent calls to `dispose()` are no-ops.
+	 * A throwing cleanup or disposal hook is reported as uncaught and the rest still run, so disposing never throws.
 	 */
 	dispose (): void {
 		if (this.disposedValue) {
@@ -408,24 +401,18 @@ abstract class OwnerClass {
 
 		this.disposedValue = true;
 		this.disposingValue = true;
-		let firstError: unknown;
-		let failed = false;
 
 		try {
 			try {
 				this.abortController?.abort();
 			} catch (error) {
-				failed = true;
-				firstError = error;
+				reportUncaught(error);
 			}
 
 			try {
 				this.beforeDispose();
 			} catch (error) {
-				if (!failed) {
-					failed = true;
-					firstError = error;
-				}
+				reportUncaught(error);
 			}
 
 			let link = this.cleanupHead;
@@ -441,10 +428,7 @@ abstract class OwnerClass {
 					try {
 						link.runCleanup();
 					} catch (error) {
-						if (!failed) {
-							failed = true;
-							firstError = error;
-						}
+						reportUncaught(error);
 					}
 				}
 				link = next;
@@ -453,18 +437,11 @@ abstract class OwnerClass {
 			try {
 				this.afterDispose();
 			} catch (error) {
-				if (!failed) {
-					failed = true;
-					firstError = error;
-				}
+				reportUncaught(error);
 			}
 		}
 		finally {
 			this.disposingValue = false;
-		}
-
-		if (failed) {
-			throw firstError;
 		}
 	}
 
@@ -472,7 +449,7 @@ abstract class OwnerClass {
 	 * Releases everything bound to this owner, leaving it alive to own more, for objects that are reused after being removed.
 	 *
 	 * Aborts the current {@link signal}, then runs every cleanup registered so far exactly as disposal would, each once and in order,
-	 * rethrowing the first error after all have run. Disposal hooks don't run and {@link disposed} stays false. A later read of
+	 * reporting each error as uncaught instead of throwing. Disposal hooks don't run and {@link disposed} stays false. A later read of
 	 * `signal` gets a fresh one. Cleanups registered while this runs belong to the next release or disposal. Does nothing once disposed.
 	 *
 	 * Protected because kitsui's own owners, such as components and states, register cleanups on themselves that assume they run once.
@@ -499,14 +476,10 @@ abstract class OwnerClass {
 			link = next;
 		}
 
-		let firstError: unknown;
-		let failed = false;
-
 		try {
 			controller?.abort();
 		} catch (error) {
-			failed = true;
-			firstError = error;
+			reportUncaught(error);
 		}
 
 		for (const released of links) {
@@ -518,15 +491,8 @@ abstract class OwnerClass {
 			try {
 				released.runCleanup();
 			} catch (error) {
-				if (!failed) {
-					failed = true;
-					firstError = error;
-				}
+				reportUncaught(error);
 			}
-		}
-
-		if (failed) {
-			throw firstError;
 		}
 	}
 
@@ -880,11 +846,14 @@ class StateClass<T> extends OwnerClass {
 	 * the value is unchanged and no listeners are invoked.
 	 * Immediate listeners are invoked synchronously; queued listeners are batched and called asynchronously.
 	 * @param nextValue The new value for this state.
+	 * A disposed state ignores the write, reporting it as uncaught.
 	 * @returns The new state value.
-	 * @throws If the state has been disposed.
 	 */
 	set (nextValue: T): T {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.currentValue;
+		}
+
 		assertDefinedStateValue(nextValue);
 		const fixedValue = fixStateValue(this.fixFunction, nextValue);
 
@@ -940,9 +909,20 @@ class StateClass<T> extends OwnerClass {
 
 	private deliver (immediateLinks: StateLink<any>[] | null, force: boolean, previousValue: T, value: T): void {
 		if (immediateLinks !== null) {
-			for (const link of immediateLinks) {
-				if (link.source === this) {
-					link.notify(value, previousValue);
+			// A throwing listener is reported and the rest still hear; one try per delivery, resumed past the failed link.
+			const count = immediateLinks.length;
+			let index = 0;
+			while (index < count) {
+				try {
+					for (; index < count; index++) {
+						const link = immediateLinks[index];
+						if (link.source === this) {
+							link.notify(value, previousValue);
+						}
+					}
+				} catch (error) {
+					reportUncaught(error);
+					index++;
 				}
 			}
 		}
@@ -1004,11 +984,14 @@ class StateClass<T> extends OwnerClass {
 	 * Returning `undefined` keeps the current value, which is still passed through `fix()` and emitted to listeners.
 	 * Unlike {@link set}, `update` always notifies listeners, even when the effective value is unchanged.
 	 * @param updater Function that transforms the current value to a new value.
+	 * A disposed state skips the updater, reporting the update as uncaught.
 	 * @returns The stored state value after the update.
-	 * @throws If the state has been disposed.
 	 */
 	update (updater: StateUpdater<T>): T {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.currentValue;
+		}
+
 		const nextValue = updater(this.currentValue);
 		return this.commit(fixStateValue(this.fixFunction, nextValue === undefined ? this.currentValue : nextValue), true);
 	}
@@ -1018,10 +1001,12 @@ class StateClass<T> extends OwnerClass {
 	 * This affects all subsequent calls to `set()` but does not re-evaluate existing listeners.
 	 * @param equals Custom equality function.
 	 * @returns This state instance for method chaining.
-	 * @throws If the state has been disposed.
 	 */
 	setEquality (equals: StateEqualityFunction<T>): this {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this;
+		}
+
 		this.equalityFunction = equals;
 		return this;
 	}
@@ -1226,10 +1211,8 @@ class StateClass<T> extends OwnerClass {
 		}
 	}
 
-	private ensureActive (): void {
-		if (this.disposed) {
-			throw new Error("Disposed states cannot be modified.");
-		}
+	private rejectDisposed (): boolean {
+		return rejectDisposed(this, "Disposed states cannot be modified.");
 	}
 }
 

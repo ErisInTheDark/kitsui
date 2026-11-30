@@ -8,6 +8,7 @@ import { Style } from "../../src/component/Style";
 import { Owner, State, type CleanupFunction } from "../../src/state/State";
 import { OrphanError, traceOrphans } from "../../src/utility/orphanCheck";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
+import { captureReported, reportedBy } from "../utility/captureReported";
 
 declare module "../../src/component/Component" {
 	interface ComponentExtensions {
@@ -850,9 +851,8 @@ describe("Component", () => {
 		}
 	});
 
-	it("releases later claims in one prepared selection after the first controlled child disposal throws", () => {
+	it("disposes every child of a prepared selection handed to a parent that disposes mid-append, even when one cleanup throws", () => {
 		const host = mountedComponent("section");
-		const reuseHost = mountedComponent("aside");
 		const trigger = Component("button");
 		const first = Component("span");
 		const later = Component("b");
@@ -864,23 +864,18 @@ describe("Component", () => {
 		trigger.event.owned.on.Mount(() => host.remove());
 
 		try {
-			expect.soft(() => host.append(trigger, selection)).toThrow(cleanupError);
+			expect.soft(reportedBy(() => host.append(trigger, selection))).toEqual([cleanupError]);
 			expect.soft(first.disposed).toBe(true);
-			expect.soft(later.disposed).toBe(false);
-			expect.soft(later.element.parentNode).toBeNull();
-			expect.soft(() => reuseHost.append(State.Readonly<Component | null>(later))).not.toThrow();
-			expect(later.element.parentNode).toBe(reuseHost.element);
+			expect(later.disposed).toBe(true);
 		} finally {
 			if (!host.disposed) host.remove();
-			if (!reuseHost.disposed) reuseHost.remove();
 			if (!first.disposed) first.remove();
 			if (!later.disposed) later.remove();
 		}
 	});
 
-	it.each(["ordinary", "conditional"] as const)("releases the newly claimed %s selection when old-child cleanup throws", (api) => {
+	it.each(["ordinary", "conditional"] as const)("still places the new %s selection when old-child cleanup throws", (api) => {
 		const host = mountedComponent("section");
-		const reuseHost = mountedComponent("aside");
 		const oldChild = Component("span");
 		const newChild = Component("b");
 		const cleanupError = new Error(`${api} old-child cleanup failed`);
@@ -893,17 +888,12 @@ describe("Component", () => {
 			if (api === "ordinary") host.append(selection);
 			else host.appendWhen(State.Readonly(true), selection);
 
-			expect.soft(() => selection.set(newChild)).toThrow(cleanupError);
+			expect.soft(reportedBy(() => selection.set(newChild))).toEqual([cleanupError]);
 			expect.soft(oldChild.disposed).toBe(true);
 			expect.soft(newChild.disposed).toBe(false);
-			expect.soft(newChild.element.parentNode).toBeNull();
-			expect.soft(() => api === "ordinary"
-				? reuseHost.append(State.Readonly<Component | null>(newChild))
-				: reuseHost.appendWhen(State.Readonly(true), State.Readonly<Component | null>(newChild))).not.toThrow();
-			expect(newChild.element.parentNode).toBe(reuseHost.element);
+			expect(newChild.element.parentNode).toBe(host.element);
 		} finally {
 			if (!host.disposed) host.remove();
-			if (!reuseHost.disposed) reuseHost.remove();
 			if (!oldChild.disposed) oldChild.remove();
 			if (!newChild.disposed) newChild.remove();
 		}
@@ -1039,9 +1029,7 @@ describe("Component", () => {
 
 		component.remove();
 
-		expect(() => {
-			counter.set(1);
-		}).toThrow("Disposed states cannot be modified.");
+		expect(reportedBy(() => counter.set(1))).toHaveLength(1);
 		expect(calls).toEqual([0]);
 	});
 
@@ -1110,7 +1098,7 @@ describe("Component", () => {
 		host.appendWhen(firstVisible, first);
 		host.appendWhen(laterVisible, later);
 
-		expect.soft(() => host.clear()).toThrow(cleanupError);
+		expect.soft(reportedBy(() => host.clear())).toEqual([cleanupError]);
 		expect.soft(firstRelease).toHaveBeenCalledOnce();
 		expect.soft(laterRelease).toHaveBeenCalledOnce();
 		expect.soft(first.disposed).toBe(true);
@@ -1130,7 +1118,7 @@ describe("Component", () => {
 		parent.append(first, later);
 
 		try {
-			expect.soft(() => parent.remove()).toThrow(cleanupError);
+			expect.soft(reportedBy(() => parent.remove())).toEqual([cleanupError]);
 			expect.soft(parent.disposed).toBe(true);
 			expect.soft(parent.disposing).toBe(false);
 			expect.soft(first.disposed).toBe(true);
@@ -3653,5 +3641,76 @@ describe("Component", () => {
 
 		expect(component.attribute).toBeInstanceOf(AttributeManipulator);
 		expect(component.attribute).toBe(component.attribute);
+	});
+});
+
+describe("Component after disposal", () => {
+	it("ignores a late caller's mutations without throwing, reporting the component once", () => {
+		const component = mountedComponent("div");
+		const style = Style.Class("late-disposed-style", { color: "red" });
+		component.remove();
+		const reported = captureReported();
+
+		try {
+			expect(() => component
+				.text.set("late")
+				.class.add(style)
+				.attribute.set("data-late", "yes")
+				.append(document.createElement("i"))
+				.clear()).not.toThrow();
+			expect(reported.errors, "one stray caller should surface as one error").toHaveLength(1);
+			expect(component.element.textContent).toBe("");
+			expect(component.element.classList.contains(style.className)).toBe(false);
+			expect(component.element.hasAttribute("data-late")).toBe(false);
+			expect(component.element.childNodes).toHaveLength(0);
+		} finally {
+			reported.restore();
+		}
+	});
+
+	it("disposes a child handed to a disposed parent instead of leaving it unowned", () => {
+		const parent = mountedComponent("div");
+		parent.remove();
+		const child = Component("span");
+		const reported = captureReported();
+
+		try {
+			expect(() => parent.append(child)).not.toThrow();
+			expect(child.disposed).toBe(true);
+			expect(reported.messages()).toEqual(["Disposed components cannot be modified."]);
+		} finally {
+			reported.restore();
+		}
+	});
+
+	it("skips a disposed child while placing the rest", () => {
+		const parent = mountedComponent("div");
+		const dead = Component("b");
+		dead.remove();
+		const live = Component("span");
+		const reported = captureReported();
+
+		try {
+			expect(() => parent.append(dead, live)).not.toThrow();
+			expect([...parent.element.childNodes]).toEqual([live.element]);
+			expect(reported.messages()).toEqual(["Disposed components cannot be placed."]);
+		} finally {
+			reported.restore();
+			parent.remove();
+		}
+	});
+
+	it("still runs an extension factory, so the extended members exist", () => {
+		const component = mountedComponent("div");
+		component.remove();
+		const reported = captureReported();
+
+		try {
+			const extended = component.extend(() => ({ greet: () => "hi" }));
+			expect(extended.greet()).toBe("hi");
+			expect(reported.errors).toHaveLength(1);
+		} finally {
+			reported.restore();
+		}
 	});
 });

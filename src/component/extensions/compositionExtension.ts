@@ -1,6 +1,7 @@
 import type { Component, ComponentBuilderFunction } from "../Component";
 import { Component as ComponentFactory } from "../Component";
 import { hasComponentBuilder, markComponentBuilder } from "../ComponentComposition";
+import { rejectDisposed } from "../../utility/rejectDisposed";
 
 declare module "../Component" {
 	interface ComponentExtensions {
@@ -43,12 +44,6 @@ function isComponent (value: unknown): value is Component {
 	return value instanceof ComponentFactory.extend();
 }
 
-function ensureActive (component: Component): void {
-	if (component.disposed) {
-		throw new Error("Disposed components cannot be modified.");
-	}
-}
-
 /**
  * Registers component composition extensions.
  * Safe to call multiple times; subsequent calls are no-ops.
@@ -67,7 +62,8 @@ export default function compositionExtension (): void {
 		builder: ComponentBuilderFunction<PARAMS, RESULT>,
 		...params: PARAMS
 	): Component & RESULT {
-		ensureActive(this);
+		// Still builds on a disposed component, so the members its callers expect exist; the builder's own changes do nothing.
+		rejectDisposed(this, "Disposed components cannot be modified.");
 
 		if (typeof builder !== "function") {
 			throw new TypeError("Component.and requires a builder function.");

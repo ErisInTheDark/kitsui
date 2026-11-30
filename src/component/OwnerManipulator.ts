@@ -18,15 +18,13 @@ export class OwnerManipulator<HOST extends Owner & { remove (): void; }> extends
 	 * Adds an explicit owner claim to the host.
 	 * A non-null id replaces any previous claim registered in the same slot.
 	 * Anonymous claims are deduplicated by owner.
+	 * An already disposed owner's claim ends at once, removing a host left with no other owner; it is reported as uncaught.
 	 * @param owner Explicit owner to register.
 	 * @param id Optional keyed claim slot.
 	 * @returns The owning host for fluent chaining.
 	 * @throws If the host attempts to own itself.
 	 */
 	add (owner: Owner, id: string | null = null): HOST {
-		if (this.owner.disposed || owner.disposed) {
-			throw new Error("Disposed owners cannot be modified.");
-		}
 		if (owner === this.owner) {
 			throw new Error("An owner cannot own itself.");
 		}

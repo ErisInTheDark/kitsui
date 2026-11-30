@@ -4,6 +4,7 @@ import placeExtension from "../../src/component/extensions/placeExtension";
 import { Marker } from "../../src/component/Marker";
 import { OwnerManipulator } from "../../src/component/OwnerManipulator";
 import { Owner } from "../../src/state/State";
+import { captureReported } from "../utility/captureReported";
 
 placeExtension();
 
@@ -140,33 +141,57 @@ describe("OwnerManipulator", () => {
 		}
 	});
 
-	it("rejects a disposed owner atomically", () => {
+	it("keeps a host's other owners when it is claimed by a disposed owner, reporting the claim", () => {
 		const host = mountedComponent("section");
 		const owner = host.owner;
 		const liveOwner = new TestOwner();
 		const disposedOwner = new TestOwner();
 		owner.add(liveOwner, "keyed");
 		disposedOwner.remove();
+		const reported = captureReported();
 
 		try {
-			expect.soft(() => owner.add(disposedOwner, "keyed")).toThrow("Disposed owners cannot be modified.");
+			expect.soft(() => owner.add(disposedOwner, "keyed")).not.toThrow();
+			expect.soft(reported.messages()).toEqual(["Disposed owners cannot be modified."]);
 			expect.soft(host.disposed).toBe(false);
 			expect.soft(owner.getAll()).toEqual([liveOwner]);
 			expect(owner.get()).toBe(liveOwner);
 		} finally {
+			reported.restore();
 			if (!host.disposed) host.remove();
 			if (!liveOwner.disposed) liveOwner.remove();
 		}
 	});
 
-	it("rejects a live claimant atomically after the cached host owner is disposed", () => {
+	it("removes a host whose only owner is already disposed, as if that owner had just disposed", () => {
+		const disposedOwner = new TestOwner();
+		disposedOwner.remove();
+		const reported = captureReported();
+
+		try {
+			let host!: Component;
+			expect(() => host = Component("span").owner.add(disposedOwner)).not.toThrow();
+			expect.soft(host.disposed).toBe(true);
+			expect(reported.messages()).toEqual(["Disposed owners cannot be modified."]);
+		} finally {
+			reported.restore();
+		}
+	});
+
+	it("ignores a live claimant after the cached host owner is disposed", () => {
 		const host = mountedComponent("section");
 		const owner = host.owner;
 		const claimant = new TestOwner();
 		host.remove();
+		const reported = captureReported();
 
-		expect.soft(() => owner.add(claimant)).toThrow("Disposed owners cannot be modified.");
-		expect.soft(owner.getAll()).toEqual([]);
-		expect(() => claimant.remove()).not.toThrow();
+		try {
+			expect.soft(() => owner.add(claimant)).not.toThrow();
+			expect.soft(reported.errors).toHaveLength(1);
+			expect.soft(owner.getAll()).toEqual([]);
+			expect(() => claimant.remove()).not.toThrow();
+		} finally {
+			reported.restore();
+		}
 	});
 });

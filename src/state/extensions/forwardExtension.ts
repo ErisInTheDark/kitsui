@@ -112,7 +112,10 @@ class ForwardState extends DerivedState {
 	}
 
 	set (next: unknown): unknown {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this.value;
+		}
+
 		const selected = this.list ? null : this.pick()[0];
 		if (selected === null || !selected.isMutable()) {
 			throw new TypeError("forward: the selected state is readonly.");

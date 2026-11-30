@@ -2,6 +2,8 @@ import type { Emitter } from "../event/Emitter";
 import { cachedView, hasVerb, limitVerb, nextVerb, offVerb, onceVerb, onVerb, ownedOnceVerb, ownedOnVerb, until, whenVerb, type ViewConstructor } from "../event/SubscribeVerbs";
 import { anyHandler, findInstanceList, InstanceSubscriptionList, NO_CLASS, resolveListHandlers, subscribe, type EventCell, type HandlerInput } from "../event/Subscriptions";
 import { isOwner, State, type Owner } from "../state/State";
+import { rejectDisposed } from "../utility/rejectDisposed";
+import { reportUncaught } from "../utility/reportUncaught";
 import type { Component } from "./Component";
 
 type HostedEvent<TEvent extends Event, THost extends Owner, THostKey extends string> = TEvent & {
@@ -135,17 +137,6 @@ function stopImmediately (this: Event): void {
 	Event.prototype.stopImmediatePropagation.call(this);
 }
 
-/** A throwing listener is reported the way the DOM reports one, and the rest still run. */
-function report (error: unknown): void {
-	if (typeof reportError === "function") {
-		reportError(error);
-	} else {
-		queueMicrotask(() => {
-			throw error;
-		});
-	}
-}
-
 /**
  * The listeners of one event on one target. It is also the one native listener for that event, attached while it has any,
  * which runs the listeners in kitsui order: by priority, then subscription order.
@@ -195,7 +186,7 @@ class ElementEventList extends InstanceSubscriptionList implements EventListener
 				try {
 					handler(hosted);
 				} catch (error) {
-					report(error);
+					reportUncaught(error);
 				}
 
 				if (guarded && stoppedEvents.has(event)) {
@@ -313,8 +304,8 @@ export class EventManipulator<THost extends Owner = Component, THostKey extends 
 	}
 
 	private subscribeCell (cell: EventCell, owner: unknown, listener: HandlerInput, priority: number | undefined, once: boolean): void {
-		if (this.owner.disposed) {
-			throw new Error("Disposed owners cannot be modified.");
+		if (rejectDisposed(this.owner, "Disposed owners cannot be modified.")) {
+			return;
 		}
 
 		if (!isOwner(owner)) {
@@ -362,8 +353,8 @@ export class EventManipulator<THost extends Owner = Component, THostKey extends 
 				}
 
 				return (detail?: unknown, options?: EventDispatchOptions<CustomEvent>) => {
-					if (this.owner.disposed && !this.owner.disposing) {
-						throw new Error("Disposed owners cannot be modified.");
+					if (!this.owner.disposing && rejectDisposed(this.owner, "Disposed owners cannot be modified.")) {
+						return false;
 					}
 
 					const { tweak, ...init } = options ?? {};

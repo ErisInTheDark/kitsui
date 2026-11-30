@@ -151,7 +151,7 @@ widget.event.owned.on.WidgetCommit(event => {
 
 `event.emit.*` and `event.dispatch.*` are aliases that construct the mapped `CustomEvent`, run the optional `tweak` callback, and return the target's native `dispatchEvent` result. Native `CustomEvent` defaults are preserved, so kitsui custom events do not bubble unless `bubbles: true` is explicitly supplied. Bubbling does not add the feature event to ancestor component types; an ancestor must still opt into the event map before its typed `event` API exposes that name.
 
-Synchronous `Dispose` handlers may emit final custom notifications while the owner reports both `disposed` and `disposing`. This is a narrow lifecycle window: listener registration and other component mutations remain forbidden, and custom-event emission is rejected again after disposal finishes.
+Synchronous `Dispose` handlers may emit final custom notifications while the owner reports both `disposed` and `disposing`. This is a narrow lifecycle window: listener registration and other component mutations are still rejected, and custom-event emission is rejected again after disposal finishes.
 
 ## State And Derived Values
 
@@ -222,6 +222,8 @@ When a scope belongs to a UI subtree, use the `Component` as its owner. Integrat
 
 Every owner exposes a lifetime-bound `signal` for cancellable platform work.
 
+kitsui never throws into its caller over lifetimes or someone else's failure. Changing something already disposed does nothing, and handing a component to a disposed owner disposes it. A throwing listener or cleanup lets the rest run. Each of these is reported as uncaught (through `reportError`), so the bug stays visible without breaking the code that happened to trigger it. Passing kitsui invalid arguments still throws.
+
 An object that is removed and later reused can subclass `Owner` and widen the protected `release()`. It runs every cleanup and aborts the signal as disposal would, but the owner stays alive to own more.
 
 ```ts
@@ -284,7 +286,7 @@ const [creature] = await human.event.next.creatureKilled()
 const click = await button.event.next.click()
 ```
 
-There are also `off`, `has` (whether anything listens), and `limit` (how many subscriptions before a leak warning). Component listeners run highest priority first, then in subscription order; `stopImmediatePropagation()` skips the rest, and a throwing listener is reported without stopping them.
+There are also `off`, `has` (whether anything listens), and `limit` (how many subscriptions before a leak warning). Listeners run highest priority first, then in subscription order; on components `stopImmediatePropagation()` skips the rest. A throwing listener is reported without stopping the others, and its result is left out of `first`, `reduce`, `collect` and `async`.
 
 `until` ends subscriptions at the first of any events, owners, states, or promises:
 

@@ -7,6 +7,7 @@ import forwardExtension from "../../src/state/extensions/forwardExtension";
 import groupExtension from "../../src/state/extensions/groupExtension";
 import mappingExtension from "../../src/state/extensions/mappingExtension";
 import { Owner, State } from "../../src/state/State";
+import { captureReported } from "../utility/captureReported";
 
 forwardExtension();
 mappingExtension();
@@ -1030,7 +1031,7 @@ describe("LazyState", () => {
 		owner.dispose();
 	});
 
-	it("keeps delivering to the others when a listener throws, then rethrows", () => {
+	it("keeps delivering to the others when a listener throws, reporting it instead of throwing", () => {
 		const owner = Owner();
 		const a = new Item({ attack: 1 });
 		const b = new Item({ attack: 1 });
@@ -1039,10 +1040,31 @@ describe("LazyState", () => {
 		b.$attack.subscribe(owner, () => { reached = true; });
 		a.quality = 2;
 		b.quality = 2;
+		const reported = captureReported();
 		try {
-			expect(() => LazyState.flush()).toThrow("listener");
+			expect(() => LazyState.flush()).not.toThrow();
 			expect(reached).toBe(true);
+			expect(reported.messages()).toEqual(["listener"]);
 		} finally {
+			reported.restore();
+			owner.dispose();
+		}
+	});
+
+	it("finishes a model write whose immediate listener throws", () => {
+		const owner = Owner();
+		const item = new Item({ attack: 10 });
+		const heard: number[] = [];
+		item.$quality.subscribeImmediate(owner, () => { throw new Error("immediate listener"); });
+		item.$quality.subscribeImmediate(owner, value => void heard.push(value as number));
+		const reported = captureReported();
+		try {
+			expect(() => item.quality = 3).not.toThrow();
+			expect(item.quality).toBe(3);
+			expect(heard).toEqual([3]);
+			expect(reported.messages()).toEqual(["immediate listener"]);
+		} finally {
+			reported.restore();
 			owner.dispose();
 		}
 	});

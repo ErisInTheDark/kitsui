@@ -2,6 +2,8 @@ import { Owner, State, type CleanupFunction } from "../state/State";
 import { cleanupAndRethrow, runCleanupSteps } from "../utility/cleanup";
 import { cancelNextTickCheck, scheduleNextTickCheck } from "../utility/nextTickCheck";
 import { OrphanError, scheduleOrphanCheck } from "../utility/orphanCheck";
+import { rejectDisposed } from "../utility/rejectDisposed";
+import { reportUncaught } from "../utility/reportUncaught";
 import { AriaManipulator } from "./AriaManipulator";
 import { AttributeManipulator } from "./AttributeManipulator";
 import type { Falsy } from "./ClassManipulator";
@@ -719,8 +721,6 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes a ClassManipulator for adding/removing CSS classes.
 	 */
 	get class (): ClassManipulator<this> {
-		this.ensureActive();
-
 		const manipulator = new ClassManipulator(this, this.element);
 		Object.defineProperty(this, "class", {
 			configurable: true,
@@ -736,8 +736,6 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes an AttributeManipulator for managing element attributes.
 	 */
 	get attribute (): AttributeManipulator<this> {
-		this.ensureActive();
-
 		const manipulator = new AttributeManipulator(this, this.element);
 		Object.defineProperty(this, "attribute", {
 			configurable: true,
@@ -753,8 +751,6 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes a StyleManipulator for managing inline styles.
 	 */
 	get style (): StyleManipulator<this> {
-		this.ensureActive();
-
 		const manipulator = new StyleManipulator(this, this.element);
 		Object.defineProperty(this, "style", {
 			configurable: true,
@@ -770,8 +766,6 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes an AriaManipulator for managing ARIA attributes.
 	 */
 	get aria (): AriaManipulator<this> {
-		this.ensureActive();
-
 		const manipulator = new AriaManipulator(this, this.attribute);
 		Object.defineProperty(this, "aria", {
 			configurable: true,
@@ -787,8 +781,6 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes an OwnerManipulator for managing explicit owners.
 	 */
 	get owner (): OwnerManipulator<this> {
-		this.ensureActive();
-
 		const manipulator = new OwnerManipulator(this, () => {
 			this.refreshOrphanCheck();
 		});
@@ -806,8 +798,6 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes a TextManipulator for managing text content.
 	 */
 	get text (): TextManipulator<this> {
-		this.ensureActive();
-
 		const manipulator = new TextManipulator(this);
 		Object.defineProperty(this, "text", {
 			configurable: true,
@@ -823,8 +813,6 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes an EventManipulator for managing host event listeners.
 	 */
 	get event (): EventManipulator<this> {
-		this.ensureActive();
-
 		const manipulator = new EventManipulator<this, "component", ComponentHTMLElementEventMap>(this, this.element);
 		Object.defineProperty(this, "event", {
 			configurable: true,
@@ -844,7 +832,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * @returns This component for chaining.
 	 */
 	append (...children: ComponentChildren[]): this {
-		this.ensureActive();
+		this.rejectDisposed();
 		const preparedChildren = this.prepareComponentChildren(this.expandChildren(children), false);
 
 		this.processPreparedChildren(preparedChildren, (prepared) => {
@@ -863,6 +851,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			}
 
 			const node = this.resolveNode(child);
+			if (node === null) return;
 			const insertedNodes = snapshotDirectInsertedNodes(node);
 			if (!DOMTree.canPlace(insertedNodes, { type: "append", parent: this.element })) return;
 			for (const insertedNode of insertedNodes) replacePlacementAuthority(insertedNode);
@@ -881,7 +870,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * @returns This component for chaining.
 	 */
 	prepend (...children: ComponentChildren[]): this {
-		this.ensureActive();
+		this.rejectDisposed();
 		const preparedChildren = this.prepareComponentChildren(this.expandChildren(children), false);
 		let referenceNode = DOMTree.firstChildOf(this.element);
 
@@ -904,6 +893,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			}
 
 			const node = this.resolveNode(child);
+			if (node === null) return;
 			const placement = referenceNode
 				? { type: "before" as const, reference: referenceNode }
 				: { type: "append" as const, parent: this.element };
@@ -926,22 +916,21 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Strings are converted to text nodes. Falsy values are filtered out. Useful for inserting siblings.
 	 * @param where - "before" to insert before this component, or "after" to insert after.
 	 * @param nodes - One or more nodes, strings, iterables, or ComponentSelectionState to insert.
+	 * A component without a parent node inserts nothing, reporting it as uncaught.
 	 * @returns This component for chaining.
-	 * @throws If this component has no parent node.
 	 */
 	insert (where: InsertWhere, ...nodes: ComponentChildren[]): this {
-		this.ensureActive();
-
+		const disposed = this.rejectDisposed();
 		const insertables = this.expandChildren(nodes);
 
 		if (insertables.length === 0) {
 			return this;
 		}
 
-		const parentNode = DOMTree.parentOf(this.element);
-
-		if (!isDOMParent(parentNode)) {
-			throw new Error("Insert target was not found.");
+		// A disposed component disposes what it was handed instead, below.
+		if (!disposed && !isDOMParent(DOMTree.parentOf(this.element))) {
+			reportUncaught(new Error("Insert target was not found."));
+			return this;
 		}
 
 		const orderedInsertables = where === "before"
@@ -964,6 +953,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			}
 
 			const resolvedNode = this.resolveNode(node);
+			if (resolvedNode === null) return;
 			const insertedNodes = snapshotDirectInsertedNodes(resolvedNode);
 			if (!DOMTree.canPlace(insertedNodes, { type: where, reference: this.element })) return;
 			for (const insertedNode of insertedNodes) replacePlacementAuthority(insertedNode);
@@ -982,7 +972,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * @returns This component for chaining.
 	 */
 	appendWhen (state: State.Readonly<boolean>, ...nodes: ComponentChildren[]): this {
-		this.ensureActive();
+		this.rejectDisposed();
 		const preparedNodes = this.prepareComponentChildren(this.expandConditionalChildren(nodes), true);
 
 		this.processPreparedChildren(preparedNodes, (prepared) => {
@@ -1017,7 +1007,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * @returns This component for chaining.
 	 */
 	prependWhen (state: State.Readonly<boolean>, ...nodes: ComponentChildren[]): this {
-		this.ensureActive();
+		this.rejectDisposed();
 		const referenceNode = DOMTree.firstChildOf(this.element);
 		const preparedNodes = this.prepareComponentChildren(this.expandConditionalChildren(nodes), true);
 
@@ -1054,7 +1044,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * @returns This component for chaining.
 	 */
 	insertWhen (state: State.Readonly<boolean>, where: InsertWhere, ...nodes: ComponentChildren[]): this {
-		this.ensureActive();
+		this.rejectDisposed();
 		const insertables = this.expandConditionalChildren(nodes);
 		const orderedInsertables = where === "before"
 			? insertables
@@ -1318,7 +1308,10 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * @returns This component for chaining.
 	 */
 	clear (): this {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this;
+		}
+
 		if (this.structuralCleanups.size === 0 && !DOMTree.hasPendingChildChanges(this.element) && this.element.shadowRoot === null && hasOnlyTextChildren(this.element)) {
 			// Text nodes can't be wrapped or owned, so there is nothing to dispose; just drop them.
 			this.element.textContent = "";
@@ -1354,7 +1347,9 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 */
 	use<TValue> (state: State.Readonly<TValue>, render: ComponentRender<TValue, this>): this;
 	use<TValue> (setupOrState: ((component: this, ...params: any[]) => unknown) | State.Readonly<TValue>, ...params: [ComponentRender<TValue, this>] | any[]): this {
-		this.ensureActive();
+		if (this.rejectDisposed()) {
+			return this;
+		}
 
 		if (typeof setupOrState === "function") {
 			setupOrState(this, ...params);
@@ -1377,11 +1372,12 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	/**
 	 * Assigns instance-specific members onto this component and returns the same narrowed component.
 	 * The extension factory receives this component typed as the final intersection.
+	 * A disposed component still runs the factory, reporting it as uncaught, so the members its callers expect exist.
 	 * @param extensions Builds the object members to assign onto this component.
 	 * @returns This component narrowed with the assigned extension members.
 	 */
 	extend<TExtensions extends object> (extensions: ComponentExtensionFactory<this, TExtensions>): this & TExtensions {
-		this.ensureActive();
+		this.rejectDisposed();
 
 		if (typeof extensions !== "function") {
 			throw new TypeError("Component.extend requires an extension factory function.");
@@ -1399,7 +1395,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	/**
 	 * Removes this component from the DOM and disposes its resources.
 	 * Owned child components are also removed.
-	 * The component cannot be modified after removal.
+	 * Modifying the component after removal does nothing, reporting it as uncaught.
 	 */
 	remove (): void {
 		super.dispose();
@@ -1443,10 +1439,8 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		}
 	}
 
-	private ensureActive (): void {
-		if (this.disposed) {
-			throw new Error("Disposed components cannot be modified.");
-		}
+	private rejectDisposed (): boolean {
+		return rejectDisposed(this, "Disposed components cannot be modified.");
 	}
 
 	private clearOrphanCheck (): void {
@@ -1585,7 +1579,8 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		return false;
 	}
 
-	private resolveNode (child: ComponentChild): Node {
+	/** @returns The node to place for `child`, or null for a disposed component, which is skipped and reported. */
+	private resolveNode (child: ComponentChild): Node | null {
 		if (!child && child !== "") {
 			throw new Error("Cannot resolve a falsy value to a DOM node.");
 		}
@@ -1595,8 +1590,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		}
 
 		if (child instanceof ComponentClass) {
-			child.ensureActive();
-			return child.element;
+			return rejectDisposed(child, "Disposed components cannot be placed.") ? null : child.element;
 		}
 
 		return child;
@@ -1714,6 +1708,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		}
 
 		const node = this.resolveNode(child);
+		if (node === null) return;
 		cleanupSteps.push(() => runCleanupSteps([
 			() => disposeManagedNode(node, { ignoredOwner: this }),
 			() => DOMTree.remove(node),
@@ -1761,6 +1756,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 
 		const childComponent = node instanceof ComponentClass ? node : null;
 		const resolvedNode = this.resolveNode(node);
+		if (resolvedNode === null) return noop;
 		claimStatefulNode(resolvedNode, this, controller);
 		if (!controller.active) return noop;
 		const initialContainer = options.getContainer();

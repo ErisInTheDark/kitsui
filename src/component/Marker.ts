@@ -2,6 +2,7 @@ import { Owner, type CleanupFunction } from "../state/State";
 import { runCleanupSteps } from "../utility/cleanup";
 import { cancelNextTickCheck } from "../utility/nextTickCheck";
 import { OrphanError, scheduleOrphanCheck } from "../utility/orphanCheck";
+import { rejectDisposed } from "../utility/rejectDisposed";
 import { EventManipulator } from "./EventManipulator";
 import {
 	DOMTree,
@@ -229,8 +230,6 @@ class MarkerClass extends Owner {
 
 	/** Lazily creates the marker's event manipulator for mount and dispose lifecycle events. */
 	get event (): EventManipulator<this, "marker", MarkerEventMap> {
-		this.ensureActive();
-
 		const manipulator = new EventManipulator<this, "marker", MarkerEventMap>(this, this.node, "marker");
 		Object.defineProperty(this, "event", {
 			configurable: true,
@@ -244,8 +243,6 @@ class MarkerClass extends Owner {
 
 	/** Lazily creates and memoizes an OwnerManipulator for managing explicit owners. */
 	get owner (): OwnerManipulator<this> {
-		this.ensureActive();
-
 		const manipulator = new OwnerManipulator(this, () => {
 			this.refreshOrphanCheck();
 		});
@@ -271,7 +268,10 @@ class MarkerClass extends Owner {
 	 * @returns This marker for chaining.
 	 */
 	use (onMount: () => CleanupFunction | undefined, onDispose?: () => unknown): this {
-		this.ensureActive();
+		if (rejectDisposed(this, "Disposed markers cannot be modified.")) {
+			return this;
+		}
+
 		this.useHooks.add({
 			onMount,
 			onDispose,
@@ -359,12 +359,6 @@ class MarkerClass extends Owner {
 			() => cleanup?.(),
 			() => onDispose?.(),
 		]);
-	}
-
-	private ensureActive (): void {
-		if (this.disposed) {
-			throw new Error("Disposed markers cannot be modified.");
-		}
 	}
 
 	private clearOrphanCheck (): void {
