@@ -40,6 +40,13 @@
     }
   },
   "scripts": {
+    "agents:bench": "tsx ./scripts/arc/run.ts --one-core node --expose-gc --import tsx ./scripts/bench.ts",
+    "agents:bench:emitter": "tsx ./scripts/arc/run.ts --one-core node --expose-gc --import tsx ./scripts/bench-emitter.ts",
+    "agents:bench:fields": "tsx ./scripts/arc/run.ts --one-core node --import tsx ./scripts/bench-fields.ts",
+    "agents:build": "tsx ./scripts/arc/run.ts --one-core tsx ./scripts/build.ts",
+    "agents:test": "tsx ./scripts/arc/run.ts --one-core vitest run --maxWorkers=1",
+    "agents:typecheck": "tsx ./scripts/arc/run.ts --one-core tsx ./scripts/typecheck.ts",
+    "agents:verify": "tsx ./scripts/arc/verify.ts",
     "bench": "node --expose-gc --import tsx ./scripts/bench.ts",
     "bench:emitter": "node --expose-gc --import tsx ./scripts/bench-emitter.ts",
     "bench:fields": "node --import tsx ./scripts/bench-fields.ts",

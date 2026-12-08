@@ -5,7 +5,7 @@
       "label": "agent: test",
       "type": "process",
       "command": "pnpm",
-      "args": ["test:run"],
+      "args": ["agents:test"],
       "options": {
         "cwd": "${workspaceFolder}"
       },
@@ -18,7 +18,7 @@
       "label": "agent: typecheck",
       "type": "process",
       "command": "pnpm",
-      "args": ["typecheck"],
+      "args": ["agents:typecheck"],
       "options": {
         "cwd": "${workspaceFolder}"
       },

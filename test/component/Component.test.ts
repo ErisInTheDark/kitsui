@@ -800,13 +800,17 @@ describe("Component", () => {
 
 		try {
 			let thrown: unknown;
+			const reported = captureReported();
 			try {
 				attach();
 			} catch (error) {
 				thrown = error;
+			} finally {
+				reported.restore();
 			}
 
 			expect.soft(thrown).toBe(originalError);
+			expect.soft(reported.errors).toEqual([cleanupError]);
 			expect.soft(child.disposed).toBe(true);
 			expect.soft(child.element.parentNode).toBeNull();
 			expect.soft(child.element.component).toBeUndefined();
