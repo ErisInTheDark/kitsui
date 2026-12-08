@@ -6,6 +6,8 @@
  * many classes share them.
  */
 
+import { HOST_SLOT, recordOf } from "./field-host";
+
 type Host = Record<string, unknown>;
 type Constructor = abstract new (...args: never[]) => object;
 
@@ -16,6 +18,9 @@ export interface AccessorRuntime {
 	dirty (host: object, target: unknown): void;
 	enter (): void;
 	exit (): void;
+	pull (host: object, keys: readonly string[] | null, key: string): void;
+	discover (host: object, key: string, previous: unknown, value: unknown): void;
+	regenerated (host: object): void;
 	chain (chain: unknown, host: object, value: unknown): unknown;
 	of (host: object, key: string, writable: boolean): unknown;
 	onWrite (host: object, key: string): void;
@@ -109,7 +114,7 @@ function generate (Base: Constructor, layout: Layout, runtime: AccessorRuntime):
 		const chain = `${p}w_${key}`;
 		const marks = Array.from({ length: words }, (_, word) => `this.${p}d${word} |= this.${p}m${word}_${key};`).join(" ");
 		members.push(`get ${key} () { const c = this.${chain}; return c === null ? this.${slot} : F.forwardRead(this, "${key}", c, this.${slot}); }`);
-		members.push(`set ${key} (v) { const c = this.${chain}; if (c !== null && F.forwardWrite(this, "${key}", c, v)) return; if (this.${slot} !== v) { this.${slot} = v; ${marks} const t = this.${p}t_${key}; if (t !== null) F.dirty(this, t); const l = this._$lazy; if (l !== null && l.live !== 0 || F.wake !== 0) F.onWrite(this, "${key}"); } }`);
+		members.push(`set ${key} (v) { const c = this.${chain}; if (c !== null && F.forwardWrite(this, "${key}", c, v)) return; if (this.${slot} !== v) { this.${slot} = v; ${marks} const t = this.${p}t_${key}; if (t !== null) F.dirty(this, t); const k = this.${HOST_SLOT}; if (k !== null && k.live !== 0 || F.wake !== 0) F.onWrite(this, "${key}"); } }`);
 		members.push(`get $${key} () { return F.of(this, "${key}", true); }`);
 	}
 
@@ -124,8 +129,10 @@ function generate (Base: Constructor, layout: Layout, runtime: AccessorRuntime):
 		const reads = snapshots.map((snapshot, at) => `const ${snapshot} = check_${key}_${at}(this);`).join(" ");
 		const compare = snapshots.map((snapshot, at) => ` && ${snapshot} === this.${p}s_${key}_${at}`).join("");
 		const store = snapshots.map((snapshot, at) => `this.${p}s_${key}_${at} = ${snapshot};`).join(" ");
-		members.push(`get ${key} () { ${reads} return ((this.${word} ^ F.generation) & ${bit | GEN}) === 0${compare} ? this.${p}v_${key} : this.${p}r_${key}(${snapshots.join(", ")}); }`);
-		members.push(`${p}r_${key} (${snapshots.join(", ")}) { if (((this.${word} ^ F.generation) & ${GEN}) !== 0) this.${word} = ${ALL} | F.generation; F.enter(); try { let v = body_${key}(this); const c = this.${p}c_${key}; if (c !== null) v = F.chain(c, this, v); ${store} this.${p}v_${key} = v; this.${word} = (this.${word} & ${~bit}) | (this.${volatileWord} & ${bit}); return v; } finally { F.exit(); } }`);
+		// Pulls first, so a change found unpushed dirties this before the bit is trusted.
+		members.push(`get ${key} () { const l = this.${p}l_${key}; const k = this.${HOST_SLOT}; if (l !== null || k !== null && k.pulls !== null) F.pull(this, l, "${key}"); ${reads} return ((this.${word} ^ F.generation) & ${bit | GEN}) === 0${compare} ? this.${p}v_${key} : this.${p}r_${key}(${snapshots.join(", ")}); }`);
+		// Settles its own value and bit before discovering, so readers reading back synchronously see the cached value.
+		members.push(`${p}r_${key} (${snapshots.join(", ")}) { if (((this.${word} ^ F.generation) & ${GEN}) !== 0) { this.${word} = ${ALL} | F.generation; F.regenerated(this); } F.enter(); let v; try { v = body_${key}(this); const c = this.${p}c_${key}; if (c !== null) v = F.chain(c, this, v); } finally { F.exit(); } ${store} const o = this.${p}v_${key}; this.${p}v_${key} = v; this.${word} = (this.${word} & ${~bit}) | (this.${volatileWord} & ${bit}); F.discover(this, "${key}", o, v); return v; }`);
 		members.push(`get $${key} () { return F.of(this, "${key}", false); }`);
 	});
 
@@ -214,8 +221,8 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 				if (target !== null) {
 					F.dirty(this, target);
 				}
-				const lazy = this._$lazy as { readonly live: number } | null;
-				if (lazy !== null && lazy.live !== 0 || F.wake !== 0) {
+				const record = recordOf(this);
+				if (record !== null && record.live !== 0 || F.wake !== 0) {
 					F.onWrite(this, key);
 				}
 			},
@@ -230,6 +237,7 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 		const valueSlot = `${p}v_${key}`;
 		const chainSlot = `${p}c_${key}`;
 		const recompute = `${p}r_${key}`;
+		const pullSlot = `${p}l_${key}`;
 		const checks = layout.derived[key].checks as readonly ((host: Host) => unknown)[];
 		const snapshotSlots = checks.map((_, at) => `${p}s_${key}_${at}`);
 		const body = layout.derived[key].get as (host: Host) => unknown;
@@ -237,27 +245,37 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 		prototype[recompute] = function (this: Host, ...snapshots: unknown[]): unknown {
 			if ((((this[word] as number) ^ F.generation) & GEN) !== 0) {
 				this[word] = ALL | F.generation;
+				F.regenerated(this);
 			}
 			F.enter();
+			let value: unknown;
 			try {
-				let value = body(this);
+				value = body(this);
 				const chain = this[chainSlot];
 				if (chain !== null) {
 					value = F.chain(chain, this, value);
 				}
-				for (let at = 0; at < snapshotSlots.length; at++) {
-					this[snapshotSlots[at]] = snapshots[at];
-				}
-				this[valueSlot] = value;
-				this[word] = ((this[word] as number) & ~bit) | ((this[volatileWord] as number) & bit);
-				return value;
 			} finally {
 				F.exit();
 			}
+			for (let at = 0; at < snapshotSlots.length; at++) {
+				this[snapshotSlots[at]] = snapshots[at];
+			}
+			const previous = this[valueSlot];
+			this[valueSlot] = value;
+			this[word] = ((this[word] as number) & ~bit) | ((this[volatileWord] as number) & bit);
+			// Settled first, so readers reading back synchronously see the cached value.
+			F.discover(this, key, previous, value);
+			return value;
 		};
 		Object.defineProperty(prototype, key, {
 			configurable: true,
 			get (this: Host) {
+				const pulled = this[pullSlot] as readonly string[] | null;
+				const record = recordOf(this);
+				if (pulled !== null || record !== null && record.pulls !== null) {
+					F.pull(this, pulled, key);
+				}
 				const snapshots = checks.map(check => check(this));
 				return (((this[word] as number) ^ F.generation) & (bit | GEN)) === 0 && snapshots.every((snapshot, at) => snapshot === this[snapshotSlots[at]])
 					? this[valueSlot]

@@ -1,23 +1,24 @@
 import { describe, expect, it } from "vitest";
 import forwardExtension from "../../src/state/extensions/forwardExtension";
-import { Owner, State } from "../../src/state/State";
+import { Owner, State, StateLink } from "../../src/state/State";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
 
 forwardExtension();
 
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
-const linksOf = (state: State.Readonly<unknown>) => (state as unknown as { immediateLinks: unknown[] | null }).immediateLinks;
+const linksOf = (state: State.Readonly<unknown>) => (state as unknown as { immediateLinks: unknown[] | null }).immediateLinks?.filter(link => link !== null) ?? null;
 
-function setup () {
+function setup (lazy = false) {
 	const owner = Owner();
 	const key = State<"a" | "b">(owner, "a");
 	const a = State(owner, 1);
 	const b = State(owner, 2);
 	let selects = 0;
-	const forward = key.forward(owner, value => {
+	const select = (value: string) => {
 		selects++;
 		return value === "a" ? a : b;
-	});
+	};
+	const forward = lazy ? key.lazyForward(owner, select) : key.forward(owner, select);
 	return { a, b, forward, key, owner, selects: () => selects };
 }
 
@@ -208,6 +209,132 @@ describe("State.forward", () => {
 		stop();
 		expect(linksOf(forward)).toBeNull();
 		expect(linksOf(key)).toBeNull();
+	});
+
+	describe("with only lazy readers", () => {
+		/** A lazy reader, as a model field forwarding through the state is: told of changes at write time, reading when it wants. */
+		class LazyReader extends StateLink<unknown> {
+			tells = 0;
+
+			constructor () {
+				super(true);
+			}
+
+			get lazy (): boolean {
+				return true;
+			}
+
+			notify (): void {
+				this.tells++;
+			}
+
+			invalidate (): void {
+				this.tells++;
+			}
+		}
+
+		function link (parts: ReturnType<typeof setup>) {
+			const reader = new LazyReader();
+			(parts.forward as unknown as { _link (owner: Owner, link: StateLink<unknown>): void })._link(parts.owner, reader);
+			return reader;
+		}
+
+		function lazilyRead (lazy = false) {
+			const parts = setup(lazy);
+			const reader = link(parts);
+			return { ...parts, reader, selected: parts.selects() };
+		}
+
+		it("picks at each source write, so writes to the new pick reach its readers before any read", () => {
+			const { b, key, reader, selected, selects } = lazilyRead();
+			key.set("b");
+			expect(selects()).toBe(selected + 1);
+
+			const tells = reader.tells;
+			b.set(3);
+			expect(reader.tells).toBe(tells + 1);
+		});
+
+		it("picks before its first link, after source writes made while nothing linked it", () => {
+			const parts = setup();
+			parts.key.set("b");
+			const selected = parts.selects();
+			const reader = link(parts);
+			expect(parts.selects()).toBe(selected + 1);
+
+			parts.b.set(3);
+			expect(reader.tells).toBe(1);
+		});
+
+		it("selects nothing when a reader leaves, as one disposing does", () => {
+			const { forward, key, reader, selects } = lazilyRead();
+			key.set("b");
+			const selected = selects();
+			reader.unsubscribe();
+			expect(selects()).toBe(selected);
+			expect(forward.value).toBe(2);
+			expect(selects()).toBe(selected);
+		});
+
+		describe("lazyForward", () => {
+			it("picks when read, so a source write undone before then selects nothing", () => {
+				const { forward, key, reader, selected, selects } = lazilyRead(true);
+				key.set("b");
+				key.set("a");
+				expect(selects()).toBe(selected);
+				expect(reader.tells).toBe(1);
+				expect(forward.value).toBe(1);
+				expect(selects()).toBe(selected);
+			});
+
+			it("follows the source when read, and writes to the new pick reach its readers from then on", () => {
+				const { a, b, forward, key, reader, selected, selects } = lazilyRead(true);
+				key.set("b");
+				expect(selects()).toBe(selected);
+				expect(forward.value).toBe(2);
+				expect(selects()).toBe(selected + 1);
+
+				const tells = reader.tells;
+				a.set(7);
+				expect(reader.tells).toBe(tells);
+				b.set(3);
+				expect(reader.tells).toBe(tells + 1);
+				expect(forward.value).toBe(3);
+			});
+
+			it("tells its readers once until one reads, then again on the next change", () => {
+				const { b, forward, key, reader } = lazilyRead(true);
+				key.set("b");
+				b.set(5);
+				key.set("a");
+				expect(reader.tells).toBe(1);
+
+				void forward.value;
+				key.set("b");
+				expect(reader.tells).toBe(2);
+				expect(forward.value).toBe(5);
+			});
+
+			it("selects nothing when a reader leaves, picking on the next read instead", () => {
+				const { forward, key, reader, selected, selects } = lazilyRead(true);
+				key.set("b");
+				reader.unsubscribe();
+				expect(selects()).toBe(selected);
+				expect(forward.value).toBe(2);
+				expect(selects()).toBe(selected + 1);
+			});
+
+			it("picks on each change while something listens, as forward does", () => {
+				const { b, forward, key, owner, selects } = setup(true);
+				const heard: number[] = [];
+				forward.subscribeImmediate(owner, value => heard.push(value));
+				const selected = selects();
+				key.set("b");
+				expect(selects()).toBe(selected + 1);
+				b.set(4);
+				expect(heard).toEqual([2, 4]);
+			});
+		});
 	});
 
 	describe("without an owner", () => {

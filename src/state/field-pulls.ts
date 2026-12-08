@@ -1,0 +1,204 @@
+import { hostRecord, recordOf, type HostRecord } from "./field-host";
+import type { FieldHost } from "./field-inputs";
+import type { State } from "./State";
+
+/**
+ * Something a host's key reads that can change with no write reaching the host, like a forward's pick of a checked derived. The host
+ * pulls it before trusting a cached derived, so the change is found and dirties the readers.
+ */
+export interface PullLink {
+	/** The host key the link feeds. */
+	readonly key: string;
+	/** Whether what this follows can change unpushed now. */
+	readonly pushless: boolean;
+	/** Whether the host pulls this, as {@link FieldPulls} last sorted it. Owned by FieldPulls. */
+	pulling: boolean;
+	/** Reads or checks what this follows; a change it finds dirties the host's readers of `key`. */
+	pull (): void;
+}
+
+/** Reads a state a pull link follows, so a change it finds is pushed back through the link. */
+export function pullState (state: State<unknown> | null): void {
+	if (state !== null && !state.disposed) {
+		void state.value;
+	}
+}
+
+/** What pulls need from the Fields runtime. */
+export interface PullsCore {
+	/** Whether `host[key]` changes with no write reaching it, by its class alone. */
+	polled (host: FieldHost, key: string): boolean;
+	/** Tells the lazy readers of `host[key]` that it may have changed. */
+	propagate (host: FieldHost, key: string): void;
+	/** The host's pulling links changed: its observed `$x` must be classified again. */
+	reclassified (host: FieldHost): void;
+}
+
+/** On each model prototype: for each key of the class, the derived a change to it dirties. A new map whenever the graph is rebuilt. */
+export const REACH_SLOT = "_$reach";
+
+type Reach = ReadonlyMap<string, ReadonlySet<string>> | null;
+
+/** A host's pull links, kept in its {@link HostRecord}. */
+export class HostLinks {
+	readonly all: PullLink[] = [];
+	/** The links the host pulls; its pull gate is open while there are any. */
+	readonly pulling: PullLink[] = [];
+	/** For each key asked about, the pulling links that reach it. Holds for `pulling` and the reach map `reach` only. */
+	reaching: Map<string, readonly PullLink[]> | null = null;
+	reach: Reach = null;
+	running = false;
+}
+
+const NO_LINKS: readonly PullLink[] = [];
+
+/** Whether a link feeding `from` can change what `key` reads. */
+function reaches (reach: Reach, from: string, key: string): boolean {
+	return from === key || (reach?.get(from)?.has(key) ?? false);
+}
+
+export class FieldPulls {
+	constructor (private readonly core: PullsCore) { }
+
+	/** Sets the prototype defaults every host of a model class reads. */
+	prepare (prototype: FieldHost): void {
+		prototype[REACH_SLOT] = null;
+	}
+
+	add (host: FieldHost, link: PullLink): void {
+		const record = hostRecord(host);
+		const links = record.links ??= new HostLinks();
+		links.all.push(link);
+		this.sort(host, record, links, link);
+	}
+
+	remove (host: FieldHost, link: PullLink): void {
+		const record = recordOf(host);
+		const links = record?.links ?? null;
+		const index = links?.all.indexOf(link) ?? -1;
+		if (record === null || links === null || index === -1) {
+			return;
+		}
+
+		links.all.splice(index, 1);
+		if (link.pulling) {
+			link.pulling = false;
+			links.pulling.splice(links.pulling.indexOf(link), 1);
+			this.pullingChanged(host, record, links);
+		}
+	}
+
+	/** A link's state moved, so it may now change unpushed, or stop to. A removed link follows nothing, so it never sorts in. */
+	reclassify (host: FieldHost, link: PullLink): void {
+		const record = recordOf(host);
+		const links = record?.links ?? null;
+		if (record !== null && links !== null) {
+			this.sort(host, record, links, link);
+		}
+	}
+
+	/** What every link of the host follows may have moved, as after a compose or forward change. */
+	reclassifyAll (host: FieldHost): void {
+		const record = recordOf(host);
+		const links = record?.links ?? null;
+		if (record === null || links === null) {
+			return;
+		}
+
+		const all = links.all.slice();
+		for (let index = 0; index < all.length; index++) {
+			this.sort(host, record, links, all[index]);
+		}
+	}
+
+	/** Sorts one link into pulling or not. Readers of a key that starts pulling are told it may have changed, so links further on sort again too. */
+	private sort (host: FieldHost, record: HostRecord, links: HostLinks, link: PullLink): void {
+		const pushless = link.pushless;
+		if (pushless === link.pulling) {
+			return;
+		}
+
+		link.pulling = pushless;
+		if (pushless) {
+			links.pulling.push(link);
+		} else {
+			links.pulling.splice(links.pulling.indexOf(link), 1);
+		}
+		this.pullingChanged(host, record, links);
+		if (pushless) {
+			this.core.propagate(host, link.key);
+		}
+	}
+
+	private pullingChanged (host: FieldHost, record: HostRecord, links: HostLinks): void {
+		links.reaching = null;
+		record.pulls = links.pulling.length === 0 ? null : links;
+		this.core.reclassified(host);
+	}
+
+	/**
+	 * Reads what the derived `host[key]` may have to see changed before trusting its cached value: its own pushless `keys`, then the
+	 * pulling links that reach it.
+	 */
+	pull (host: FieldHost, keys: readonly string[] | null, key: string): void {
+		if (keys !== null) {
+			for (let index = 0; index < keys.length; index++) {
+				void host[keys[index]];
+			}
+		}
+
+		const links = recordOf(host)?.pulls ?? null;
+		// A link whose state reads back into this host would otherwise loop.
+		if (links === null || links.running) {
+			return;
+		}
+
+		const reaching = this.reaching(host, links, key);
+		if (reaching.length === 0) {
+			return;
+		}
+
+		links.running = true;
+		try {
+			for (let index = 0; index < reaching.length; index++) {
+				reaching[index].pull();
+			}
+		} finally {
+			links.running = false;
+		}
+	}
+
+	/** Whether `host[key]` can change with no write reaching it: by its class, or through a pulling link that reaches it. */
+	pushless (host: FieldHost, key: string): boolean {
+		if (this.core.polled(host, key)) {
+			return true;
+		}
+
+		const links = recordOf(host)?.pulls ?? null;
+		return links !== null && this.reaching(host, links, key).length !== 0;
+	}
+
+	/** The pulling links whose key is `key` or reaches it, cached until the pulling set or the class's graph changes. */
+	private reaching (host: FieldHost, links: HostLinks, key: string): readonly PullLink[] {
+		const reach = host[REACH_SLOT] as Reach;
+		if (links.reach !== reach) {
+			links.reach = reach;
+			links.reaching = null;
+		}
+
+		const cache = links.reaching ??= new Map();
+		let reaching = cache.get(key);
+		if (reaching === undefined) {
+			let found: PullLink[] | null = null;
+			const pulling = links.pulling;
+			for (let index = 0; index < pulling.length; index++) {
+				if (reaches(reach, pulling[index].key, key)) {
+					(found ??= []).push(pulling[index]);
+				}
+			}
+			reaching = found ?? NO_LINKS;
+			cache.set(key, reaching);
+		}
+		return reaching;
+	}
+}

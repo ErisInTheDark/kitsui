@@ -1,4 +1,6 @@
 import { attachLink, CleanupLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
+import { hostRecord, recordOf } from "./field-host";
+import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
 
 /** What a model field's owner is: a host with `$x` states and dirty words. */
 export type FieldHost = Record<string, unknown>;
@@ -21,9 +23,15 @@ function boundValue (bound: Bound): unknown {
 
 /** The values a binding watches, in order: a single input is a list of one. */
 function watchedValues (binding: Binding): unknown[] {
-	return Array.isArray(binding)
-		? (binding as readonly Bound[]).map(boundValue)
-		: [boundValue(binding as Bound)];
+	if (!Array.isArray(binding)) {
+		return [boundValue(binding as Bound)];
+	}
+	const bounds = binding as readonly Bound[];
+	const values: unknown[] = new Array(bounds.length);
+	for (let index = 0; index < bounds.length; index++) {
+		values[index] = boundValue(bounds[index]);
+	}
+	return values;
 }
 
 function sameStates (binding: Binding, selected: AnyState | readonly AnyState[]): boolean {
@@ -41,21 +49,28 @@ function sameStates (binding: Binding, selected: AnyState | readonly AnyState[])
 	return true;
 }
 
+/** A host's binding of each input entry, kept in its {@link HostRecord}. */
+export type InputBindings = Map<InputEntry, Binding>;
+
+function bindingsOf (host: FieldHost): InputBindings | null {
+	return recordOf(host)?.inputs ?? null;
+}
+
 /**
  * A model contributor's watch over the input states of each host: selects them again on every use, binds the ones that are new, and
  * dirties the host through `dirtied` when one changes. Compose and forward contributors share it.
  */
 export abstract class InputEntry {
-	readonly bindings = new WeakMap<object, Binding>();
-	// Weak both ways: an input state owned by a host, like its own inventory, must not be pinned by the mod that read it.
-	private readonly hubs = new WeakMap<AnyState, InputHub>();
-	private hubRefs: WeakRef<InputHub>[] = [];
-	private compactAt = 64;
+	/** The one hub on each input state some host reads. A hub leaves once its last record does or its state is disposed. */
+	private readonly hubs = new Map<AnyState, InputHub>();
 
 	constructor (readonly key: string, readonly input: InputSelector | null, protected readonly label: string) { }
 
 	/** Dirties the host's consumers of `key` and tells its `$x`, as a write to the field would. */
 	abstract dirtied (host: FieldHost, target: DirtyTarget): void;
+
+	/** Where hosts keep the inputs they pull while an input can change unpushed. */
+	abstract get pulls (): FieldPulls;
 
 	/** The dirty target a watched change to this entry's key dirties on `host`. */
 	protected abstract targetOf (host: FieldHost & Owner): DirtyTarget;
@@ -69,7 +84,7 @@ export abstract class InputEntry {
 	/** Selects again on every use, so an input reached through a replaced object follows it; unchanged states keep their links. */
 	private bindingOf (host: FieldHost): Binding {
 		const selected = this.input!(host);
-		const previous = this.bindings.get(host);
+		const previous = bindingsOf(host)?.get(this);
 		return previous !== undefined && sameStates(previous, selected) ? previous : this.bind(host, selected, previous);
 	}
 
@@ -79,68 +94,106 @@ export abstract class InputEntry {
 		}
 
 		const target = this.targetOf(host);
-		const old: readonly Bound[] = previous === undefined ? [] : Array.isArray(previous) ? previous : [previous as Bound];
-		const kept = new Set<Bound>();
-		const pick = (state: AnyState): Bound => {
-			const reused = old.find(bound => stateOf(bound) === state);
-			if (reused !== undefined) {
-				kept.add(reused);
-				return reused;
+		let binding: Binding;
+		if (previous === undefined) {
+			if (Array.isArray(selected)) {
+				const states = selected as readonly AnyState[];
+				const bounds: Bound[] = new Array(states.length);
+				for (let index = 0; index < states.length; index++) {
+					bounds[index] = this.bindOne(host, states[index], target);
+				}
+				binding = bounds;
+			} else {
+				binding = this.bindOne(host, selected as AnyState, target);
 			}
-			if (!isOwner(state) || !("value" in state)) {
-				throw new TypeError(`${this.label}: an input must select states.`);
-			}
-			return this.bound(host, state, target);
-		};
-		const binding: Binding = Array.isArray(selected) ? (selected as readonly AnyState[]).map(pick) : pick(selected as AnyState);
-		for (const bound of old) {
-			if (!kept.has(bound) && bound instanceof InputRecord) {
-				bound.detach();
-			}
+		} else {
+			binding = this.rebind(host, selected, previous, target);
 		}
-		this.bindings.set(host, binding);
+
+		(hostRecord(host).inputs ??= new Map()).set(this, binding);
 		return binding;
 	}
 
-	/** How one new input state is watched on `host`. Subclasses may short-cut a state the host's own setters already dirty. */
-	protected bound (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): Bound {
-		return this.record(host, state, target);
+	/** Binds again, keeping the records of states still selected and detaching the rest. */
+	private rebind (host: FieldHost & Owner, selected: AnyState | readonly AnyState[], previous: Binding, target: DirtyTarget): Binding {
+		const old: readonly Bound[] = Array.isArray(previous) ? previous : [previous as Bound];
+		const kept: boolean[] = new Array(old.length).fill(false);
+		const states: readonly AnyState[] = Array.isArray(selected) ? selected as readonly AnyState[] : [selected as AnyState];
+		const bounds: Bound[] = new Array(states.length);
+		for (let index = 0; index < states.length; index++) {
+			const state = states[index];
+			let at = 0;
+			while (at < old.length && stateOf(old[at]) !== state) {
+				at++;
+			}
+			const reused = at < old.length ? old[at] : undefined;
+			if (reused instanceof InputRecord) {
+				kept[at] = true;
+				bounds[index] = reused;
+			} else {
+				bounds[index] = reused === undefined ? this.bindOne(host, state, target) : this.own(host, state) ? state : this.record(host, state, target);
+			}
+		}
+		for (let index = 0; index < old.length; index++) {
+			const bound = old[index];
+			if (!kept[index] && bound instanceof InputRecord) {
+				bound.detach();
+			}
+		}
+		return Array.isArray(selected) ? bounds : bounds[0];
+	}
+
+	/** Watches one newly selected state, unless it needs no watching. */
+	private bindOne (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): Bound {
+		if (!isOwner(state) || !("value" in state)) {
+			throw new TypeError(`${this.label}: an input must select states.`);
+		}
+		return this.own(host, state) ? state : this.record(host, state, target);
+	}
+
+	/** Forgets `host`'s binding, so its next read selects and binds again. */
+	unbind (host: FieldHost): void {
+		bindingsOf(host)?.delete(this);
+	}
+
+	/** Whether `state` is a `$x` of the host that its own setters already dirty this entry through, so it needs no record. */
+	protected own (_host: FieldHost, _state: AnyState): boolean {
+		return false;
 	}
 
 	private record (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): InputRecord {
 		let hub = this.hubs.get(state);
-		if (!hub || hub.source === null) {
-			this.hubs.set(state, hub = new InputHub(state));
-			this.hubRefs.push(new WeakRef(hub));
-			if (this.hubRefs.length >= this.compactAt) {
-				this.hubRefs = this.hubRefs.filter(ref => (ref.deref()?.source ?? null) !== null);
-				this.compactAt = Math.max(64, this.hubRefs.length * 2);
+		if (hub === undefined) {
+			hub = new InputHub(this, state);
+			if (hub.source !== null) {
+				this.hubs.set(state, hub);
 			}
 		}
+		return new InputRecord(this, hub, host, target);
+	}
 
-		const record = new InputRecord(this, hub, host, target);
-		linkCleanup(host, new HostRelease(record));
-		return record;
+	/** A hub left its state. */
+	forget (hub: InputHub): void {
+		if (this.hubs.get(hub.state) === hub) {
+			this.hubs.delete(hub.state);
+		}
 	}
 
 	dispose (): void {
-		for (const ref of this.hubRefs) {
-			ref.deref()?.unsubscribe();
+		const hubs = [...this.hubs.values()];
+		this.hubs.clear();
+		for (const hub of hubs) {
+			hub.unsubscribe();
 		}
-		this.hubRefs = [];
 	}
 }
 
-/**
- * The one link an entry keeps on each input state, however many hosts read it. Hosts are held weakly, so ones nobody releases,
- * like previews, aren't pinned by long-lived inputs; their records leave on the next change or are swept as new ones arrive.
- */
+/** The one link an entry keeps on each input state, however many hosts read it. It leaves once its last record does. */
 class InputHub extends StateLink<unknown> {
 	head: InputRecord | null = null;
-	sweep: InputRecord | null = null;
 	private running = false;
 
-	constructor (readonly state: AnyState) {
+	constructor (private readonly entry: InputEntry, readonly state: AnyState) {
 		super(true);
 		if (!state.disposed) {
 			attachLink(state as State<unknown>, this);
@@ -154,18 +207,11 @@ class InputHub extends StateLink<unknown> {
 			next.previous = record;
 		}
 		this.head = record;
+	}
 
-		// Two checks per add keeps dead records below the live count without a finalizer.
-		for (let index = 0; index < 2; index++) {
-			const candidate: InputRecord | null = this.sweep ?? this.head;
-			if (candidate === null) {
-				break;
-			}
-			this.sweep = candidate.next;
-			if (candidate.host.deref() === undefined) {
-				candidate.remove();
-			}
-		}
+	unsubscribe (): void {
+		super.unsubscribe();
+		this.entry.forget(this);
 	}
 
 	notify (): void {
@@ -179,12 +225,9 @@ class InputHub extends StateLink<unknown> {
 			let record = this.head;
 			while (record !== null) {
 				const next = record.next;
-				const host = record.host.deref();
-				if (host === undefined) {
-					record.remove();
-				} else {
-					record.entry.dirtied(host, record.target);
-				}
+				record.entry.dirtied(record.host, record.target);
+				// The input may now be, or stop being, something that changes unpushed.
+				record.entry.pulls.reclassify(record.host, record);
 				record = next;
 			}
 		} finally {
@@ -196,40 +239,79 @@ class InputHub extends StateLink<unknown> {
 		this.notify();
 	}
 
+	/** Bindings stay, so each host's next read selects again, keeps its live inputs and drops this one. */
+	sourceDisposed (): void {
+		this.entry.forget(this);
+		let record = this.head;
+		while (record !== null) {
+			const next = record.next;
+			if (!record.host.disposed) {
+				record.entry.dirtied(record.host, record.target);
+				record.entry.pulls.reclassify(record.host, record);
+			}
+			record = next;
+		}
+	}
+
 	get lazy (): boolean {
 		return true;
 	}
 }
 
-class InputRecord {
+/**
+ * One host's watch on a hub's input, owned by the host: its release or disposal ends the watch. While the input can change unpushed,
+ * the host pulls it through this.
+ */
+class InputRecord extends CleanupLink implements PullLink {
 	previous: InputRecord | null = null;
 	next: InputRecord | null = null;
 	attached = true;
-	readonly host: WeakRef<FieldHost>;
+	pulling = false;
 
-	constructor (readonly entry: InputEntry, readonly hub: InputHub, host: FieldHost, readonly target: DirtyTarget) {
-		this.host = new WeakRef(host);
+	constructor (readonly entry: InputEntry, readonly hub: InputHub, readonly host: FieldHost & Owner, readonly target: DirtyTarget) {
+		super();
 		hub.add(this);
+		entry.pulls.add(host, this);
+		linkCleanup(host, this);
 	}
 
-	/** Leaves the hub, and the hub leaves its state once nobody is left. Its HostRelease stays on the host as a no-op until release. */
+	get key (): string {
+		return this.entry.key;
+	}
+
+	get pushless (): boolean {
+		return this.attached && this.hub.source?._pushless === true;
+	}
+
+	pull (): void {
+		pullState(this.attached ? this.hub.source : null);
+	}
+
+	/** The host dropped this input: leaves the host and the hub. */
 	detach (): void {
-		this.remove();
-		if (this.hub.head === null) {
-			this.hub.unsubscribe();
-		}
+		this.releaseCleanup();
+		this.leave();
 	}
 
-	remove (): void {
+	/** The host was released or disposed. A released host can be reused: it must rebind and recompute, not keep a value nothing watches anymore. */
+	runCleanup (): void {
+		if (!this.attached || this.hub.source === null) {
+			return;
+		}
+
+		this.leave();
+		this.entry.unbind(this.host);
+		this.entry.dirtied(this.host, this.target);
+	}
+
+	/** Leaves the hub and the host's pulls, and the hub leaves its state once nobody is left. */
+	private leave (): void {
 		if (!this.attached) {
 			return;
 		}
 
 		this.attached = false;
 		const hub = this.hub;
-		if (hub.sweep === this) {
-			hub.sweep = this.next;
-		}
 		if (this.previous !== null) {
 			this.previous.next = this.next;
 		} else {
@@ -239,27 +321,9 @@ class InputRecord {
 			this.next.previous = this.previous;
 		}
 		this.previous = this.next = null;
-	}
-}
-
-/** Registered on the host, which holds it. Nothing points from the record back here, so the record's hold on the host stays weak. */
-class HostRelease extends CleanupLink {
-	constructor (private readonly record: InputRecord) {
-		super();
-	}
-
-	runCleanup (): void {
-		const record = this.record;
-		if (!record.attached || record.hub.source === null) {
-			return;
-		}
-
-		record.detach();
-		const host = record.host.deref();
-		// A released host can be reused: it must rebind and recompute, not keep a value nothing watches anymore.
-		if (host !== undefined) {
-			record.entry.bindings.delete(host);
-			record.entry.dirtied(host, record.target);
+		this.entry.pulls.remove(this.host, this);
+		if (hub.head === null) {
+			hub.unsubscribe();
 		}
 	}
 }

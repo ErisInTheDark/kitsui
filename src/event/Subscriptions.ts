@@ -1,16 +1,13 @@
 import { attachLink, CleanupLink, linkCleanup, State, StateLink, type Owner } from "../state/State";
 import type { Emitter } from "./Emitter";
 import { byPriorityDescending, mergeByPriority } from "./priority";
-import { WhereSelection } from "./Where";
+import { KeyedWhere, whereTablesChanged, WhereSelection, type WhereFilter } from "./Where";
 
 /** The erased shape every event handler is stored as: an emitter's host or a DOM event first. Typed handlers are cast to this at the public boundary. */
 export type StoredHandler = (subject: unknown, ...args: never[]) => unknown;
 
 /** What a subscription is made with: a handler, or a state holding one, which `null` turns off. */
 export type HandlerInput = StoredHandler | State.Readonly<StoredHandler | null | undefined>;
-
-/** The erased shape of `Emitter.Where`: which emitting hosts a class-level subscription fires for, as a state per host. */
-export type WhereFilter = (host: unknown) => State.Readonly<boolean>;
 
 type EventWarning = Emitter.Warning;
 
@@ -228,7 +225,7 @@ export function subscribe (list: SubscriptionList, limit: number | undefined, ow
 	if (typeof priority !== "number") {
 		throw new TypeError(`Invalid event priority ${String(priority)}`);
 	}
-	if (where !== null && typeof where !== "function") {
+	if (where !== null && typeof where !== "function" && !(where instanceof KeyedWhere)) {
 		throw new TypeError("where takes a function returning a state.");
 	}
 
@@ -304,11 +301,12 @@ export class InstanceSubscriptionList extends SubscriptionList {
 
 /** The resolved class-level handlers of one event for one concrete class. Immutable once built, so a running emit can hold it. */
 export interface ClassTable {
-	readonly version: number;
 	/** The class chain's subscriptions, by descending priority. */
 	readonly handlers: readonly Subscription[];
 	/** Picks the handlers each host passes, when any of them has a where. */
 	readonly where: WhereSelection | null;
+	/** Where each host keeps its selection of this event, dense per class and kept across rebuilds; `-1` without a where. */
+	readonly slot: number;
 }
 
 const classInfos = new WeakMap<object, ClassInfo>();
@@ -321,12 +319,13 @@ export class ClassInfo {
 	private readonly classLists = new Map<EventCell, ClassSubscriptionList>();
 	/** The class's own behaviour, through `Emitter.of(C).self`. */
 	private readonly selfLists = new Map<EventCell, ClassSubscriptionList>();
-	/** The class chain's handlers of each event, by cell index. */
+	/** The class chain's handlers of each event, by cell index; cleared when this class's or a superclass's subscriptions of it change. */
 	private readonly tables: Array<ClassTable | undefined> = [];
-	/** Per event, by cell index: bumped when this class's or a superclass's subscriptions change, so only tables including them rebuild. */
-	private readonly versions: number[] = [];
 	/** Subclasses, held weakly so classes defined and dropped at runtime can still be collected. */
 	private readonly children: Array<WeakRef<ClassInfo>> = [];
+	/** Per event, by cell index: its {@link ClassTable.slot}, given the first time its table has a where. */
+	private readonly whereSlots: number[] = [];
+	private nextWhereSlot = 0;
 
 	constructor (parent: ClassInfo | null) {
 		this.chain = parent === null ? [this] : [this, ...parent.chain];
@@ -343,7 +342,10 @@ export class ClassInfo {
 
 	/** This class's subscriptions of `cell` changed: its table, and its subclasses', are stale. */
 	invalidate (cell: EventCell): void {
-		this.versions[cell.index] = (this.versions[cell.index] ?? 0) + 1;
+		whereTablesChanged();
+		// The next emit builds a new table; the old one's keyed wheres stop following their shared states now, not then.
+		this.tables[cell.index]?.where?.release();
+		this.tables[cell.index] = undefined;
 		let live = 0;
 		for (const child of this.children) {
 			const info = child.deref();
@@ -356,16 +358,10 @@ export class ClassInfo {
 	}
 
 	table (cell: EventCell): ClassTable {
-		const version = this.versions[cell.index] ?? 0;
-		const table = this.tables[cell.index];
-		if (table !== undefined && table.version === version) {
-			return table;
-		}
-
-		return this.buildTable(cell, version);
+		return this.tables[cell.index] ?? this.buildTable(cell);
 	}
 
-	private buildTable (cell: EventCell, version: number): ClassTable {
+	private buildTable (cell: EventCell): ClassTable {
 		// Observers run concrete class first, behaviour parent first, as an override extends what it overrides.
 		const observers: Subscription[] = [];
 		const behaviour: Subscription[] = [];
@@ -378,7 +374,9 @@ export class ClassInfo {
 		observers.sort(byPriorityDescending);
 		behaviour.sort(byPriorityDescending);
 		const handlers = mergeByPriority(observers, behaviour);
-		const table: ClassTable = { handlers, version, where: WhereSelection.of(handlers) };
+		const where = WhereSelection.of(handlers);
+		const slot = where === null ? -1 : this.whereSlots[cell.index] ??= this.nextWhereSlot++;
+		const table: ClassTable = { handlers, slot, where };
 		this.tables[cell.index] = table;
 		return table;
 	}

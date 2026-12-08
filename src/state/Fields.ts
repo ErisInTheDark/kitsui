@@ -1,6 +1,8 @@
 import { assertIdentifier, buildModel, type LayoutDerived } from "./field-accessors";
-import { type ForwardAdder, type ForwardChain, type ForwardEntry, FieldForwards, FORWARDS_SLOT } from "./field-forwards";
-import { type AnyState, type Binding, type Bound, type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
+import { type ForwardAdder, type ForwardChain, type ForwardEntry, FieldForwards } from "./field-forwards";
+import { HOST_SLOT, recordOf } from "./field-host";
+import { type AnyState, type Binding, type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
+import { FieldPulls, REACH_SLOT } from "./field-pulls";
 import { isOwner, State, type Owner, type StateLink } from "./State";
 
 const BITS_PER_WORD = 22;
@@ -9,9 +11,6 @@ const GENERATION_STEP = 1 << BITS_PER_WORD;
 const GENERATION_MASK = 0xff << BITS_PER_WORD;
 
 type InputMapper = (host: unknown, value: unknown, input?: unknown) => unknown;
-
-/** Which host and key a `$x` state reads through. Registered by LazyState. */
-const hostFields = new WeakMap<object, { readonly host: object; readonly key: string }>();
 
 /** One composed mapper, and the input states it watches for each host that has computed with it. */
 class ComposeEntry extends InputEntry {
@@ -27,17 +26,19 @@ class ComposeEntry extends InputEntry {
 		const binding = super.bind(host, selected, previous);
 		if (this.ownReads.size !== before) {
 			rebuild(this.fields);
+			// What can change unpushed may have moved, so hosts classify their pull links again.
+			bumpGeneration();
 		}
 		return binding;
 	}
 
-	protected override bound (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): Bound {
-		const field = hostFields.get(state);
-		if (field?.host === host) {
-			this.ownReads.add(field.key);
-			return state;
+	protected override own (host: FieldHost, state: AnyState): boolean {
+		const field = (state as State<unknown>)._field;
+		if (field?.host !== host) {
+			return false;
 		}
-		return super.bound(host, state, target);
+		this.ownReads.add(field.key);
+		return true;
 	}
 
 	protected override targetOf (host: FieldHost & Owner): DirtyTarget {
@@ -46,6 +47,10 @@ class ComposeEntry extends InputEntry {
 
 	dirtied (host: FieldHost, target: DirtyTarget): void {
 		changed(host, target, this.key);
+	}
+
+	get pulls (): FieldPulls {
+		return pulls;
 	}
 }
 
@@ -70,24 +75,15 @@ function dirty (host: FieldHost, target: DirtyTarget): void {
 	}
 }
 
-/** The part of a LazyState propagation needs: its immediate links, where lazy readers like input hubs sit. */
-interface LazyField {
-	readonly immediateLinks: readonly StateLink<unknown>[] | null;
-}
-
-/** A host's `$x` states by key, and how many of them have links. Kept by LazyState. */
-interface LazyFields extends ReadonlyMap<string, LazyField> {
-	readonly live: number;
-}
-
 /**
  * A field of a host changed, or a derived of it was dirtied: every linked `$x` of it and of its own-class consumers hears now. Lazy readers,
  * like input hubs dirtying their hosts, are invalidated at once, which carries on through those hosts' `$x`, so lazy values stay exact
  * mid-tick across hosts. Cycles end at those readers, which ignore an invalidation arriving while they pass one on. Eager listeners are left to the next flush.
  */
-function propagate (host: FieldHost, key: string): void {
-	const lazy = host[LAZY_SLOT] as LazyFields | null;
-	if (lazy === null || lazy.live === 0) {
+function propagate (host: FieldHost, key: string, touch = true): void {
+	const record = recordOf(host);
+	const lazy = record !== null && record.live !== 0 ? record.lazy : null;
+	if (lazy === null) {
 		return;
 	}
 
@@ -98,36 +94,50 @@ function propagate (host: FieldHost, key: string): void {
 			continue;
 		}
 
-		runtime.touch(state);
+		if (touch) {
+			runtime.touch(state);
+		}
 		const links = state.immediateLinks;
 		if (links !== null) {
 			for (let at = 0; at < links.length; at++) {
-				links[at].invalidate();
+				links[at]?.invalidate();
 			}
 		}
 	}
 }
 
-/** Prototype default `null`; the first `$x` of a host makes it a non-enumerable own Map, so copies and serializer walks skip it. */
-const LAZY_SLOT = "_$lazy";
 /** Prototype map of each key to itself and the derived it dirties, for propagation. */
 const AFFECTED_SLOT = "_$affected";
 /** Prototype set of derived that can change with no write reaching them (pushless guards, reruns), so their `$x` is polled every flush. */
 const POLLED_SLOT = "_$polled";
 
 function dirtyTarget (host: FieldHost, key: string): DirtyTarget {
-	const fields = fieldsOf(host.constructor)!;
-	let target = fields.dirtyTargets.get(key);
+	return cachedTarget(fieldsOf(host.constructor)!.dirtyTargets, host, key);
+}
+
+/** The readers a discovered change to the derived `key` dirties: its dirty target without itself, which has just computed. */
+function discoveryTarget (host: FieldHost, key: string): DirtyTarget {
+	return cachedTarget(fieldsOf(host.constructor)!.discoveryTargets, host, key);
+}
+
+function cachedTarget (targets: Map<string, DirtyTarget>, host: FieldHost, key: string): DirtyTarget {
+	let target = targets.get(key);
 	if (!target) {
-		fields.dirtyTargets.set(key, target = []);
-		fillDirtyTarget(fields, key, target);
+		const fields = fieldsOf(host.constructor)!;
+		targets.set(key, target = []);
+		fillTarget(fields, key, target, targets === fields.discoveryTargets);
 	}
 	return target;
 }
 
-function fillDirtyTarget (fields: ClassFields, key: string, target: DirtyTarget): void {
+function fillTarget (fields: ClassFields, key: string, target: DirtyTarget, readersOnly: boolean): void {
 	target.length = 0;
-	targetWords(fields.lineage(), fields.reach.get(key), null, target);
+	let keys = fields.reach.get(key);
+	if (readersOnly && keys?.has(key)) {
+		keys = new Set(keys);
+		(keys as Set<string>).delete(key);
+	}
+	targetWords(fields.lineage(), keys, null, target);
 }
 
 /** Appends the dirty word slots and masks covering `keys` in every class of the lineage but `except`. */
@@ -194,6 +204,7 @@ class ClassFields {
 	readonly entries = new Map<string, ComposeEntry[]>();
 	readonly forwards = new Map<string, ForwardEntry[]>();
 	readonly dirtyTargets = new Map<string, DirtyTarget>();
+	readonly discoveryTargets = new Map<string, DirtyTarget>();
 	readonly derivedKeys: readonly string[];
 	readonly guards: ReadonlyMap<string, readonly Guard[]>;
 	/** For each key of the lineage, the derived a change to it dirties, itself included when derived. Refilled by rebuild. */
@@ -331,6 +342,7 @@ function rebuild (fields: ClassFields): void {
 		affected.set(key, isState(key) ? [key, ...consumers] : [...consumers]);
 	}
 	fields.reach = reach;
+	prototype[REACH_SLOT] = reach;
 
 	for (const each of lineage) {
 		for (const key of [...each.table.state, ...each.derivedKeys]) {
@@ -349,6 +361,9 @@ function rebuild (fields: ClassFields): void {
 		for (const key of each.derivedKeys) {
 			// With an override calling `super.x`, the mappers must run once, on the outermost value.
 			prototype[`_$${each.table.name}$c_${key}`] = declarers.get(key) === each ? chains.get(key) ?? null : null;
+			// Reads that change unpushed are read before the cached value is trusted, so a change they find dirties this.
+			const pulled = each.table.derived[key].filter(read => pushless.has(read));
+			prototype[`_$${each.table.name}$l_${key}`] = pulled.length === 0 ? null : pulled;
 		}
 	}
 
@@ -358,7 +373,10 @@ function rebuild (fields: ClassFields): void {
 	forwards.writeSlots(fields);
 
 	for (const [key, target] of fields.dirtyTargets) {
-		fillDirtyTarget(fields, key, target);
+		fillTarget(fields, key, target, false);
+	}
+	for (const [key, target] of fields.discoveryTargets) {
+		fillTarget(fields, key, target, true);
 	}
 
 	for (const child of fields.children) {
@@ -392,6 +410,9 @@ function maskWords (fields: ClassFields, keys: ReadonlySet<string>): number[] {
 	});
 	return words;
 }
+
+/** The derived whose discovered change is being passed on now, by host and key. */
+const discovering: [object, string][] = [];
 
 /** Set by every compute. Without one since the last bump, no instance can hold a clean bit, so a burst of composes costs one generation. */
 let generationUsed = false;
@@ -447,17 +468,31 @@ function addComposed (fields: ClassFields, owner: Owner, entry: ComposeEntry): v
 	});
 }
 
+/** Whether `host[key]` can change with no write reaching it, by its class alone: through a check, a rerun, or a read of one. */
+function polled (host: FieldHost, key: string): boolean {
+	return (host[POLLED_SLOT] as ReadonlySet<string> | undefined)?.has(key) ?? false;
+}
+
+const pulls = new FieldPulls({
+	polled,
+	propagate,
+	reclassified (host) {
+		runtime.reclassify(host);
+	},
+});
+
 const forwards = new FieldForwards({
 	changed,
 	dirtyTarget,
 	fieldsOf,
+	pulls,
 	invalidate () {
 		// A forward changes what hosts read, like a compose, but `$x` observers must hear even when nothing has computed since the last bump.
 		bumpGeneration();
 		runtime.touchAll();
 	},
 	isOwnField (state, host, key) {
-		const field = hostFields.get(state);
+		const field = state._field;
 		return field?.host === host && field.key === key;
 	},
 });
@@ -527,9 +562,9 @@ function lock (owner: Owner, locked: State.Readonly<boolean>): void {
 /** Registers a generated model class's table. The accessors it describes are already on the prototype. */
 function register (cls: Function, table: Table): void {
 	const prototype = cls.prototype as object;
-	if (!(LAZY_SLOT in prototype)) {
-		(prototype as FieldHost)[LAZY_SLOT] = null;
-		(prototype as FieldHost)[FORWARDS_SLOT] = null;
+	if (!(HOST_SLOT in prototype)) {
+		(prototype as FieldHost)[HOST_SLOT] = null;
+		pulls.prepare(prototype as FieldHost);
 	}
 
 	const parent = parentFields(cls) ?? null;
@@ -619,13 +654,43 @@ export const runtime = {
 	propagate (host: object, key: string): void {
 		propagate(host as FieldHost, key);
 	},
-	/** Whether `host[key]` can change with no write reaching it, through a check or a rerun, so its `$x` must be polled. */
-	polled (host: object, key: string): boolean {
-		return ((host as FieldHost)[POLLED_SLOT] as ReadonlySet<string> | undefined)?.has(key) ?? false;
+	/** A host's pulling links changed: its observed `$x` classify again. Set by LazyState. */
+	reclassify: (_host: object): void => { },
+	/**
+	 * Whether `host[key]` can change with no write reaching it, through a check, a rerun, or a link to a state that can: its `$x` must
+	 * be polled, and readers that cache must read it again.
+	 */
+	pushless (host: object, key: string): boolean {
+		return pulls.pushless(host as FieldHost, key);
 	},
-	/** Marks a state as reading `host[key]`, so a compose input selecting it on that same host becomes a mask edge. */
-	hostField (state: object, host: object, key: string): void {
-		hostFields.set(state, { host, key });
+	/** Before the derived `host[key]` trusts its cached value: reads what it may find changed, so the change dirties it. */
+	pull (host: object, keys: readonly string[] | null, key: string): void {
+		pulls.pull(host as FieldHost, keys, key);
+	},
+	/**
+	 * A derived just computed `value`: if it changes unpushed and differs, its readers are dirtied and lazy ones told, as for a write.
+	 * Its watched `$x` aren't touched: they're polled, and a delivery from inside a read could arrive after a newer one.
+	 */
+	discover (host: object, key: string, previous: unknown, value: unknown): void {
+		if (!polled(host as FieldHost, key) || equals(previous, value)) {
+			return;
+		}
+		// A reader reading back synchronously recomputes a volatile, whose bit stays set, and may find a fresh value again.
+		if (discovering.some(([each, eachKey]) => each === host && eachKey === key)) {
+			return;
+		}
+
+		discovering.push([host, key]);
+		try {
+			dirty(host as FieldHost, discoveryTarget(host as FieldHost, key));
+			propagate(host as FieldHost, key, false);
+		} finally {
+			discovering.pop();
+		}
+	},
+	/** A host computes for the first time since a compose or forward change: its pull links classify again. */
+	regenerated (host: object): void {
+		pulls.reclassifyAll(host as FieldHost);
 	},
 	/** Dirties the derived a state's write reaches in other classes of the lineage. */
 	dirty (host: object, target: unknown): void {
@@ -753,7 +818,8 @@ function define (Base: abstract new (...args: never[]) => object, name: string, 
  *
  * Reads are exact on every read, mid-tick included. `$x` states follow the usual timing: `subscribeImmediate` listeners hear during the
  * write and `subscribe` listeners at the next flush. A derived with checks, or a volatile one, has no write to react to, so a watched
- * `$x` of it is compared once per flush and both kinds of listener hear then.
+ * `$x` of it is compared once per flush and both kinds of listener hear then. A derived reading one, through `reads` or a forward,
+ * reads it again before trusting its own cached value, so it stays exact on every read too.
  *
  * Plugins wrap derived values through the class's `compose`, owned so they unload cleanly. Use compose for values that are state, read by
  * formulas, stats or UI; use an `Emitter`'s `reduce` or `first` for decisions made from one call's arguments, like the damage of one hit.
@@ -858,8 +924,8 @@ export namespace Fields {
 		 * Contributors run in registration order; the first whose `select` returns a live State wins, and `null`, `undefined` or a disposed
 		 * state pick nothing. With no pick, the field keeps its own value, which reads return again once the pick goes. A host's pick is
 		 * kept until its `input` states change, the host is released, the picked state is disposed, or contributors are added or removed;
-		 * `select` runs only then. Picks stay owned by whoever made them, and writing through a readonly one throws. Lasts until the owner
-		 * is disposed.
+		 * `select` runs only then. Picks stay owned by whoever made them, and writing through a readonly one throws. Until the host is
+		 * released or disposed, its inputs and pick hold it. Lasts until the owner is disposed.
 		 *
 		 * ```ts
 		 * Item.forward.quality(mod, item => item.$heldDoodad, (item, doodad) => doodad?.$quality);
@@ -888,8 +954,8 @@ export namespace Fields {
 	 *
 	 * With an input, `input(host)` runs on each compute and its states are watched for that host: a change dirties the derived
 	 * at once, so the next read is exact. Pass a tuple for several states; a `State.Group` or `map` of them also works.
-	 * A host with inputs must be an Owner; its release or disposal stops the watching. A `$x` of the host itself is watched through its
-	 * own setter, so it's exact too.
+	 * A host with inputs must be an Owner; it owns its watching, so its release or disposal stops it, and until then the states it
+	 * watches hold it. A `$x` of the host itself is watched through its own setter, so it's exact too.
 	 *
 	 * Mappers read host data through inputs or the derived body, never `host.x` directly: nothing watches that read, so its value goes
 	 * stale. `verify` catches it in development.

@@ -1448,27 +1448,40 @@ describe("Emitter", () => {
 		});
 	});
 
-	describe("migration seam", () => {
-		it("lets a subclass make emit callable by overriding its verb getter", () => {
-			class CallableEmitter<H, E> extends Emitter<H, E> {
-				override get emit (): Emitter.Emit<H, E> & ((event: keyof E, ...args: unknown[]) => H) {
-					const view = super.emit as unknown as Record<PropertyKey, (...args: unknown[]) => H>;
-					return new Proxy(((event: string, ...args: unknown[]) => view[event](...args)) as object, {
-						get: (_, name) => view[name],
-					}) as never;
-				}
-			}
+	describe("calling emit", () => {
+		interface NamedEvents {
+			moved (x: number, y: number): void;
+			call (log: string[]): void;
+			apply (log: string[]): void;
+			toString (log: string[]): void;
+			name (log: string[]): void;
+		}
 
-			class ShimHost {
-				readonly event = new CallableEmitter<this, BaseEvents>(this);
-			}
+		class Named {
+			readonly event = new Emitter<this, NamedEvents>(this);
+		}
 
-			const host = new ShimHost();
+		it("fires an event by name with its arguments, as the event's method does, returning the host", () => {
+			const host = new Named();
+			const seen: Array<[number, number]> = [];
+			host.event.on.moved(null, (_host, x, y) => void seen.push([x, y]));
+			expect(host.event.emit("moved", 1, 2)).toBe(host);
+			expect(host.event.emit.moved(3, 4)).toBe(host);
+			expect(seen).toEqual([[1, 2], [3, 4]]);
+		});
+
+		it("treats names a function would have as events, calling `name` by name", () => {
+			const host = new Named();
 			const log: string[] = [];
-			host.event.on.ping(null, (_host, into) => void into.push("fired"));
-			host.event.emit("ping", log);
-			host.event.emit.ping(log);
-			expect(log).toEqual(["fired", "fired"]);
+			for (const event of ["call", "apply", "toString", "name"] as const) {
+				host.event.on[event](null, (_host, into) => void into.push(event));
+			}
+			host.event.emit.call(log);
+			host.event.emit.apply(log);
+			host.event.emit.toString(log);
+			host.event.emit("call", log);
+			host.event.emit("name", log);
+			expect(log).toEqual(["call", "apply", "toString", "call", "name"]);
 		});
 	});
 
@@ -1486,5 +1499,35 @@ describe("Emitter", () => {
 				log.mockRestore();
 			}
 		});
+	});
+});
+
+describe("Emitter: subscriptions moving owners during disposal", () => {
+	it("an owner's cleanup moving a later subscription to another owner still runs the rest, and leaves the other owner whole", () => {
+		const instance = new (hierarchy().A)();
+		const leaving = Owner();
+		const staying = Owner();
+		const handler = vi.fn();
+		const stayingCleanup = vi.fn();
+		leaving.onCleanup(() => {
+			instance.event.on.ping(staying, handler);
+			staying.onCleanup(stayingCleanup);
+		});
+		instance.event.on.ping(leaving, handler);
+		const owned = State(leaving, 0);
+		const laterCleanup = vi.fn();
+		leaving.onCleanup(laterCleanup);
+
+		leaving.dispose();
+
+		expect(owned.disposed).toBe(true);
+		expect(laterCleanup).toHaveBeenCalledTimes(1);
+		instance.event.emit.ping([]);
+		expect(handler).toHaveBeenCalledTimes(1);
+
+		staying.dispose();
+		expect(stayingCleanup).toHaveBeenCalledTimes(1);
+		instance.event.emit.ping([]);
+		expect(handler).toHaveBeenCalledTimes(1);
 	});
 });

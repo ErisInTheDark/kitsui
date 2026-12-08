@@ -27,6 +27,24 @@ const ITEM_DERIVED = 40;
 const ITEM_SUBCLASSES = 4;
 const MODEL_HOSTS = 10_000;
 const MODEL_BOUND = 200;
+const ENTITY_HOSTS = 3000;
+const ENTITY_MAGIC_DERIVED = 22;
+const PUSHLESS_HOLDERS = 1000;
+const PUSHLESS_SLOTS = 8;
+const CHURN_LINKS = 5000;
+const RESTORE_HOSTS = 2000;
+const RESTORE_AROUND = 8;
+const TURN_HOSTS = 1000;
+const TURN_EXTRAS = 20;
+const OWNER_INSTANCES = 1000;
+const OWNER_PASSES = 1000;
+const WHERE_HOSTS = 3000;
+const WHERE_TYPES = 60;
+const WHERE_SUBS = 10;
+const SPARSE_HOSTS = 5000;
+const SPARSE_HANDLED_TYPES = 3;
+const SPARSE_TICKS = 10;
+const CHURN_WRITER_STRIDE = 20;
 
 type Slots = Record<string, unknown>;
 
@@ -373,7 +391,859 @@ export const scenarios: Scenario[] = [
 			};
 		},
 	},
+	pushlessForwards(),
+	entityLifecycle("unwatched"),
+	entityLifecycle("watched"),
+	entityLifecycle("read once"),
+	forwardWriteRestore(),
+	turnReads(),
+	ownerInstanceof(),
+	linkChurn(),
+	whereLifecycle(false),
+	whereLifecycle(true),
+	sparseWhereTick(),
+	hostChurnWhereTick(),
+	mixedBookkeepingReads(),
+	emitViewCalls(),
 ];
+
+/** Many links on one state, each released alone, as thousands of same-type entities following one shared state are torn down one by one. */
+function linkChurn (): Scenario {
+	return {
+		name: "link churn",
+		description: `${CHURN_LINKS} listeners on one state released in order, ${CHURN_LINKS} released in reverse, ${CHURN_LINKS} derived followers of one state released`,
+		create ({ Owner, State }) {
+			let root: KitsuiModule.Owner | null = null;
+			let forward: KitsuiModule.Owner[] = [];
+			let reverse: KitsuiModule.Owner[] = [];
+			let derived: KitsuiModule.Owner[] = [];
+			let sink = 0;
+			const listen = (value: number) => { sink += value; };
+
+			return {
+				build () {
+					root = Owner();
+					const inOrder = State(root, 0);
+					const inReverse = State(root, 0);
+					const followed = State(root, 0);
+					const owners = () => Array.from({ length: CHURN_LINKS }, () => Owner());
+					forward = owners();
+					reverse = owners();
+					derived = owners();
+					for (const owner of forward) inOrder.subscribe(owner, listen);
+					for (const owner of reverse) inReverse.subscribe(owner, listen);
+					for (const owner of derived) followed.map(owner, value => value + 1).subscribe(owner, listen);
+				},
+				steps: {
+					"release listeners in order": () => {
+						for (const owner of forward) owner.dispose();
+					},
+					"release listeners in reverse": () => {
+						for (let index = reverse.length - 1; index >= 0; index--) reverse[index].dispose();
+					},
+					"release derived followers": () => {
+						for (const owner of derived) owner.dispose();
+					},
+				},
+				dispose () {
+					root?.dispose();
+					root = null;
+					forward = reverse = derived = [];
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
+
+interface WhereEvents {
+	tick (value: number): void;
+}
+
+/**
+ * Same-type entities with class-level handlers limited to the types each handles, through states shared per type: forwarded, a state per
+ * host forwarded from its own type as a game would write it, or keyed, each host following only its own type.
+ */
+function whereLifecycle (keyed: boolean): Scenario {
+	return {
+		name: keyed ? "where lifecycle (keyed)" : "where lifecycle (forwarded)",
+		description: `${WHERE_HOSTS} hosts of ${WHERE_TYPES} types, ${WHERE_SUBS} class subscriptions each limited by a state shared per type, ${keyed ? "keyed by the host's type" : "forwarded from the host's type"}`,
+		create ({ Emitter, Owner, State }) {
+			class Doodad extends Owner {
+				readonly event = new Emitter<Doodad, WhereEvents>(this);
+				readonly $type: KitsuiModule.State<number>;
+
+				constructor (type: number) {
+					super();
+					this.$type = State(this, type);
+				}
+			}
+
+			let root: KitsuiModule.Owner | null = null;
+			let handled: Array<Array<KitsuiModule.State<boolean>>> = [];
+			let hosts: Doodad[] = [];
+			let sink = 0;
+			const emitAll = (value: number) => {
+				for (const host of hosts) host.event.emit.tick(value);
+			};
+
+			return {
+				build () {
+					root = Owner();
+					handled = [];
+					for (let index = 0; index < WHERE_SUBS; index++) {
+						const states = Array.from({ length: WHERE_TYPES }, (_, type) => State(root!, type % WHERE_SUBS === index));
+						handled.push(states);
+						const where = keyed
+							? Emitter.of(Doodad).where(doodad => doodad.$type, type => states[type])
+							: Emitter.of(Doodad).where(doodad => doodad.$type.forward(doodad, type => states[type]));
+						where.on.tick(root, (_doodad, value) => { sink += value; });
+					}
+					hosts = Array.from({ length: WHERE_HOSTS }, (_, index) => new Doodad(index % WHERE_TYPES));
+				},
+				steps: {
+					"first emit": () => emitAll(1),
+					"emit": () => emitAll(2),
+					"flip shared + emit": () => {
+						handled[0][0].set(!handled[0][0].value);
+						emitAll(3);
+					},
+					"dispose hosts": () => {
+						for (const host of hosts) host.dispose();
+						hosts = [];
+					},
+				},
+				dispose () {
+					root?.dispose();
+					root = null;
+					handled = [];
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
+
+interface SparseWhereEvents {
+	tick (value: number): void;
+	decay (value: number): void;
+	grow (value: number): void;
+	spread (value: number): void;
+	processWater (): boolean | undefined;
+	returnsToLife (): void;
+}
+
+/**
+ * A game tick over many entities that each emit several events every tick, where every event's class-level handlers are keyed by type and
+ * only a few types have any, so almost every emit finds nothing to fire.
+ */
+function sparseWhereTick (): Scenario {
+	return {
+		name: "where tick (sparse keyed)",
+		description: `${SPARSE_HOSTS} hosts of ${WHERE_TYPES} types each emitting 6 events per tick, ${WHERE_SUBS} keyed class subscriptions per event, ${SPARSE_HANDLED_TYPES} types handled`,
+		create ({ Emitter, Owner, State }) {
+			class Doodad extends Owner {
+				readonly event = new Emitter<Doodad, SparseWhereEvents>(this);
+				readonly $type: KitsuiModule.State<number>;
+
+				constructor (type: number) {
+					super();
+					this.$type = State(this, type);
+				}
+			}
+
+			let root: KitsuiModule.Owner | null = null;
+			let handled: Array<KitsuiModule.State<boolean>> = [];
+			let hosts: Doodad[] = [];
+			let sink = 0;
+			const tickAll = () => {
+				for (const host of hosts) {
+					const event = host.event;
+					if (event.first.processWater()) sink++;
+					if (event.has.returnsToLife()) sink++;
+					event.emit.tick(1);
+					event.emit.decay(1);
+					event.emit.grow(1);
+					event.emit.spread(1);
+				}
+			};
+
+			return {
+				build () {
+					root = Owner();
+					handled = Array.from({ length: WHERE_TYPES }, (_, type) => State(root!, type < SPARSE_HANDLED_TYPES));
+					const doodads = Emitter.of(Doodad);
+					for (let index = 0; index < WHERE_SUBS; index++) {
+						const where = () => doodads.where(doodad => doodad.$type, type => handled[type]);
+						const add = (_doodad: Doodad, value: number) => { sink += value; };
+						where().on.tick(root, add);
+						where().on.decay(root, add);
+						where().on.grow(root, add);
+						where().on.spread(root, add);
+						where().on.processWater(root, () => true);
+						where().on.returnsToLife(root, () => { sink++; });
+					}
+					hosts = Array.from({ length: SPARSE_HOSTS }, (_, index) => new Doodad(index % WHERE_TYPES));
+				},
+				steps: {
+					"first tick": tickAll,
+					[`tick x${SPARSE_TICKS}`]: () => {
+						for (let tick = 0; tick < SPARSE_TICKS; tick++) tickAll();
+					},
+					"flip shared + tick": () => {
+						handled[SPARSE_HANDLED_TYPES].set(!handled[SPARSE_HANDLED_TYPES].value);
+						tickAll();
+					},
+					"dispose hosts": () => {
+						for (const host of hosts) host.dispose();
+						hosts = [];
+					},
+				},
+				dispose () {
+					root?.dispose();
+					root = null;
+					handled = [];
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
+
+interface EmitViewEvents {
+	specialTick (ticks: number): void;
+}
+
+/** One event emitted on each of many emitters that nothing listens to, through the emit view, as a game tick over its entities does. */
+function emitViewCalls (): Scenario {
+	return {
+		name: "emit view (many emitters)",
+		description: `${SPARSE_HOSTS} owner hosts each emitting one unheard event per pass`,
+		create ({ Emitter, Owner }) {
+			class Doodad extends Owner {
+				readonly event = new Emitter<Doodad, EmitViewEvents>(this);
+			}
+
+			let hosts: Doodad[] = [];
+			let sink = 0;
+			const emitAll = () => {
+				for (const host of hosts) if (host.event.emit.specialTick(1) === host) sink++;
+			};
+			return {
+				build () {
+					hosts = Array.from({ length: SPARSE_HOSTS }, () => new Doodad());
+				},
+				steps: {
+					"first emit.x": emitAll,
+					"emit.x x20": () => {
+						for (let pass = 0; pass < 20; pass++) emitAll();
+					},
+					"emit(\"x\") x20": () => {
+						for (let pass = 0; pass < 20; pass++) {
+							for (const host of hosts) if (host.event.emit("specialTick", 1) === host) sink++;
+						}
+					},
+				},
+				dispose () {
+					for (const host of hosts) host.dispose();
+					hosts = [];
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
+
+/**
+ * Plain reads of model fields on hosts that kitsui's bookkeeping reached in different orders, as a game's entities are: some had a `$x`
+ * read, some a forward bound, some a derived over that forward. A getter reading two states should cost about two field reads.
+ */
+function mixedBookkeepingReads (): Scenario {
+	return {
+		name: "model field reads (mixed bookkeeping)",
+		description: `${SPARSE_HOSTS} hosts touched by $x reads, forwards and derived pulls in index-dependent orders; a two-field getter and a derived read`,
+		create ({ Fields, Owner, State }) {
+			type Declaration = Parameters<typeof Fields.define>[2];
+			interface ShapeHost { type: number; described: { readonly type: number } | null; decay: number; readonly held: boolean; readonly worth: number; readonly quality: number; readonly $type: KitsuiModule.State<number> }
+			let mod: KitsuiModule.Owner | null = null;
+			let source: KitsuiModule.State<number> | null = null;
+			const Model = Fields.define(Owner, "BenchShapeEntity", {
+				state: { type: 1, described: null, decay: 0 },
+				derived: {
+					held: { reads: ["decay"], get: (host: ShapeHost) => host.decay >= 0 },
+					worth: { reads: ["quality"], get: (host: ShapeHost) => host.quality * 2 },
+				},
+				forward: { quality: () => source },
+			} as unknown as Declaration) as unknown as new () => KitsuiModule.Owner;
+			class Entity extends Model {
+				get description (): boolean {
+					const self = this as unknown as ShapeHost;
+					const described = self.described;
+					return described !== null && described.type === self.type;
+				}
+			}
+			class Doodad extends Entity { }
+
+			const touches: Array<(host: ShapeHost) => void> = [
+				host => { void host.$type; },
+				host => { void host.quality; },
+				host => { void host.worth; },
+			];
+			let hosts: Doodad[] = [];
+			let sink = 0;
+			return {
+				build () {
+					mod = Owner();
+					source = State(mod, 3);
+					hosts = Array.from({ length: SPARSE_HOSTS }, (_, index) => {
+						const host = new Doodad();
+						const shape = host as unknown as ShapeHost;
+						shape.described = { type: 1 };
+						for (let at = 0; at < touches.length; at++) {
+							if ((index >> at) % 2 === 1) touches[(at + index) % touches.length](shape);
+						}
+						return host;
+					});
+				},
+				steps: {
+					"two-field getter x20": () => {
+						for (let pass = 0; pass < 20; pass++) {
+							for (const host of hosts) if (host.description) sink++;
+						}
+					},
+					"derived read x20": () => {
+						for (let pass = 0; pass < 20; pass++) {
+							for (const host of hosts) if ((host as unknown as ShapeHost).held) sink++;
+						}
+					},
+				},
+				dispose () {
+					for (const host of hosts) host.dispose();
+					hosts = [];
+					mod?.dispose();
+					mod = null;
+					source = null;
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
+
+interface ChurnWhereEvents {
+	tick (value: number): void;
+	decay (value: number): void;
+}
+
+/**
+ * A game tick where hosts also have a class subscription limited by each host's own derived state, and a few hosts write what that
+ * derived reads every tick, as decaying doodads do. Hosts that wrote nothing should stay on their cached picks.
+ */
+function hostChurnWhereTick (): Scenario {
+	return {
+		name: "where tick (host churn)",
+		description: `${SPARSE_HOSTS} model hosts of ${WHERE_TYPES} types emitting tick, has and decay per tick; ${WHERE_SUBS} keyed tick subscriptions and one decay subscription limited by a per-host derived; 1 in ${CHURN_WRITER_STRIDE} hosts writes its own decay`,
+		create ({ Emitter, Fields, Owner, State }) {
+			interface ChurnHost { decay: number; type: number; readonly $type: KitsuiModule.State<number>; readonly $held: KitsuiModule.State.Readonly<boolean> }
+			const Base = Fields.define(Owner, "BenchChurnDoodad", {
+				state: { decay: 0, type: 0 },
+				derived: { held: { reads: ["decay"], get: (host: ChurnHost) => host.decay >= 0 } },
+			});
+			class Doodad extends Base {
+				readonly event = new Emitter<Doodad, ChurnWhereEvents>(this);
+			}
+
+			const model = (doodad: Doodad) => doodad as unknown as ChurnHost;
+			let root: KitsuiModule.Owner | null = null;
+			let hosts: Doodad[] = [];
+			let sink = 0;
+			const tickAll = () => {
+				for (const host of hosts) {
+					const event = host.event;
+					event.emit.tick(1);
+					if (event.has.tick()) sink++;
+					event.emit.decay(1);
+				}
+			};
+			const writeSome = () => {
+				for (let index = 0; index < hosts.length; index += CHURN_WRITER_STRIDE) {
+					model(hosts[index]).decay++;
+				}
+			};
+
+			return {
+				build () {
+					root = Owner();
+					const handled = Array.from({ length: WHERE_TYPES }, (_, type) => State(root!, type < SPARSE_HANDLED_TYPES));
+					const doodads = Emitter.of(Doodad);
+					for (let index = 0; index < WHERE_SUBS; index++) {
+						doodads.where(doodad => model(doodad).$type, type => handled[type]).on.tick(root, (_doodad, value) => { sink += value; });
+					}
+					doodads.where(doodad => model(doodad).$held).on.decay(root, (_doodad, value) => { sink += value; });
+					hosts = Array.from({ length: SPARSE_HOSTS }, (_, index) => {
+						const host = new Doodad();
+						model(host).type = index % WHERE_TYPES;
+						return host;
+					});
+				},
+				steps: {
+					"first tick": tickAll,
+					[`tick x${SPARSE_TICKS}`]: () => {
+						for (let tick = 0; tick < SPARSE_TICKS; tick++) tickAll();
+					},
+					[`some write + tick x${SPARSE_TICKS}`]: () => {
+						for (let tick = 0; tick < SPARSE_TICKS; tick++) {
+							writeSome();
+							tickAll();
+						}
+					},
+				},
+				dispose () {
+					for (const host of hosts) host.dispose();
+					hosts = [];
+					root?.dispose();
+					root = null;
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
+
+type EntityVariant = "unwatched" | "watched" | "read once";
+
+/**
+ * Short-lived game entities: built, a few fields set and read once, then dropped, like items made for a disassembly tree. Watched
+ * hosts have a listener on one `$x` from the start. Read-once hosts are never read again, and their compose also reads a state of
+ * their own holder slot, as an item's magic reads its capability chain.
+ */
+function entityLifecycle (variant: EntityVariant): Scenario {
+	const watched = variant === "watched";
+	const readOnce = variant === "read once";
+	return {
+		name: variant === "unwatched" ? "model entity lifecycle" : `model entity lifecycle (${variant})`,
+		description: `${ENTITY_HOSTS} item-like hosts (${ENTITY_MAGIC_DERIVED + 4} derived, a compose over an own forward field${readOnce ? " and a per-host slot" : ""}, 3 forward contributors)${watched ? ", each watched" : ""}: construct, first writes, first reads${readOnce ? "" : ", cached reads"}, release`,
+		create (kitsui) {
+			const { Fields, Owner, State } = kitsui;
+			type Declaration = Parameters<typeof Fields.define>[2];
+			type Entity = KitsuiModule.Owner & Slots & {
+				readonly description: { attack: number; weight: number; durability: number };
+				maxDur?: number;
+				bonusAttack?: number;
+				quality?: number;
+				ownWeight?: number;
+				readonly $capability: KitsuiModule.State<Entity | null>;
+				readonly $magic: KitsuiModule.State<Entity | null>;
+			};
+			type EntityClass = (new () => Entity) & {
+				compose: Record<string, (owner: KitsuiModule.Owner, input: (host: Entity) => unknown, mapper: (host: Entity, value: number, input: [unknown, number]) => number) => void>;
+				forward: Record<string, (owner: KitsuiModule.Owner, input: (host: Entity) => unknown, select: (host: Entity, input: Slots | undefined) => unknown) => void>;
+			};
+			const descriptions = [{ attack: 1, weight: 1, durability: 10 }, { attack: 2, weight: 2, durability: 20 }];
+			const Base = Fields.define(Owner, "BenchEntity", {
+				state: { type: 0, x: 0, y: 0, z: 0, describedDescription: undefined, holdsConcern: undefined },
+				derived: {
+					tileKey: { reads: ["x", "y", "z"], get: (host: Slots) => `${host.x as number},${host.y as number},${host.z as number}` },
+					description: {
+						reads: [],
+						checks: { "this.describedDescription": (host: Slots) => host.describedDescription, "this.type": (host: Slots) => host.type },
+						get: (host: Slots) => host.describedDescription ?? descriptions[host.type as number],
+					},
+				},
+			} as unknown as Declaration) as unknown as new () => Entity;
+			const magicDerived = Object.fromEntries(Array.from({ length: ENTITY_MAGIC_DERIVED }, (_, index) => [`magic${index}`, { reads: [], get: () => index }]));
+			const Item = Fields.define(Base, "BenchEntityItem", {
+				state: { ownWeight: undefined, bonusAttack: undefined, maxDur: undefined, quality: undefined, decaysConcern: undefined, capability: null },
+				derived: {
+					holdsConcernRead: { reads: [], checks: { "this.holdsConcern": (host: Slots) => host.holdsConcern }, get: (host: Slots) => host.holdsConcern },
+					maximumDurability: { reads: ["maxDur"], get: (host: Entity) => host.maxDur ?? host.description.durability },
+					attack: { reads: ["bonusAttack", "quality"], checks: { "this.description.attack": (host: Entity) => host.description?.attack }, get: (host: Entity) => host.description.attack + (host.bonusAttack ?? 0) + (host.quality ?? 0) },
+					weight: { reads: ["ownWeight"], checks: { "this.description": (host: Entity) => host.description }, get: (host: Entity) => host.ownWeight ?? host.description.weight },
+					...magicDerived,
+				},
+				forward: { magic: (host: Entity) => host.$capability.forward(host, (capability: Entity | null) => capability ? capability.$magic : noMagic) },
+			} as unknown as Declaration) as unknown as EntityClass;
+			let mod: KitsuiModule.Owner | null = null;
+			let noMagic: KitsuiModule.State<Entity | null>;
+			let hosts: Entity[] = [];
+			let sink = 0;
+			return {
+				build () {
+					mod = Owner();
+					noMagic = State(mod, null);
+					const noValue = State(mod, 0);
+					// One input state per host, shared by its contributors, as a holder's slot state is.
+					const slots = new WeakMap<Entity, KitsuiModule.State.Readonly<unknown>>();
+					const slotOf = (host: Entity) => {
+						let slot = slots.get(host);
+						if (slot === undefined) {
+							slots.set(host, slot = (host.$decaysConcern as KitsuiModule.State<Slots | null>).forward(host, concern => concern?.$held as KitsuiModule.State<unknown> ?? noMagic));
+						}
+						return slot;
+					};
+					Item.compose.maximumDurability(mod, host => readOnce ? [host.$magic, noValue, slotOf(host)] : [host.$magic, noValue], (_host, value, [magic, extra]) => value + (magic ? 1 : 0) + extra);
+					for (const key of ["ownWeight", "quality", "maxDur"]) {
+						Item.forward[key](mod, slotOf, (_host, held) => (held as Slots | null)?.[`$${key}`]);
+					}
+					hosts = Array.from({ length: ENTITY_HOSTS }, () => new Item());
+					if (watched) {
+						for (const host of hosts) (host.$tileKey as KitsuiModule.State<string>).subscribe(host, () => { });
+					}
+				},
+				steps: {
+					"first forwarded writes": () => {
+						hosts.forEach((host, index) => {
+							host.type = index & 1;
+							host.quality = 1;
+							host.ownWeight = 2;
+						});
+					},
+					"first composed read": () => {
+						for (const host of hosts) sink += host.maximumDurability as number;
+					},
+					"first derived reads": () => {
+						for (const host of hosts) sink += (host.weight as number) + (host.attack as number);
+					},
+					...readOnce ? {} : cachedReads(),
+				},
+				dispose () {
+					// Released, not disposed, as a game removes an entity it may restore: the release must free what the host linked.
+					for (const host of hosts) (host as unknown as { release (): void }).release();
+					hosts = [];
+					mod?.dispose();
+					mod = null;
+					if (sink < 0) console.log(sink);
+				},
+			};
+
+			function cachedReads (): Record<string, () => void> {
+				return {
+					"cached composed reads x10": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of hosts) sink += host.maximumDurability as number;
+						}
+					},
+					"cached forwarded reads x10": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of hosts) sink += host.quality ?? 0;
+						}
+					},
+					"cached plain derived reads x10": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of hosts) sink += host.weight as number;
+						}
+					},
+				};
+			}
+		},
+	};
+}
+
+/**
+ * Hosts standing on a tile, forwarding to the cells around it, with a derived over those, as a game moves an entity to a tile for a
+ * check and back. Half the hosts are watched. A write and its restore with no read between should cost little more than the writes.
+ */
+function forwardWriteRestore (): Scenario {
+	return {
+		name: "model forward write-restore",
+		description: `${RESTORE_HOSTS} hosts with a list forward over the ${RESTORE_AROUND} cells around their tile and a derived over it, half watched: write + restore with no read, write/read/restore/read, cached reads`,
+		create (kitsui) {
+			const { Fields, Owner, State } = kitsui;
+			type Declaration = Parameters<typeof Fields.define>[2];
+			type Walker = KitsuiModule.Owner & Slots & { tile: number; readonly nearby: number; readonly $tile: KitsuiModule.State<number> };
+			let mod: KitsuiModule.Owner | null = null;
+			let cells: KitsuiModule.State<number>[] = [];
+			let hosts: Walker[] = [];
+			let selects = 0;
+			let sink = 0;
+			const around = (tile: number) => {
+				selects++;
+				return Array.from({ length: RESTORE_AROUND }, (_, offset) => cells[(tile + offset) % cells.length]);
+			};
+			const Walker = Fields.define(Owner, "BenchWalker", {
+				state: { tile: 0 },
+				derived: {
+					nearby: { reads: ["cellsAround"], get: (host: Slots) => (host.cellsAround as number[]).reduce((sum, value) => sum + value, 0) },
+				},
+				forward: { cellsAround: (host: Walker) => host.$tile.forward(host, around) },
+			} as unknown as Declaration) as unknown as new () => Walker;
+			const eachHost = (action: (host: Walker, index: number) => void) => hosts.forEach(action);
+
+			return {
+				build () {
+					mod = Owner();
+					cells = Array.from({ length: RESTORE_HOSTS + RESTORE_AROUND }, (_, index) => State(mod!, index % 3));
+					hosts = Array.from({ length: RESTORE_HOSTS }, (_, index) => {
+						const host = new Walker();
+						host.tile = index;
+						return host;
+					});
+					eachHost((host, index) => {
+						sink += host.nearby;
+						if (index % 2 === 0) (host.$nearby as KitsuiModule.State<number>).subscribe(host, value => { sink += value; });
+					});
+				},
+				steps: {
+					"write + restore, no read x10": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							eachHost((host, index) => {
+								host.tile = index + 1;
+								host.tile = index;
+							});
+						}
+					},
+					"write, read, restore, read": () => {
+						eachHost((host, index) => {
+							host.tile = index + 1;
+							sink += host.nearby;
+							host.tile = index;
+							sink += host.nearby;
+						});
+					},
+					"cached reads x10": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							eachHost(host => { sink += host.nearby; });
+						}
+					},
+				},
+				dispose () {
+					for (const host of hosts) host.dispose();
+					hosts = [];
+					mod?.dispose();
+					mod = null;
+					if (sink < 0 || selects < 0) console.log(sink, selects);
+				},
+			};
+		},
+	};
+}
+
+function turnReads (): Scenario {
+	return {
+		name: "model turn reads",
+		description: `${TURN_HOSTS} movers, each with a list forward over the cells around its tile, a forward to a checked options derived, and ${TURN_EXTRAS} forwards to derived chains: move then read the options derived, move then read the tile derived, clean reads`,
+		create (kitsui) {
+			const { Fields, Owner, State } = kitsui;
+			type Declaration = Parameters<typeof Fields.define>[2];
+			type Options = KitsuiModule.Owner & Slots & { world: { revision: number }; readonly $options: KitsuiModule.State<number> };
+			type Mover = KitsuiModule.Owner & Slots & { tile: number; concern: Options; readonly bonus: number; readonly nearby: number; readonly $tile: KitsuiModule.State<number> };
+			const extras = Array.from({ length: TURN_EXTRAS }, (_, index) => `extra${index}`);
+			let mod: KitsuiModule.Owner | null = null;
+			let cells: KitsuiModule.State<number>[] = [];
+			let chains: KitsuiModule.State.Readonly<number>[] = [];
+			let hosts: Mover[] = [];
+			let selects = 0;
+			let sink = 0;
+			const around = (tile: number) => {
+				selects++;
+				return Array.from({ length: RESTORE_AROUND }, (_, offset) => cells[(tile + offset) % cells.length]);
+			};
+			const world = { revision: 1 };
+			const Options = Fields.define(Owner, "BenchTurnOptions", {
+				state: { revision: 0 },
+				derived: {
+					options: {
+						checks: { "this.world.revision": (host: Options) => host.world.revision },
+						get: (host: Options) => host.world.revision + (host.revision as number),
+						reads: ["revision"],
+					},
+				},
+			} as unknown as Declaration) as unknown as new () => Options;
+			const Mover = Fields.define(Owner, "BenchTurnMover", {
+				state: { tile: 0, concern: undefined },
+				derived: {
+					bonus: { reads: ["options"], get: (host: Slots) => (host.options as number) * 2 },
+					nearby: { reads: ["cellsAround"], get: (host: Slots) => (host.cellsAround as number[]).reduce((sum, value) => sum + value, 0) },
+					extraSum: { reads: extras, get: (host: Slots) => extras.reduce((sum, key) => sum + (host[key] as number), 0) },
+				},
+				forward: {
+					cellsAround: (host: Mover) => host.$tile.forward(host, around),
+					options: (host: Mover) => host.concern.$options,
+					...Object.fromEntries(extras.map((key, index) => [key, () => chains[index % chains.length]])),
+				},
+			} as unknown as Declaration) as unknown as new () => Mover;
+			const eachHost = (action: (host: Mover, index: number) => void) => hosts.forEach(action);
+
+			return {
+				build () {
+					mod = Owner();
+					cells = Array.from({ length: TURN_HOSTS + RESTORE_AROUND }, (_, index) => State(mod!, index % 3));
+					chains = cells.slice(0, TURN_EXTRAS * 4).map(cell => cell.map(mod!, value => value + 1).map(mod!, value => value * 2).map(mod!, value => value - 1));
+					hosts = Array.from({ length: TURN_HOSTS }, (_, index) => {
+						const host = new Mover();
+						const options = new Options();
+						options.world = world;
+						host.concern = options;
+						host.tile = index;
+						return host;
+					});
+					eachHost(host => {
+						sink += host.bonus + host.nearby + (host.extraSum as number);
+					});
+				},
+				steps: {
+					"move, read options derived x2": () => {
+						eachHost(host => {
+							host.tile++;
+							sink += host.bonus;
+							sink += host.bonus;
+						});
+					},
+					"move, read tile derived": () => {
+						eachHost(host => {
+							host.tile++;
+							sink += host.nearby;
+						});
+					},
+					"clean reads x10": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							eachHost(host => { sink += host.bonus; });
+						}
+					},
+				},
+				dispose () {
+					for (const host of hosts) {
+						host.concern.dispose();
+						host.dispose();
+					}
+					hosts = [];
+					mod?.dispose();
+					mod = null;
+					if (sink < 0 || selects < 0) console.log(sink, selects);
+				},
+			};
+		},
+	};
+}
+
+function ownerInstanceof (): Scenario {
+	return {
+		name: "owner instanceof",
+		description: `${OWNER_INSTANCES} instances of a 3-deep Owner subclass, checked ${OWNER_PASSES} times each against the subclass and Owner; constructing them and plain owners`,
+		create (kitsui) {
+			const { Owner } = kitsui;
+			class Host extends Owner { id = 0; }
+			class Entity extends Host { health = 1; }
+			class Creature extends Entity { hunger = 0; }
+			let instances: object[] = [];
+			let created: KitsuiModule.Owner[] = [];
+			let sink = 0;
+			return {
+				build () {
+					instances = Array.from({ length: OWNER_INSTANCES }, (_, index) => index % 4 === 0 ? {} : new Creature());
+				},
+				steps: {
+					"instanceof subclass": () => {
+						for (let pass = 0; pass < OWNER_PASSES; pass++) {
+							for (const instance of instances) {
+								if (instance instanceof Entity) sink++;
+							}
+						}
+					},
+					"instanceof Owner": () => {
+						for (let pass = 0; pass < OWNER_PASSES; pass++) {
+							for (const instance of instances) {
+								if (instance instanceof Owner) sink++;
+							}
+						}
+					},
+					"new subclass x100k": () => {
+						for (let index = 0; index < 100_000; index++) created.push(new Creature());
+					},
+					"Owner() x100k": () => {
+						for (let index = 0; index < 100_000; index++) created.push(Owner());
+					},
+				},
+				dispose () {
+					for (const owner of created) owner.dispose();
+					for (const instance of instances) (instance as Partial<KitsuiModule.Owner>).dispose?.();
+					created = [];
+					instances = [];
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
+
+function pushlessForwards (): Scenario {
+	return {
+		name: "model pushless forwards",
+		description: `${PUSHLESS_HOLDERS} holders forwarding ${PUSHLESS_SLOTS} fields each to items' derived with a deep check, read through derived reaching one, all or none of them`,
+		create (kitsui) {
+			const { Fields, Owner } = kitsui;
+			interface PushlessItem extends Slots { description: { decay: number }; readonly $effect: KitsuiModule.State<number> }
+			type Declaration = Parameters<typeof Fields.define>[2];
+			const slots = Array.from({ length: PUSHLESS_SLOTS }, (_, index) => `slot${index}`);
+			const Item = Fields.define(Owner, "BenchPushlessItem", {
+				state: { quality: 1 },
+				derived: {
+					effect: {
+						checks: { "this.description.decay": (host: PushlessItem) => host.description.decay },
+						get: (host: PushlessItem) => host.description.decay * (host.quality as number),
+						reads: ["quality"],
+					},
+				},
+			} as unknown as Declaration) as unknown as new () => PushlessItem;
+			const Holder = Fields.define(Owner, "BenchPushlessHolder", {
+				state: { items: [] as PushlessItem[], level: 1 },
+				forward: Object.fromEntries(slots.map((slot, index) => [slot, (host: { items: PushlessItem[] }) => host.items[index].$effect])),
+				derived: {
+					first: { reads: [slots[0]], get: (host: Slots) => host[slots[0]] as number },
+					total: { reads: slots, get: (host: Slots) => slots.reduce((sum, slot) => sum + (host[slot] as number), 0) },
+					unrelated: { reads: ["level"], get: (host: Slots) => (host.level as number) * 2 },
+				},
+			} as unknown as Declaration) as unknown as new () => Slots & { items: PushlessItem[]; dispose (): void };
+			let holders: InstanceType<typeof Holder>[] = [];
+			let items: PushlessItem[] = [];
+			let sink = 0;
+			return {
+				build () {
+					holders = Array.from({ length: PUSHLESS_HOLDERS }, () => {
+						const holder = new Holder();
+						const held = slots.map(() => {
+							const item = new Item();
+							item.description = { decay: 1 };
+							return item;
+						});
+						items.push(...held);
+						holder.items = held;
+						sink += holder.total as number;
+						return holder;
+					});
+				},
+				steps: {
+					"read unrelated derived": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of holders) sink += host.unrelated as number;
+						}
+					},
+					"read one-slot derived": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of holders) sink += host.first as number;
+						}
+					},
+					"read all-slot derived": () => {
+						for (let pass = 0; pass < 10; pass++) {
+							for (const host of holders) sink += host.total as number;
+						}
+					},
+					"check change, read all-slot derived": () => {
+						for (const item of items) item.description.decay++;
+						for (const host of holders) sink += host.total as number;
+					},
+				},
+				dispose () {
+					for (const host of holders) host.dispose();
+					for (const item of items) (item as unknown as { dispose (): void }).dispose();
+					holders = [];
+					items = [];
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
 
 function composeRegistration (useLock: boolean): Scenario {
 	return {

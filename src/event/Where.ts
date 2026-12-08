@@ -1,47 +1,126 @@
 import { attachLink, State, StateLink } from "../state/State";
-import { mergeByPriority } from "./priority";
-import type { ClassTable, EventCell, InstanceSubscriptionList, Subscription } from "./Subscriptions";
+import type { ClassTable, Subscription } from "./Subscriptions";
 
 const NONE: readonly never[] = [];
+
+/**
+ * Bumped whenever every host could pick differently: a key's shared state or a class table changed. A host's own followed state changing
+ * drops only that host's picks.
+ */
+let epoch = 0;
+
+/** A class's subscriptions of some event changed, so every host's cached picks must be checked again. */
+export function whereTablesChanged (): void {
+	epoch++;
+}
+
+/** The erased shape of `Emitter.Where`: which emitting hosts a class-level subscription fires for, as a state per host. */
+export type HostWhere = (host: unknown) => State.Readonly<boolean>;
+
+/**
+ * The erased shape of a keyed where: `key` returns each host's own key state, and `filter` the state shared by every host whose key holds
+ * that value, asked once per key value.
+ */
+export class KeyedWhere {
+	constructor (
+		readonly key: (host: unknown) => State.Readonly<unknown>,
+		readonly filter: (key: unknown) => State.Readonly<boolean>,
+	) { }
+}
+
+export type WhereFilter = HostWhere | KeyedWhere;
 
 /** The where-subscriptions of one class table, and the passing handlers it has picked for any pattern of their states' values. */
 export class WhereSelection {
 	/** Picks one tree level per where, so hosts whose states pass the same ones share one array. */
 	private readonly picks: PickNode = new PickNode(null, false);
+	/** Each where-subscription's where, in handler order. */
+	private readonly wheres: readonly WhereFilter[];
+	/** Per where, the links to the shared state of each key value it was asked for; `null` for a where that isn't keyed. */
+	private readonly keys: ReadonlyArray<Map<unknown, KeyLink> | null>;
+	private released = false;
+	/** Bumped when a key's shared state changes, so hosts pick again on their next emit without following that state themselves. */
+	version = 0;
 
-	private constructor (private readonly handlers: readonly Subscription[]) { }
+	private constructor (private readonly handlers: readonly Subscription[]) {
+		const wheres: WhereFilter[] = [];
+		for (const record of handlers) {
+			if (record.where !== null) {
+				wheres.push(record.where);
+			}
+		}
+		this.wheres = wheres;
+		this.keys = wheres.map(where => where instanceof KeyedWhere ? new Map<unknown, KeyLink>() : null);
+	}
 
 	/** `null` when no handler has a where, so dispatch never reaches here. */
 	static of (handlers: readonly Subscription[]): WhereSelection | null {
 		return handlers.some(record => record.where !== null) ? new WhereSelection(handlers) : null;
 	}
 
-	/** Calls each where once for `host`: the states, one per where-subscription, in handler order. */
-	ask (host: unknown): Array<State<boolean>> {
-		const states: Array<State<boolean>> = [];
-		for (const record of this.handlers) {
-			if (record.where !== null) {
-				const state: unknown = record.where(host);
-				if (!(state instanceof State)) {
-					throw new TypeError("where must return a state.");
-				}
-				states.push(state as State<boolean>);
+	/** Calls each where once for `host`: the states, one per where-subscription in handler order, its key state for a keyed one. */
+	ask (host: unknown): Array<State<unknown>> {
+		const states: Array<State<unknown>> = [];
+		for (const where of this.wheres) {
+			const state: unknown = where instanceof KeyedWhere ? where.key(host) : where(host);
+			if (!(state instanceof State)) {
+				throw new TypeError(where instanceof KeyedWhere ? "where's key must return a state." : "where must return a state.");
 			}
+			states.push(state as State<unknown>);
 		}
 
 		return states;
 	}
 
 	/** The handlers that pass for the current values of `states`, as returned by {@link ask}. */
-	pick (states: ReadonlyArray<State<boolean>>): readonly Subscription[] {
+	pick (states: ReadonlyArray<State<unknown>>): readonly Subscription[] {
 		let node = this.picks;
 		for (let index = 0; index < states.length; index++) {
-			node = states[index].value === true
+			const value = states[index].value;
+			node = (this.keys[index] === null ? value : this.keyed(index, value).state.value) === true
 				? node.passed ??= new PickNode(node, true)
 				: node.failed ??= new PickNode(node, false);
 		}
 
 		return node.picked ??= this.pickAt(node);
+	}
+
+	/** A key's shared state changed. */
+	changed (): void {
+		this.version++;
+		epoch++;
+	}
+
+	/** Stops following the keys' shared states; the class's subscriptions changed, so hosts ask the next selection. */
+	release (): void {
+		this.released = true;
+		for (const links of this.keys) {
+			if (links !== null) {
+				for (const link of links.values()) {
+					link.unsubscribe();
+				}
+				links.clear();
+			}
+		}
+	}
+
+	/** The link to the shared state of keyed where `index` for `key`, asking its filter the first time any host has that key. */
+	private keyed (index: number, key: unknown): KeyLink {
+		const links = this.keys[index]!;
+		let link = links.get(key);
+		if (link === undefined) {
+			const state: unknown = (this.wheres[index] as KeyedWhere).filter(key);
+			if (!(state instanceof State)) {
+				throw new TypeError("where's filter must return a state.");
+			}
+			link = new KeyLink(this, state as State<boolean>);
+			if (!this.released) {
+				attachLink(state as State<boolean>, link);
+			}
+			links.set(key, link);
+		}
+
+		return link;
 	}
 
 	/** The handlers that pass along the path to `node`, the first time a host reaches it. */
@@ -67,94 +146,160 @@ class PickNode {
 }
 
 /**
- * One host's handlers for one event that has where-subscriptions. It asks the wheres once per class table, follows the states they
- * returned, and picks again, from their values alone, only after one of them changes; nothing else hears that change.
+ * One host's where-selections, one per event slot of its class, and the links to the states their wheres returned. Each state is linked once
+ * however many selections asked for it, and any of them changing makes every selection pick again on its next emit.
  */
-export class HostSelection {
-	private table: ClassTable | null = null;
-	private states: ReadonlyArray<State<boolean>> = NONE;
-	private links: readonly SelectionLink[] = NONE;
-	private picked: readonly Subscription[] = NONE;
-	private passing: readonly Subscription[] = NONE;
-	/** The host's own subscriptions `passing` was merged with; `null` when it has none. */
-	private own: readonly Subscription[] | null = null;
-	/** Whether a followed state changed since the last pick. */
-	stale = true;
+export class HostWheres {
+	private readonly selections: Array<HostSelection | undefined> = [];
+	/** Each slot's picked handlers, while the where epoch stays at `picksEpoch` and no followed state changed; the steady path of every emit. */
+	private picks: Array<readonly Subscription[] | undefined> = [];
+	private picksEpoch = -1;
+	private follows: FollowLink[] = [];
+	/** Bumped when a followed state changes. */
+	changes = 0;
 
-	constructor (readonly cell: EventCell) { }
-
-	handlers (host: unknown, table: ClassTable, where: WhereSelection, list: InstanceSubscriptionList | undefined): readonly Subscription[] {
-		if (this.table !== table) {
-			this.release();
-			this.table = table;
-			this.states = where.ask(host);
-			this.follow();
-			this.stale = true;
+	/** The class handlers that pass for `host` of the event whose table is `table`. */
+	handlers (host: unknown, table: ClassTable, where: WhereSelection): readonly Subscription[] {
+		let picks = this.picks;
+		if (this.picksEpoch !== epoch) {
+			// Taken before picking, so a change while picking is caught on the next emit.
+			this.picksEpoch = epoch;
+			this.picks = picks = [];
 		}
 
-		// Cleared before reading values, so a state changing while they're read is picked up on the next emit.
-		if (this.stale) {
-			this.stale = false;
-			const picked = where.pick(this.states);
-			if (picked !== this.picked) {
-				this.picked = picked;
-				this.own = null;
-			}
-		}
-
-		if (list === undefined) {
-			return this.picked;
-		}
-
-		const own = list.sorted;
-		if (this.own !== own) {
-			this.own = own;
-			this.passing = mergeByPriority(this.picked, own);
-		}
-
-		return this.passing;
+		return picks[table.slot] ??= (this.selections[table.slot] ??= new HostSelection(this)).handlers(host, table, where);
 	}
 
-	/** Stops following the states; the class table changed or the emitter closed. */
+	/** A followed state changed: this host picks again, and no other. */
+	changed (): void {
+		this.changes++;
+		this.picksEpoch = -1;
+	}
+
+	/** Follows each of `states`, counting each time it appears, so {@link unfollow} with the same array undoes exactly this. */
+	follow (states: ReadonlyArray<State<unknown>>): void {
+		for (let index = 0; index < states.length; index++) {
+			const state = states[index];
+			const link = this.linkTo(state);
+			if (link !== undefined) {
+				link.count++;
+			} else {
+				const created = new FollowLink(this, state);
+				attachLink(state, created);
+				this.follows.push(created);
+			}
+		}
+	}
+
+	unfollow (states: ReadonlyArray<State<unknown>>): void {
+		for (let index = 0; index < states.length; index++) {
+			const link = this.linkTo(states[index]);
+			if (link !== undefined && --link.count === 0) {
+				link.unsubscribe();
+				this.follows.splice(this.follows.indexOf(link), 1);
+			}
+		}
+	}
+
+	/** Stops following every state; the emitter closed. */
 	release (): void {
-		for (const link of this.links) {
+		for (const link of this.follows) {
 			link.unsubscribe();
 		}
-		this.links = NONE;
-		this.table = null;
+		this.follows = [];
+		this.selections.length = 0;
+		this.picks = [];
+		this.picksEpoch = -1;
 	}
 
-	private follow (): void {
-		const links: SelectionLink[] = [];
-		const followed: Array<State<boolean>> = [];
-		for (const state of this.states) {
-			if (!followed.includes(state)) {
-				followed.push(state);
-				const link = new SelectionLink(this);
-				attachLink(state, link);
-				links.push(link);
+	private linkTo (state: State<unknown>): FollowLink | undefined {
+		const follows = this.follows;
+		for (let index = 0; index < follows.length; index++) {
+			if (follows[index].state === state) {
+				return follows[index];
 			}
 		}
 
-		this.links = links;
+		return undefined;
 	}
 }
 
-class SelectionLink extends StateLink<boolean> {
-	constructor (private readonly selection: HostSelection) {
+/**
+ * One host's handlers for one event that has where-subscriptions. It asks the wheres once per class table, has its {@link HostWheres} follow
+ * the states they returned, and picks again, from their values alone, only after a followed state or a key's shared state changes.
+ */
+export class HostSelection {
+	private table: ClassTable | null = null;
+	private states: ReadonlyArray<State<unknown>> = NONE;
+	private picked: readonly Subscription[] = NONE;
+	/** The where selection's version at the last pick. */
+	private version = -1;
+	/** The host's followed-state changes at the last pick; `-1` to pick on the next emit. */
+	private seen = -1;
+
+	constructor (private readonly wheres: HostWheres) { }
+
+	handlers (host: unknown, table: ClassTable, where: WhereSelection): readonly Subscription[] {
+		const wheres = this.wheres;
+		if (this.table !== table) {
+			const asked = where.ask(host);
+			// Following the new states before letting go of the old keeps a state both ask for linked throughout.
+			wheres.follow(asked);
+			wheres.unfollow(this.states);
+			this.states = asked;
+			this.table = table;
+			this.seen = -1;
+		}
+
+		// Taken before reading values, so a state changing while they're read is picked up on the next emit.
+		if (this.seen !== wheres.changes || this.version !== where.version) {
+			this.seen = wheres.changes;
+			this.version = where.version;
+			this.picked = where.pick(this.states);
+		}
+
+		return this.picked;
+	}
+}
+
+/** Follows one key's shared state for every host with that key, telling them through the selection's version. */
+class KeyLink extends StateLink<boolean> {
+	constructor (private readonly selection: WhereSelection, readonly state: State<boolean>) {
 		super(true);
 	}
 
 	notify (): void {
-		this.selection.stale = true;
+		this.selection.changed();
+	}
+
+	invalidate (): void {
+		this.selection.changed();
+	}
+
+	sourceDisposed (): void {
+		this.selection.changed();
+	}
+}
+
+/** Follows one state for every selection of a host that asked for it. */
+class FollowLink extends StateLink<unknown> {
+	/** How many times the host's selections' asked states hold this one. */
+	count = 1;
+
+	constructor (private readonly wheres: HostWheres, readonly state: State<unknown>) {
+		super(true);
+	}
+
+	notify (): void {
+		this.wheres.changed();
 	}
 
 	/** A lazy state's value already changed; picking again now keeps the emits before its flush exact. */
 	invalidate (): void {
-		this.selection.stale = true;
+		this.wheres.changed();
 	}
 
 	sourceDisposed (): void {
-		this.selection.stale = true;
+		this.wheres.changed();
 	}
 }

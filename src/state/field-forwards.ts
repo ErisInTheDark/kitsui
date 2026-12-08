@@ -1,4 +1,6 @@
+import { hostRecord, recordOf } from "./field-host";
 import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
+import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
 import { attachLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
 
 type ForwardSelect = (host: FieldHost, input: unknown) => unknown;
@@ -26,13 +28,13 @@ export interface FieldsCore {
 	/** What every host reads may have changed: cached derived and `$x` states must look again. */
 	invalidate (): void;
 	/** Whether `state` is the `$x` of `host[key]`. */
-	isOwnField (state: object, host: object, key: string): boolean;
+	isOwnField (state: State<unknown>, host: object, key: string): boolean;
+	readonly pulls: FieldPulls;
 }
 
-/** Prototype default `null`; a host's first forwarded read makes it a non-enumerable own Map, so copies and serializer walks skip it. */
-export const FORWARDS_SLOT = "_$forwards";
+/** A host's forward records by key, kept in its {@link HostRecord}. */
+export type ForwardRecords = Map<string, ForwardRecord>;
 const EMPTY_CHAINS: ReadonlyMap<string, ForwardChain> = new Map();
-
 /** What a host's forwarded field picked, while it's still trusted: until a contributor changes, an input notifies, or the link is lost. */
 class ForwardRecord {
 	state: State<unknown> | undefined = undefined;
@@ -44,12 +46,30 @@ class ForwardRecord {
 /**
  * Makes a field that reads through another state act as written whenever that state changes: the host's consumers of the field dirty
  * and its `$x` hears, as from the field's own setter. Losing the state, to the host's release or the state's disposal, does the same.
+ * While the state can change unpushed, the host pulls it through this link.
  */
-class FieldForward extends StateLink<unknown> {
+class FieldForward extends StateLink<unknown> implements PullLink {
 	private running = false;
+	pulling = false;
+	/** The pick links of this key, while this is one: a removed contributor unlinks them. */
+	tracked: Set<FieldForward> | null = null;
 
 	constructor (private readonly core: FieldsCore, private readonly host: FieldHost, readonly key: string, private readonly target: DirtyTarget, private readonly record: ForwardRecord | null) {
 		super(true);
+	}
+
+	unsubscribe (): void {
+		super.unsubscribe();
+		this.core.pulls.remove(this.host, this);
+		this.tracked?.delete(this);
+	}
+
+	get pushless (): boolean {
+		return this.source?._pushless === true;
+	}
+
+	pull (): void {
+		pullState(this.source);
 	}
 
 	notify (): void {
@@ -69,6 +89,8 @@ class FieldForward extends StateLink<unknown> {
 		this.running = true;
 		try {
 			this.core.changed(this.host, this.target, this.key);
+			// The state may now pick, or stop picking, something that changes unpushed.
+			this.core.pulls.reclassify(this.host, this);
 		} finally {
 			this.running = false;
 		}
@@ -80,6 +102,8 @@ class FieldForward extends StateLink<unknown> {
 	}
 
 	sourceDisposed (): void {
+		this.core.pulls.remove(this.host, this);
+		this.tracked?.delete(this);
 		this.lost();
 	}
 
@@ -108,10 +132,11 @@ export class ForwardEntry extends InputEntry {
 		if (!(state instanceof State)) {
 			throw new TypeError(`${this.label}: select must return a state, null or undefined.`);
 		}
-		if (this.forwards.core.isOwnField(state, host, this.key)) {
+		const picked = state as State<unknown>;
+		if (this.forwards.core.isOwnField(picked, host, this.key)) {
 			throw new TypeError(`${this.label}: a field can't forward to its own state.`);
 		}
-		return state.disposed ? undefined : state as State<unknown>;
+		return picked.disposed ? undefined : picked;
 	}
 
 	protected override targetOf (host: FieldHost & Owner): DirtyTarget {
@@ -121,6 +146,10 @@ export class ForwardEntry extends InputEntry {
 	dirtied (host: FieldHost, target: DirtyTarget): void {
 		this.forwards.markStale(host, this.key);
 		this.forwards.core.changed(host, target, this.key);
+	}
+
+	get pulls (): FieldPulls {
+		return this.forwards.core.pulls;
 	}
 }
 
@@ -132,9 +161,8 @@ export class ForwardEntry extends InputEntry {
 export class FieldForwards {
 	/** Bumped whenever any class's contributors change, so every host's kept pick is checked again. */
 	private epoch = 0;
-	/** Each key's links made for picks, weakly, so a removed contributor's hosts stop being held by what they picked. */
-	private links = new Map<string, WeakRef<FieldForward>[]>();
-	private compactAt = 64;
+	/** Each key's live pick links, so a removed contributor's hosts stop being held by what they picked. */
+	private links = new Map<string, Set<FieldForward>>();
 	private serial = 0;
 
 	constructor (readonly core: FieldsCore) { }
@@ -215,7 +243,7 @@ export class FieldForwards {
 	}
 
 	markStale (host: FieldHost, key: string): void {
-		const record = (host[FORWARDS_SLOT] as Map<string, ForwardRecord> | null | undefined)?.get(key);
+		const record = recordOf(host)?.forwards?.get(key);
 		if (record !== undefined) {
 			record.stale = true;
 		}
@@ -284,12 +312,7 @@ export class FieldForwards {
 	}
 
 	private recordOf (host: FieldHost, key: string): ForwardRecord {
-		let records = host[FORWARDS_SLOT] as Map<string, ForwardRecord> | null | undefined;
-		if (!records) {
-			records = new Map();
-			Object.defineProperty(host, FORWARDS_SLOT, { configurable: true, enumerable: false, value: records, writable: true });
-		}
-
+		const records = hostRecord(host).forwards ??= new Map();
 		let record = records.get(key);
 		if (record === undefined) {
 			records.set(key, record = new ForwardRecord());
@@ -323,6 +346,7 @@ export class FieldForwards {
 		}
 		attachLink(state, link);
 		linkCleanup(host, link);
+		this.core.pulls.add(host, link);
 		if (record !== null) {
 			this.track(key, link);
 		}
@@ -330,27 +354,24 @@ export class FieldForwards {
 	}
 
 	private track (key: string, link: FieldForward): void {
-		let refs = this.links.get(key);
-		if (!refs) {
-			this.links.set(key, refs = []);
+		let links = this.links.get(key);
+		if (!links) {
+			this.links.set(key, links = new Set());
 		}
-		refs.push(new WeakRef(link));
-		if (refs.length >= this.compactAt) {
-			const live = refs.filter(ref => (ref.deref()?.source ?? null) !== null);
-			this.links.set(key, live);
-			this.compactAt = Math.max(64, live.length * 2);
-		}
+		links.add(link);
+		link.tracked = links;
 	}
 
 	/** Drops every pick link of a key. Hosts that still pick relink on their next read, which the epoch makes them do. */
 	private unlink (key: string): void {
-		const refs = this.links.get(key);
-		if (!refs) {
+		const links = this.links.get(key);
+		if (!links) {
 			return;
 		}
 		this.links.delete(key);
-		for (const ref of refs) {
-			ref.deref()?.unsubscribe();
+		for (const link of [...links]) {
+			link.tracked = null;
+			link.unsubscribe();
 		}
 	}
 }

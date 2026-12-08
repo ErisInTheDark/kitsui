@@ -1,4 +1,5 @@
 import { Fields, runtime } from "./Fields";
+import { hostRecord, recordOf } from "./field-host";
 import { createStateGraph, flushGraph, isOwner, scheduleGraphFlush, State, type CleanupFunction, type Owner, type StateLink, type StateOptions } from "./State";
 import { reportUncaught } from "../utility/reportUncaught";
 
@@ -63,6 +64,16 @@ runtime.touchAll = () => {
 	scheduleGraphFlush(graph);
 };
 
+runtime.reclassify = host => {
+	const states = recordOf(host)?.lazy ?? null;
+	if (states === null) {
+		return;
+	}
+	for (const state of states.values()) {
+		state.classify();
+	}
+};
+
 runtime.of = (host, key, writable) => of(host, key, writable);
 
 runtime.onWrite = (host, key) => {
@@ -85,24 +96,29 @@ function toStateValue (value: unknown): unknown {
 // Typed loosely so an accessor can replace `value`, which State declares as a property.
 const StateBase = State.extend() as unknown as new (owner: Owner, value: unknown, options: StateOptions<unknown>) => any;
 
-/** A host's `$x` states by key. `live` counts the ones with links: while it's zero, a write has nobody to tell. */
-class LazyFields extends Map<string, LazyStateClass> {
-	live = 0;
-}
+/** A host's `$x` states by key, kept in its {@link HostRecord}. */
+export type LazyFields = Map<string, LazyStateClass>;
 
 /** A real state over one field of a model. The field stays the source of truth, so `value` is exact mid-tick. */
 class LazyStateClass extends StateBase {
 	isObserved = false;
-	/** Whether this has links, as counted in its host's `live`. */
+	/** Whether this has links, as counted in its host record's `live`. */
 	private linked = false;
 
-	constructor (private readonly host: Host, private readonly key: string, private readonly writable: boolean) {
+	constructor (readonly host: Host, readonly key: string, private readonly writable: boolean) {
 		super(host, toStateValue(host[key]), { equals: Fields.equals, graph } as StateOptions<unknown>);
-		runtime.hostField(this, host, key);
 	}
 
 	get value (): unknown {
 		return toStateValue(this.host[this.key]);
+	}
+
+	get _field (): { readonly host: object; readonly key: string } {
+		return this;
+	}
+
+	get _pushless (): boolean {
+		return runtime.pushless(this.host, this.key);
 	}
 
 	isMutable (): boolean {
@@ -151,14 +167,16 @@ class LazyStateClass extends StateBase {
 	}
 
 	private setLinked (linked: boolean): void {
-		if (linked !== this.linked) {
-			this.linked = linked;
-			(this.host._$lazy as LazyFields).live += linked ? 1 : -1;
+		if (linked === this.linked) {
+			return;
 		}
+
+		this.linked = linked;
+		hostRecord(this.host).live += linked ? 1 : -1;
 	}
 
 	hasImmediateListener (): boolean {
-		return this.immediateLinks?.some((link: StateLink<unknown>) => link.isListener) ?? false;
+		return this.immediateLinks?.some((link: StateLink<unknown> | null) => link?.isListener === true) ?? false;
 	}
 
 	private observe (): void {
@@ -174,7 +192,7 @@ class LazyStateClass extends StateBase {
 	}
 
 	classify (): void {
-		if (this.isObserved && runtime.polled(this.host, this.key)) {
+		if (this.isObserved && runtime.pushless(this.host, this.key)) {
 			polled.add(this);
 		} else {
 			polled.delete(this);
@@ -186,7 +204,7 @@ class LazyStateClass extends StateBase {
 	/** Commits the field's current value, so listeners hear if it changed. */
 	poll (): void {
 		// Lazy readers are already told at write time; only eager links keep this observed.
-		if (this.queuedLinks === null && !this.immediateLinks?.some((link: StateLink<unknown>) => !link.lazy)) {
+		if (this.queuedLinks === null && this.eagerLinks === 0) {
 			this.unobserve();
 			return;
 		}
@@ -208,15 +226,14 @@ class LazyStateClass extends StateBase {
 		if (this.host !== undefined) {
 			// Disposal drops the links without telling linksChanged.
 			this.setLinked(false);
-			(this.host._$lazy as LazyFields).delete(this.key);
+			recordOf(this.host)?.lazy?.delete(this.key);
 		}
 	}
 }
 
 function of<T> (host: object, key: string, writable: boolean): State<T> {
 	const target = host as Host;
-	let states = target._$lazy as LazyFields | null | undefined;
-	const known = states?.get(key);
+	const known = recordOf(host)?.lazy?.get(key);
 	if (known) {
 		return known as unknown as State<T>;
 	}
@@ -225,12 +242,7 @@ function of<T> (host: object, key: string, writable: boolean): State<T> {
 		throw new TypeError(`$${key}: the host must be an Owner.`);
 	}
 
-	if (!states) {
-		states = new LazyFields();
-		// Non-enumerable, so copies and serializer walks of the host don't carry its states along.
-		Object.defineProperty(host, "_$lazy", { configurable: true, enumerable: false, value: states, writable: true });
-	}
-
+	const states = hostRecord(host).lazy ??= new Map();
 	const state = new LazyStateClass(target, key, writable);
 	states.set(key, state);
 	return state as unknown as State<T>;

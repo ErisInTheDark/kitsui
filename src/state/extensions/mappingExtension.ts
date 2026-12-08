@@ -176,10 +176,6 @@ class MappedState extends ComputedState {
 		return this.mapValue(value, previous);
 	}
 
-	inputChanged (): void {
-		this.publish();
-	}
-
 	protected beforeDispose (): void {
 		super.beforeDispose();
 		this.sourceDisposal?.releaseCleanup();

@@ -42,9 +42,24 @@ export abstract class DerivedState extends StateBase {
 	protected linking: Linking = "none";
 	private inputLinks = new Map<AnyState, InputLink>();
 	private passing = false;
+	private classifying = false;
 
 	/** The states this reads now. */
 	protected abstract inputs (): readonly AnyState[];
+
+	get _pushless (): boolean {
+		// A cycle back to this adds nothing the other inputs don't.
+		if (this.classifying) {
+			return false;
+		}
+
+		this.classifying = true;
+		try {
+			return this.inputs().some(input => input._pushless);
+		} finally {
+			this.classifying = false;
+		}
+	}
 
 	/** An input notified while this has listeners. */
 	abstract inputChanged (input: AnyState): void;
@@ -61,10 +76,10 @@ export abstract class DerivedState extends StateBase {
 
 		this.passing = true;
 		try {
-			const links = this.immediateLinks as readonly StateLink<unknown>[] | null;
+			const links = this.immediateLinks as ReadonlyArray<StateLink<unknown> | null> | null;
 			if (links !== null) {
 				for (let index = 0; index < links.length; index++) {
-					links[index].invalidate();
+					links[index]?.invalidate();
 				}
 			}
 		} finally {
@@ -77,8 +92,7 @@ export abstract class DerivedState extends StateBase {
 			return;
 		}
 
-		const own = this.immediateLinks as readonly StateLink<unknown>[] | null;
-		const linking: Linking = this.queuedLinks !== null || own?.some(link => !link.lazy) ? "eager" : own !== null ? "lazy" : "none";
+		const linking: Linking = this.queuedLinks !== null || this.eagerLinks > 0 ? "eager" : this.immediateLinks !== null ? "lazy" : "none";
 		if (linking === this.linking) {
 			return;
 		}
@@ -160,6 +174,10 @@ export abstract class ComputedState extends DerivedState {
 		this.cached = value;
 		this.track();
 		return value;
+	}
+
+	inputChanged (): void {
+		this.publish();
 	}
 
 	/** Recomputes on the next read, and delivers now to listeners. */

@@ -2,7 +2,8 @@ import { isOwner, Owner, State } from "../state/State";
 import type { Emitter } from "./Emitter";
 import { cellFor, warn, type EventCell, type HandlerInput, type StoredHandler } from "./Subscriptions";
 
-const TARGET = Symbol("event verb target");
+/** Where a view keeps its target. Each verb reads it inline, so its read site only ever sees that verb's views. */
+export const TARGET = Symbol("event verb target");
 
 export interface View<TTarget> {
 	readonly [TARGET]: TTarget;
@@ -36,8 +37,21 @@ export function defineVerb<TTarget> (materialise: (cell: EventCell) => PropertyD
 	return ViewConstructor as unknown as ViewConstructor<TTarget>;
 }
 
-export function targetOf<TTarget> (view: View<TTarget>): TTarget {
-	return view[TARGET];
+/** A verb's view that can also be called with the event's name first: `view("x", ...args)` runs what `view.x(...args)` does. */
+export type CallableView = (event: string, ...args: unknown[]) => unknown;
+
+/**
+ * A view of `verb` for `target` that is also a function. Every one shares the verb's `methods` as its prototype, as plain views do, so
+ * `view.x()` stays monomorphic across thousands of targets, and the call form looks the event up on `methods` too. The function keeps
+ * its own `name` and `length`: deleting them would leave each one in dictionary mode, so an event with either name is reached by calling.
+ * `Function.prototype` isn't on the chain, so `call`, `apply` and `bind` are event names here like any other.
+ */
+export function callableView<TTarget> (verb: ViewConstructor<TTarget>, target: TTarget): CallableView {
+	const methods = verb.prototype as Record<string, (...args: unknown[]) => unknown>;
+	const view: CallableView = (event, ...args) => Reflect.apply(methods[event], view, args);
+	Object.setPrototypeOf(view, methods);
+	(view as unknown as { [TARGET]: TTarget })[TARGET] = target;
+	return view;
 }
 
 /** One view per verb per target, made on first use. */
@@ -76,13 +90,9 @@ interface Scope {
 /** Any scope; its members are private, so only the verbs here read them. */
 export type EventScope = object;
 
-function scopeOf (view: View<EventScope>): Scope {
-	return view[TARGET] as Scope;
-}
-
 const defineOnVerb = (once: boolean): ViewConstructor<EventScope> => defineVerb<EventScope>(cell => ({
-	value (this: View<EventScope>, owner: unknown, handler: HandlerInput, priority?: number) {
-		const scope = scopeOf(this);
+	value (this: View<Scope>, owner: unknown, handler: HandlerInput, priority?: number) {
+		const scope = this[TARGET];
 		scope.subscribeCell(cell, owner, handler, priority, once);
 		return scope.eventHost;
 	},
@@ -92,16 +102,16 @@ export const onVerb = defineOnVerb(false);
 export const onceVerb = defineOnVerb(true);
 
 export const offVerb = defineVerb<EventScope>(cell => ({
-	value (this: View<EventScope>, handler: HandlerInput, priority?: number) {
-		const scope = scopeOf(this);
+	value (this: View<Scope>, handler: HandlerInput, priority?: number) {
+		const scope = this[TARGET];
 		scope.unsubscribeCell(cell, handler, priority);
 		return scope.eventHost;
 	},
 }));
 
 const defineOwnedOnVerb = (once: boolean): ViewConstructor<EventScope> => defineVerb<EventScope>(cell => ({
-	value (this: View<EventScope>, handler: HandlerInput, priority?: number) {
-		const scope = scopeOf(this);
+	value (this: View<Scope>, handler: HandlerInput, priority?: number) {
+		const scope = this[TARGET];
 		scope.subscribeCell(cell, scope.eventOwner(), handler, priority, once);
 		return scope.eventHost;
 	},
@@ -111,8 +121,8 @@ export const ownedOnVerb = defineOwnedOnVerb(false);
 export const ownedOnceVerb = defineOwnedOnVerb(true);
 
 export const nextVerb = defineVerb<EventScope>(cell => ({
-	value (this: View<EventScope>, signalInput?: AbortSignal | Owner | null, priority?: number) {
-		const scope = scopeOf(this);
+	value (this: View<Scope>, signalInput?: AbortSignal | Owner | null, priority?: number) {
+		const scope = this[TARGET];
 		const signal = signalOf(signalInput);
 		return new Promise<unknown>((resolve, reject) => {
 			if (signal?.aborted) {
@@ -139,20 +149,20 @@ export const nextVerb = defineVerb<EventScope>(cell => ({
 }));
 
 export const hasVerb = defineVerb<EventScope>(cell => ({
-	value (this: View<EventScope>, handler?: HandlerInput, priority?: number) {
-		return scopeOf(this).hasHandlers(cell, handler, priority);
+	value (this: View<Scope>, handler?: HandlerInput, priority?: number) {
+		return this[TARGET].hasHandlers(cell, handler, priority);
 	},
 }));
 
 export const whenVerb = defineVerb<EventScope>(cell => ({
-	get (this: View<EventScope>) {
-		return new EventTrigger(scopeOf(this), cell);
+	get (this: View<Scope>) {
+		return new EventTrigger(this[TARGET], cell);
 	},
 }));
 
 export const limitVerb = defineVerb<EventScope>(cell => ({
-	value (this: View<EventScope>, max: number) {
-		const scope = scopeOf(this);
+	value (this: View<Scope>, max: number) {
+		const scope = this[TARGET];
 		scope.setCellLimit(cell, max);
 		return scope.eventHost;
 	},

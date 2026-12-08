@@ -13,7 +13,7 @@ type GroupConstructor = {
 	/**
 	 * Creates a grouped state that mirrors the current values of multiple states.
 	 *
-	 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+	 * Reads are always exact, and only while something listens does it link the input states.
 	 *
 	 * @param owner The owner that manages the grouped state's lifecycle.
 	 * @param states A record of source states to group.
@@ -24,7 +24,7 @@ type GroupConstructor = {
 	/**
 	 * Creates a grouped state that mirrors the current values of multiple states.
 	 *
-	 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+	 * Reads are always exact, and only while something listens does it link the input states.
 	 *
 	 * When called without an owner, the grouped state must gain an implicit or explicit
 	 * owner before the next tick.
@@ -37,7 +37,7 @@ type GroupConstructor = {
 	/**
 	 * Creates a grouped state that mirrors the current values of multiple states.
 	 *
-	 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+	 * Reads are always exact, and only while something listens does it link the input states.
 	 *
 	 * @param owner The owner that manages the grouped state's lifecycle.
 	 * @param states A record of source states to group.
@@ -48,7 +48,7 @@ type GroupConstructor = {
 	/**
 	 * Creates a grouped state that mirrors the current values of multiple states.
 	 *
-	 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+	 * Reads are always exact, and only while something listens does it link the input states.
 	 *
 	 * When called without an owner, the grouped state must gain an implicit or explicit
 	 * owner before the next tick.
@@ -61,7 +61,7 @@ type GroupConstructor = {
 	/**
 	 * Creates a grouped state that mirrors the current values of multiple states and maps them into a derived value.
 	 *
-	 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+	 * Reads are always exact, and only while something listens does it link the input states.
 	 *
 	 * @param owner The owner that manages the grouped state's lifecycle.
 	 * @param states A record of source states to group.
@@ -73,7 +73,7 @@ type GroupConstructor = {
 	/**
 	 * Creates a grouped state that mirrors the current values of multiple states and maps them into a derived value.
 	 *
-	 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+	 * Reads are always exact, and only while something listens does it link the input states.
 	 *
 	 * When called without an owner, the grouped state must gain an implicit or explicit
 	 * owner before the next tick.
@@ -87,7 +87,7 @@ type GroupConstructor = {
 	/**
 	 * Creates a grouped state that mirrors the current values of multiple states and maps them into a derived value.
 	 *
-	 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+	 * Reads are always exact, and only while something listens does it link the input states.
 	 *
 	 * @param owner The owner that manages the grouped state's lifecycle.
 	 * @param states A record of source states to group.
@@ -99,7 +99,7 @@ type GroupConstructor = {
 	/**
 	 * Creates a grouped state that mirrors the current values of multiple states and maps them into a derived value.
 	 *
-	 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+	 * Reads are always exact, and only while something listens does it link the input states.
 	 *
 	 * When called without an owner, the grouped state must gain an implicit or explicit
 	 * owner before the next tick.
@@ -118,9 +118,18 @@ declare module "../State" {
 		 * Creates a grouped state that mirrors the current values of multiple states.
 		 *
 		 * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+		 * For immediate listeners that hear each member change inside its `set`, see {@link StateStaticExtensions.ImmediateGroup}.
 		 * @group Group
 		 */
 		Group: GroupConstructor;
+
+		/**
+		 * Creates a grouped state like {@link StateStaticExtensions.Group}, except that its immediate listeners hear each member change
+		 * at once, inside the member's `set`, like a `map`'s. Several members changed in one call chain are heard one by one, each with the
+		 * snapshot of that moment; queued `subscribe` listeners still hear once per tick.
+		 * @group Group
+		 */
+		ImmediateGroup: GroupConstructor;
 	}
 }
 
@@ -150,15 +159,15 @@ function readGroupedValue (states: GroupedStateObject): Record<string, unknown> 
 }
 
 /**
- * The current values of several states, optionally mapped. Reads are exact in every tick; listeners hear once per tick.
- * Unwatched, it links nothing and reads on demand.
+ * The current values of several states, optionally mapped. Reads are exact in every tick; listeners hear once per tick, or an immediate
+ * group's immediate listeners at each change. Unwatched, it links nothing and reads on demand.
  */
 class GroupedState extends ComputedState {
 	private readonly inputList: readonly State<unknown>[];
 	private snapshot: Record<string, unknown>;
 	private queued = false;
 
-	constructor (owner: Owner | null, private readonly states: GroupedStateObject, private readonly mapper: Mapper<Record<string, unknown>, unknown> | undefined, options: StateOptions<unknown> | undefined) {
+	constructor (owner: Owner | null, private readonly states: GroupedStateObject, private readonly mapper: Mapper<Record<string, unknown>, unknown> | undefined, options: StateOptions<unknown> | undefined, private readonly immediate: boolean) {
 		const snapshot = readGroupedValue(states);
 		super(owner, mapper ? mapper(snapshot, undefined) : snapshot, { ...options } as StateOptions<unknown>);
 		this.snapshot = snapshot;
@@ -178,6 +187,10 @@ class GroupedState extends ComputedState {
 	}
 
 	inputChanged (): void {
+		if (this.immediate) {
+			super.inputChanged();
+			return;
+		}
 		if (this.queued) {
 			return;
 		}
@@ -192,17 +205,8 @@ class GroupedState extends ComputedState {
 	}
 }
 
-function createGroupedState<T extends GroupedStateObject, U> (
-	owner: Owner | null,
-	states: T,
-	mapper: Mapper<GroupedValue<T>, U> | undefined,
-	options?: StateOptions<GroupedValue<T> | U>,
-): State<U> {
-	return new GroupedState(owner, states, mapper as Mapper<Record<string, unknown>, unknown> | undefined, options as StateOptions<unknown> | undefined) as unknown as State<U>;
-}
-
 /**
- * Extends State with the static `State.Group` constructor.
+ * Extends State with the static `State.Group` and `State.ImmediateGroup` constructors.
  * Safe to call multiple times; subsequent calls are no-ops.
  */
 export default function groupExtension (): void {
@@ -213,7 +217,12 @@ export default function groupExtension (): void {
 	patched = true;
 
 	const StateWithGroup = State as typeof State & StateStaticExtensions;
-	const Group = function Group<T extends GroupedStateObject, U> (
+	StateWithGroup.Group = groupConstructor("State.Group", false);
+	StateWithGroup.ImmediateGroup = groupConstructor("State.ImmediateGroup", true);
+}
+
+function groupConstructor (name: string, immediate: boolean): GroupConstructor {
+	return function Group<T extends GroupedStateObject, U> (
 		ownerOrStates: Owner | T,
 		statesOrMapperOrOptions?: T | Mapper<GroupedValue<T>, U> | StateOptions<GroupedValue<T>>,
 		mapperOrOptions?: Mapper<GroupedValue<T>, U> | StateOptions<GroupedValue<T>>,
@@ -231,18 +240,16 @@ export default function groupExtension (): void {
 			: maybeOptions;
 
 		if (typeof states !== "object" || states === null) {
-			throw new TypeError("State.Group requires a states object.");
+			throw new TypeError(`${name} requires a states object.`);
 		}
 
 		const mapper = typeof mapperOrStateOptions === "function"
-			? mapperOrStateOptions as Mapper<GroupedValue<T>, U>
+			? mapperOrStateOptions as Mapper<Record<string, unknown>, unknown>
 			: undefined;
 		const options = (typeof mapperOrStateOptions === "function"
 			? optionsCandidate
-			: mapperOrStateOptions) as StateOptions<GroupedValue<T> | U> | undefined;
+			: mapperOrStateOptions) as StateOptions<unknown> | undefined;
 
-		return createGroupedState(owner, states, mapper, options);
+		return new GroupedState(owner, states, mapper, options, immediate) as unknown as State<U>;
 	} as GroupConstructor;
-
-	StateWithGroup.Group = Group;
 }

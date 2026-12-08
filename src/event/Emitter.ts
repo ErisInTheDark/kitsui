@@ -1,8 +1,8 @@
 import { CleanupLink, isOwner, linkCleanup, type Owner, type State } from "../state/State";
-import { cachedView, defineVerb, hasVerb, limitVerb, nextVerb, offVerb, onceVerb, onVerb, ownedOnceVerb, ownedOnVerb, targetOf, until, whenVerb, type View, type ViewConstructor } from "./SubscribeVerbs";
+import { cachedView, callableView, defineVerb, hasVerb, limitVerb, nextVerb, offVerb, onceVerb, onVerb, ownedOnceVerb, ownedOnVerb, TARGET, until, whenVerb, type CallableView, type View, type ViewConstructor } from "./SubscribeVerbs";
 import { reportUncaught } from "../utility/reportUncaught";
-import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type InstanceLists, type StoredHandler, type Subscription, type WhereFilter } from "./Subscriptions";
-import { HostSelection } from "./Where";
+import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type InstanceLists, type StoredHandler, type Subscription } from "./Subscriptions";
+import { HostWheres, KeyedWhere, type HostWhere, type WhereFilter } from "./Where";
 
 type ArgsOf<F> = F extends (...args: infer A) => unknown ? A : never;
 type ReturnOf<F> = F extends (...args: never[]) => infer R ? R : never;
@@ -81,12 +81,13 @@ export class Emitter<out H, out E> {
 
 	private readonly classInfo: ClassInfo;
 	private instanceLists: InstanceLists | null = null;
-	private selections: HostSelection[] | null = null;
+	private wheres: HostWheres | null = null;
 	private cellLimits: Map<EventCell, number> | null = null;
 	private closedValue = false;
-	private emitView: object | null = null;
+	private emitView: CallableView | null = null;
 	private firstView: object | null = null;
 	private reduceView: object | null = null;
+	private hasView: object | null = null;
 	private verbViews: Map<object, object> | null = null;
 
 	/** @param eventHost The value handlers receive first, and whose class selects class-level subscriptions. `null` fires instance subscriptions only. */
@@ -126,9 +127,13 @@ export class Emitter<out H, out E> {
 		};
 	}
 
-	/** `emitter.emit.x(...args)`: fires every handler. Returns the host. */
+	/**
+	 * `emitter.emit.x(...args)`, or `emitter.emit("x", ...args)` for an event named at runtime: fires every handler. Returns the host.
+	 * The view is a function without `Function.prototype`, so `emit.call`, `emit.apply`, `emit.bind` and `emit.toString` are events like
+	 * any other, and events named `name` or `length` are reached by calling.
+	 */
 	get emit (): Emitter.Emit<H, E> {
-		return (this.emitView ??= new emitVerb(this as AnyEmitter)) as Emitter.Emit<H, E>;
+		return (this.emitView ??= callableView(emitVerb, this as AnyEmitter)) as unknown as Emitter.Emit<H, E>;
 	}
 
 	/** `emitter.first.x(...args)`: fires every handler, returning the first non-nullish result in priority order. */
@@ -176,7 +181,7 @@ export class Emitter<out H, out E> {
 	 * `emitter.has.x(handler, priority?)`: whether this emitter holds that exact subscription, as `off` would remove it.
 	 */
 	get has (): Emitter.Has<H, E> {
-		return this.verbView(hasVerb) as Emitter.Has<H, E>;
+		return (this.hasView ??= new hasVerb(this as AnyEmitter)) as Emitter.Has<H, E>;
 	}
 
 	/** `emitter.when.x`: a trigger for {@link Emitter.until} that fires on this event. */
@@ -199,11 +204,8 @@ export class Emitter<out H, out E> {
 		this.closedValue = true;
 		const lists = this.instanceLists;
 		this.instanceLists = null;
-		const selections = this.selections;
-		this.selections = null;
-		for (const selection of selections ?? NO_SUBSCRIPTIONS) {
-			selection.release();
-		}
+		this.wheres?.release();
+		this.wheres = null;
 		for (const list of lists ?? NO_SUBSCRIPTIONS) {
 			list.clear();
 		}
@@ -238,13 +240,8 @@ export class Emitter<out H, out E> {
 			return list === undefined ? table.handlers : list.mergedWith(table.handlers);
 		}
 
-		let selection = findSelection(this.selections, cell);
-		if (selection === undefined) {
-			selection = new HostSelection(cell);
-			(this.selections ??= []).push(selection);
-		}
-
-		return selection.handlers(this.eventHost, table, where, list);
+		const picked = (this.wheres ??= new HostWheres()).handlers(this.eventHost, table, where);
+		return list === undefined ? picked : list.mergedWith(picked);
 	}
 
 	private eventsClosed (): boolean {
@@ -309,6 +306,18 @@ export namespace Emitter {
 	 */
 	export type Where<H> = (host: H) => State.Readonly<boolean>;
 
+	/**
+	 * Which key an instance has, as the instance's own state, for a keyed {@link ClassLevel.where}. It is called once per instance, and again
+	 * only after the subscriptions of the instance's class change.
+	 */
+	export type WhereKey<H, K> = (host: H) => State.Readonly<K>;
+
+	/**
+	 * Whether the instances whose key holds `key` fire, as one state shared by all of them. It is called once per key value, keys compared as
+	 * `Map` keys are, and that state is followed once for every instance with the key.
+	 */
+	export type WhereKeyFilter<K> = (key: K) => State.Readonly<boolean>;
+
 	/** Class-level subscribing verbs limited by a {@link Where}, returned by `Emitter.of(C).where`. */
 	export interface ClassWhere<out H, out E> {
 		readonly on: { [K in keyof E]-?: ClassOnMethod<H, E[K]> };
@@ -320,7 +329,9 @@ export namespace Emitter {
 	export type Off<H, E> = { [K in keyof E]-?: OffMethod<H, E[K], H> };
 	export type OwnedOn<H, E> = { [K in keyof E]-?: OwnedOnMethod<H, E[K], H> };
 	export type UntilOn<H, E> = { [K in keyof E]-?: UntilOnMethod<H, E[K]> };
-	export type Emit<H, E> = { [K in keyof E]-?: EmitMethod<H, E[K]> };
+	/** Events named `name` or `length` are reached by calling, as `emit("name", ...)`: the view is a function, which keeps both. */
+	export type Emit<H, E> = { [K in keyof E]-?: EmitMethod<H, E[K]> } & EmitCall<H, E>;
+	export type EmitCall<H, E> = <K extends keyof E>(event: K, ...args: ArgsOf<E[K]>) => H;
 	export type First<E> = { [K in keyof E]-?: FirstMethod<E[K]> };
 	export type Reduce<E> = { [K in keyof E]-?: ReduceMethod<E[K]> };
 	export type Collect<E> = { [K in keyof E]-?: CollectMethod<E[K]> };
@@ -362,6 +373,16 @@ export namespace Emitter {
 		 * ```
 		 */
 		where (filter: Where<H>): ClassWhere<H, E>;
+		/**
+		 * `where(host => keyState, key => sharedState).on.x(owner, handler, priority?)`: like `where`, for instances whose state is shared by
+		 * every instance with the same key. Each instance follows only its own key state, and each key's shared state is asked for and followed
+		 * once, so thousands of instances of a few keys allocate and link nothing per instance.
+		 * @example
+		 * ```
+		 * Emitter.of(Doodad).where(doodad => doodad.$type, type => handlesType(type)).on.specialTick(mod, handler);
+		 * ```
+		 */
+		where<K> (key: WhereKey<H, K>, filter: WhereKeyFilter<K>): ClassWhere<H, E>;
 		/** `off.x(handler, priority?)`: removes an `on` or `once` subscription made at this class. */
 		readonly off: { [K in keyof E]-?: OffMethod<H, E[K], void> };
 		/** `has.x()`: whether any class-level handler applies here. `has.x(handler, priority?)`: whether `on` or `once` holds it at this class. */
@@ -395,18 +416,6 @@ export namespace Emitter {
 }
 
 type EventsOf<THost extends { readonly event: Emitter<unknown, unknown> }> = THost["event"] extends Emitter<unknown, infer E> ? E : never;
-
-function findSelection (selections: readonly HostSelection[] | null, cell: EventCell): HostSelection | undefined {
-	if (selections !== null) {
-		for (let index = 0; index < selections.length; index++) {
-			if (selections[index].cell === cell) {
-				return selections[index];
-			}
-		}
-	}
-
-	return undefined;
-}
 
 type AnyEmitter = Emitter<unknown, unknown>;
 
@@ -480,12 +489,15 @@ class ClassEmitter {
 		return this.verbView(limitVerb);
 	}
 
-	where (filter: WhereFilter): object {
+	where (filter: HostWhere, keyFilter?: KeyedWhere["filter"]): object {
 		if (typeof filter !== "function") {
 			throw new TypeError("where takes a function returning a state.");
 		}
+		if (keyFilter !== undefined && typeof keyFilter !== "function") {
+			throw new TypeError("where's filter must be a function returning a state.");
+		}
 
-		return new WhereScope(this, filter);
+		return new WhereScope(this, keyFilter === undefined ? filter : new KeyedWhere(filter, keyFilter));
 	}
 
 	private subscribeSelf (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, where: WhereFilter | null): void {
@@ -527,7 +539,7 @@ class ClassEmitter {
 
 const classSelfVerb = defineVerb<ClassEmitter>(cell => ({
 	value (this: View<ClassEmitter>, owner: unknown, handler: HandlerInput, priority?: number) {
-		targetOf(this)["subscribeSelf"](cell, owner, handler, priority, null);
+		this[TARGET]["subscribeSelf"](cell, owner, handler, priority, null);
 	},
 }));
 
@@ -554,7 +566,7 @@ class WhereScope {
 
 const defineWhereOnVerb = (once: boolean): ViewConstructor<WhereScope> => defineVerb<WhereScope>(cell => ({
 	value (this: View<WhereScope>, owner: unknown, handler: HandlerInput, priority?: number) {
-		const scope = targetOf(this);
+		const scope = this[TARGET];
 		scope.classEmitter["subscribeCell"](cell, owner, handler, priority, once, scope.filter);
 	},
 }));
@@ -564,20 +576,16 @@ const whereOnceVerb = defineWhereOnVerb(true);
 
 const whereSelfVerb = defineVerb<WhereScope>(cell => ({
 	value (this: View<WhereScope>, owner: unknown, handler: HandlerInput, priority?: number) {
-		const scope = targetOf(this);
+		const scope = this[TARGET];
 		scope.classEmitter["subscribeSelf"](cell, owner, handler, priority, scope.filter);
 	},
 }));
-
-function snapshotOf (view: View<AnyEmitter>, cell: EventCell): readonly Subscription[] {
-	return targetOf(view)["snapshotCell"](cell);
-}
 
 // The sync verbs enter one try per emit, not per handler: a throw reports, skips past the failed handler and resumes the loop.
 
 const emitVerb = defineVerb<AnyEmitter>(cell => ({
 	value (this: View<AnyEmitter>, ...args: never[]) {
-		const emitter = targetOf(this);
+		const emitter = this[TARGET];
 		const host = emitter["eventHost"];
 		const handlers = emitter["snapshotCell"](cell);
 		let index = 0;
@@ -601,7 +609,7 @@ const emitVerb = defineVerb<AnyEmitter>(cell => ({
 
 const firstVerb = defineVerb<AnyEmitter>(cell => ({
 	value (this: View<AnyEmitter>, ...args: never[]) {
-		const emitter = targetOf(this);
+		const emitter = this[TARGET];
 		const host = emitter["eventHost"];
 		const handlers = emitter["snapshotCell"](cell);
 		let result: unknown;
@@ -627,7 +635,7 @@ const firstVerb = defineVerb<AnyEmitter>(cell => ({
 
 const reduceVerb = defineVerb<AnyEmitter>(cell => ({
 	value (this: View<AnyEmitter>, value: never, ...args: never[]) {
-		const emitter = targetOf(this);
+		const emitter = this[TARGET];
 		const host = emitter["eventHost"];
 		const handlers = emitter["snapshotCell"](cell);
 		let current = value;
@@ -652,8 +660,9 @@ const reduceVerb = defineVerb<AnyEmitter>(cell => ({
 
 const collectVerb = defineVerb<AnyEmitter>(cell => ({
 	value (this: View<AnyEmitter>, ...args: never[]) {
-		const host = targetOf(this)["eventHost"];
-		const handlers = snapshotOf(this, cell);
+		const emitter = this[TARGET];
+		const host = emitter["eventHost"];
+		const handlers = emitter["snapshotCell"](cell);
 		const results: unknown[] = [];
 		let index = 0;
 		while (index < handlers.length) {
@@ -688,9 +697,10 @@ async function settleHandler (handler: StoredHandler, host: unknown, args: never
 
 const asyncVerb = defineVerb<AnyEmitter>(cell => ({
 	async value (this: View<AnyEmitter>, ...args: never[]) {
-		const host = targetOf(this)["eventHost"];
+		const emitter = this[TARGET];
+		const host = emitter["eventHost"];
 		const results: unknown[] = [];
-		for (const record of snapshotOf(this, cell)) {
+		for (const record of emitter["snapshotCell"](cell)) {
 			const handler = record.take();
 			if (handler !== null) {
 				const result = await settleHandler(handler, host, args);
@@ -706,9 +716,10 @@ const asyncVerb = defineVerb<AnyEmitter>(cell => ({
 
 const parallelVerb = defineVerb<AnyEmitter>(cell => ({
 	async value (this: View<AnyEmitter>, ...args: never[]) {
-		const host = targetOf(this)["eventHost"];
+		const emitter = this[TARGET];
+		const host = emitter["eventHost"];
 		const pending: Array<Promise<unknown>> = [];
-		for (const record of snapshotOf(this, cell)) {
+		for (const record of emitter["snapshotCell"](cell)) {
 			const handler = record.take();
 			if (handler !== null) {
 				pending.push(settleHandler(handler, host, args));

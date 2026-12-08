@@ -233,6 +233,21 @@ describe("Fields: class forwards, observers and dirty readers", () => {
 		expect(holder.score).toBe(70);
 		mod.dispose();
 	});
+
+	it("a released host no longer links the input it selected or the state it picked", () => {
+		const { Holder, mod } = heldHolder();
+		const Doodad = makeDoodad();
+		const holder = new Holder();
+		const doodad = new Doodad();
+		holder.held = doodad;
+		expect(holder.quality).toBe(1);
+		const linksOn = (state: Slots) => state.immediateLinks?.filter((link: Slots | null) => link !== null && !link.isListener).length ?? 0;
+		expect([linksOn(holder.$held), linksOn(doodad.$quality)]).toEqual([1, 1]);
+
+		holder.release();
+		expect([linksOn(holder.$held), linksOn(doodad.$quality)]).toEqual([0, 0]);
+		mod.dispose();
+	});
 });
 
 describe("Fields: class forwards, contributors", () => {
@@ -584,6 +599,375 @@ describe("Fields: forward fields on a disposed host", () => {
 		const unread = new Host();
 		unread.dispose();
 		expect(() => [unread.bonus, unread.slots, unread.doubled]).not.toThrow();
+	});
+});
+
+describe.each([false, true])("Fields: forwards to a derived with checks (closures %s)", closures => {
+	/** Moves according to a plain object nothing watches, so `swimming` changes with no write reaching it. */
+	const define = (name: string, declaration: Fields.Declaration): any => {
+		accessorMode.closures = closures;
+		try {
+			return F.define(Owner, `${name}${serial++}`, declaration);
+		} finally {
+			accessorMode.closures = false;
+		}
+	};
+
+	const makeMover = () => define("FwdMover", {
+		derived: {
+			swimming: {
+				checks: { "this.body.moveTypes": (self: Slots) => self.body.moveTypes },
+				get: (self: Slots) => self.wet && !self.body.moveTypes.includes("Flying"),
+				reads: ["wet"],
+			},
+		},
+		state: { wet: true },
+	});
+
+	const heatOf = (forward: Fields.Declaration["forward"], state: Record<string, unknown> = {}) => define("FwdInsulation", {
+		derived: { heat: { reads: ["swimming"], get: (self: Slots) => (computes++, self.swimming ? 0.5 : 0) } },
+		forward,
+		state: { mover: null as Slots | null, ...state },
+	});
+
+	const moverWith = () => {
+		const Mover = makeMover();
+		const body = { moveTypes: [] as string[] };
+		const mover = new Mover();
+		mover.body = body;
+		return { body, mover };
+	};
+
+	it("a forward field's consumer sees a change only the check sees", () => {
+		const { body, mover } = moverWith();
+		const Insulation = heatOf({ swimming: (self: Slots) => self.mover.$swimming });
+		const insulation = new Insulation();
+		insulation.mover = mover;
+		expect(insulation.heat).toBe(0.5);
+		expect(computesDuring(() => insulation.heat)).toBe(0);
+
+		body.moveTypes = ["Flying"];
+		expect(insulation.heat).toBe(0);
+		expect(computesDuring(() => insulation.heat)).toBe(0);
+		body.moveTypes = [];
+		expect(insulation.heat).toBe(0.5);
+	});
+
+	const forwardKind = (lazy: boolean) => lazy ? "lazyForward" : "forward";
+
+	const listHolder = (lazy = true) => {
+		let selects = 0;
+		const Holder = define("FwdHolderLazy", {
+			derived: { effects: { reads: ["picked"], get: (self: Slots) => (computes++, self.picked.join()) } },
+			forward: { picked: (self: Slots) => self.$mover[forwardKind(lazy)](self, (held: Slots | null) => (selects++, held ? [held.$swimming] : [])) },
+			state: { mover: null as Slots | null },
+		});
+		return { holder: new Holder(), selects: () => selects };
+	};
+
+	it("a lazyForward write undone before any read selects nothing, and the consumer stays exact", () => {
+		const { mover } = moverWith();
+		const { mover: other } = moverWith();
+		const { holder, selects } = listHolder();
+		holder.mover = mover;
+		expect(holder.effects).toBe("true");
+		const selected = selects();
+
+		holder.mover = other;
+		holder.mover = mover;
+		expect(selects()).toBe(selected);
+		expect(holder.effects).toBe("true");
+		expect(selects()).toBe(selected);
+	});
+
+	it.each([false, true])("a pick that starts changing unpushed after a write is pulled from the first read on (lazy %s)", lazy => {
+		const { body, mover } = moverWith();
+		const { holder } = listHolder(lazy);
+		expect(holder.effects).toBe("");
+
+		holder.mover = mover;
+		expect(holder.effects).toBe("true");
+		body.moveTypes = ["Flying"];
+		expect(holder.effects).toBe("false");
+		expect(computesDuring(() => holder.effects)).toBe(0);
+	});
+
+	it.each([false, true])("a watched consumer hears a pick that starts changing unpushed, from the next flush on (lazy %s)", lazy => {
+		const { body, mover } = moverWith();
+		const { holder } = listHolder(lazy);
+		const owner = Owner();
+		const heard: string[] = [];
+		holder.$effects.subscribe(owner, (value: string) => heard.push(value));
+
+		holder.mover = mover;
+		LazyState.flush();
+		expect(heard).toEqual(["true"]);
+		body.moveTypes = ["Flying"];
+		LazyState.flush();
+		expect(heard).toEqual(["true", "false"]);
+		owner.dispose();
+	});
+
+	const wideHolder = (lazy = true) => {
+		let selects = 0;
+		const Holder = define("FwdHolderWide", {
+			derived: {
+				effects: { reads: ["picked"], get: (self: Slots) => self.picked.join() },
+				summary: { reads: ["effects"], get: (self: Slots) => `[${self.effects}]` },
+				scaled: { reads: ["level"], get: (self: Slots) => self.level * 2 },
+			},
+			forward: { picked: (self: Slots) => self.$mover[forwardKind(lazy)](self, (held: Slots | null) => (selects++, held ? [held.$swimming] : [])) },
+			state: { mover: null as Slots | null, level: 1 },
+		});
+		return { holder: new Holder(), selects: () => selects };
+	};
+
+	it("reading a derived a moved lazyForward doesn't reach selects nothing", () => {
+		const { mover } = moverWith();
+		const { mover: other } = moverWith();
+		other.wet = false;
+		const { holder, selects } = wideHolder();
+		holder.mover = mover;
+		expect(holder.summary).toBe("[true]");
+		const selected = selects();
+
+		holder.mover = other;
+		expect(holder.scaled).toBe(2);
+		expect(selects()).toBe(selected);
+		expect(holder.summary).toBe("[false]");
+		expect(selects()).toBe(selected + 1);
+	});
+
+	it.each([false, true])("a pick that starts changing unpushed is pulled two derived on, after reading an unrelated derived first (lazy %s)", lazy => {
+		const { body, mover } = moverWith();
+		const { holder } = wideHolder(lazy);
+		expect(holder.summary).toBe("[]");
+
+		holder.mover = mover;
+		expect(holder.scaled).toBe(2);
+		expect(holder.summary).toBe("[true]");
+		body.moveTypes = ["Flying"];
+		expect(holder.scaled).toBe(2);
+		expect(holder.summary).toBe("[false]");
+	});
+
+	it.each([false, true])("a watched derived two on hears a pick that starts changing unpushed, with unrelated reads between (lazy %s)", lazy => {
+		const { body, mover } = moverWith();
+		const { holder } = wideHolder(lazy);
+		const owner = Owner();
+		const heard: string[] = [];
+		holder.$summary.subscribe(owner, (value: string) => heard.push(value));
+
+		holder.mover = mover;
+		expect(holder.scaled).toBe(2);
+		LazyState.flush();
+		expect(heard).toEqual(["[true]"]);
+		body.moveTypes = ["Flying"];
+		expect(holder.scaled).toBe(2);
+		LazyState.flush();
+		expect(heard).toEqual(["[true]", "[false]"]);
+		owner.dispose();
+	});
+
+	it("a forward over a state's list forward sees a change only the check sees", () => {
+		const { body, mover } = moverWith();
+		const Holder = define("FwdHolderList", {
+			derived: { effects: { reads: ["picked"], get: (self: Slots) => (computes++, self.picked.join()) } },
+			forward: { picked: (self: Slots) => self.$mover.forward(self, (held: Slots | null) => held ? [held.$swimming] : []) },
+			state: { mover: null as Slots | null },
+		});
+		const holder = new Holder();
+		holder.mover = mover;
+		expect(holder.effects).toBe("true");
+
+		body.moveTypes = ["Flying"];
+		expect(holder.effects).toBe("false");
+		expect(computesDuring(() => holder.effects)).toBe(0);
+	});
+
+	it("a class forward contributor's consumer sees a change only the check sees", () => {
+		const { body, mover } = moverWith();
+		const mod = Owner();
+		const Holder = define("FwdHolderContributed", {
+			derived: { heat: { reads: ["swimming"], get: (self: Slots) => self.swimming ? 0.5 : 0 } },
+			state: { mover: null as Slots | null, swimming: false },
+		});
+		Holder.forward.swimming(mod, (self: Slots) => self.$mover, (_self: Slots, held: Slots | null) => held?.$swimming);
+		const holder = new Holder();
+		holder.mover = mover;
+		expect(holder.heat).toBe(0.5);
+
+		body.moveTypes = ["Flying"];
+		expect(holder.heat).toBe(0);
+		mod.dispose();
+	});
+
+	it("reaches through a chain of forwards", () => {
+		const { body, mover } = moverWith();
+		const Insulation = heatOf({ swimming: (self: Slots) => self.mover.$swimming });
+		const insulation = new Insulation();
+		insulation.mover = mover;
+		const Wearer = define("FwdWearer", {
+			derived: { comfort: { reads: ["heat"], get: (self: Slots) => 1 - self.heat } },
+			forward: { heat: (self: Slots) => self.insulation.$heat },
+			state: { insulation: null as Slots | null },
+		});
+		const wearer = new Wearer();
+		wearer.insulation = insulation;
+		expect(wearer.comfort).toBe(0.5);
+
+		body.moveTypes = ["Flying"];
+		expect(wearer.comfort).toBe(1);
+	});
+
+	it("a watched consumer hears at the next flush", () => {
+		const { body, mover } = moverWith();
+		const Insulation = heatOf({ swimming: (self: Slots) => self.mover.$swimming });
+		const insulation = new Insulation();
+		insulation.mover = mover;
+		const owner = Owner();
+		const heard: number[] = [];
+		insulation.$heat.subscribe(owner, (value: number) => heard.push(value));
+
+		body.moveTypes = ["Flying"];
+		LazyState.flush();
+		expect(heard).toEqual([0]);
+		owner.dispose();
+	});
+
+	it.each([false, true])("a forward picking from a checked derived that computes a fresh value each time settles (volatile %s)", volatile => {
+		const host = { islandId: "a" };
+		const lookups = new Map<string, State<string>>();
+		const owner = Owner();
+		const lookup = (id: string) => {
+			let state = lookups.get(id);
+			if (!state) lookups.set(id, state = State(owner, `doodad ${id}`));
+			return state;
+		};
+		const none = State(owner, "none");
+		const Rest = define("FwdRest", {
+			derived: {
+				key: volatile
+					? { get: (self: Slots) => self.doodadId === undefined ? undefined : [self.host.islandId, self.doodadId], volatile: true }
+					: {
+						checks: { "this.host.islandId": (self: Slots) => self.host.islandId },
+						get: (self: Slots) => self.doodadId === undefined ? undefined : [self.host.islandId, self.doodadId],
+						reads: ["doodadId"],
+					},
+				doodad: { reads: ["lookedUp"], get: (self: Slots) => self.lookedUp },
+			},
+			forward: {
+				lookedUp: (self: Slots) => self.$key.forward(self, (key: [string, number] | null) => key ? lookup(key.join(":")) : none),
+			},
+			state: { doodadId: 1 as number | undefined },
+		});
+		const rest = new Rest();
+		rest.host = host;
+		expect(rest.doodad).toBe("doodad a:1");
+
+		host.islandId = "b";
+		expect(rest.doodad).toBe("doodad b:1");
+		rest.doodadId = undefined;
+		expect(rest.doodad).toBe("none");
+		owner.dispose();
+	});
+
+	it("stays exact when the pick moves off the checked derived and back", () => {
+		const { body, mover } = moverWith();
+		const Insulation = heatOf(
+			{ swimming: (self: Slots) => self.$useOwn.forward(self, (own: boolean) => own ? self.$ownSwimming : self.mover.$swimming) },
+			{ ownSwimming: true, useOwn: false },
+		);
+		const insulation = new Insulation();
+		insulation.mover = mover;
+		expect(insulation.heat).toBe(0.5);
+
+		insulation.useOwn = true;
+		body.moveTypes = ["Flying"];
+		expect(insulation.heat).toBe(0.5);
+		insulation.ownSwimming = false;
+		expect(insulation.heat).toBe(0);
+
+		insulation.useOwn = false;
+		expect(insulation.heat).toBe(0);
+		body.moveTypes = [];
+		expect(insulation.heat).toBe(0.5);
+	});
+
+	/** A mover whose body counts how often anything reads its move types. */
+	const countedMover = () => {
+		const Mover = makeMover();
+		const body = { reads: 0, types: [] as string[], get moveTypes () { this.reads++; return this.types; } };
+		const mover = new Mover();
+		mover.body = body;
+		return { body, mover };
+	};
+	const readsDuring = (bodies: { reads: number }[], run: () => unknown) => {
+		const before = bodies.map(body => body.reads);
+		run();
+		return bodies.map((body, index) => body.reads - before[index]);
+	};
+
+	/** Two derived, each fed by its own forward to a checked derived, and one reading neither. */
+	const pairOf = (swimA: (self: Slots) => State<unknown> = self => self.a.$swimming, state: Record<string, unknown> = {}) => {
+		const Pair = define("FwdPair", {
+			derived: {
+				heatA: { reads: ["swimA"], get: (self: Slots) => self.swimA ? 1 : 0 },
+				heatB: { reads: ["swimB"], get: (self: Slots) => self.swimB ? 1 : 0 },
+				plain: { reads: ["level"], get: (self: Slots) => self.level * 2 },
+			},
+			forward: { swimA, swimB: (self: Slots) => self.b.$swimming },
+			state: { a: null as Slots | null, b: null as Slots | null, level: 1, ...state },
+		});
+		const a = countedMover();
+		const b = countedMover();
+		const pair = new Pair();
+		pair.a = a.mover;
+		pair.b = b.mover;
+		return { Pair, a: a.body, b: b.body, pair };
+	};
+
+	it("reading a derived pulls only the links that reach it", () => {
+		const { a, b, pair } = pairOf();
+		expect([pair.heatA, pair.heatB, pair.plain]).toEqual([1, 1, 2]);
+
+		const [readA, readB] = readsDuring([a, b], () => pair.heatA);
+		expect(readA).toBeGreaterThan(0);
+		expect(readB).toBe(0);
+		expect(readsDuring([a, b], () => pair.plain)).toEqual([0, 0]);
+
+		a.types = ["Flying"];
+		expect([pair.heatA, pair.heatB]).toEqual([0, 1]);
+		b.types = ["Flying"];
+		expect([pair.heatA, pair.heatB]).toEqual([0, 0]);
+	});
+
+	it("pulls a link that starts reaching a pushless state after the derived was read", () => {
+		const { a, b, pair } = pairOf(
+			self => self.$useOwn.forward(self, (own: boolean) => own ? self.$ownSwim : self.a.$swimming),
+			{ ownSwim: true, useOwn: true },
+		);
+		expect([pair.heatA, pair.heatB]).toEqual([1, 1]);
+		expect(readsDuring([a, b], () => pair.heatA)).toEqual([0, 0]);
+
+		pair.useOwn = false;
+		expect(pair.heatA).toBe(1);
+		a.types = ["Flying"];
+		expect(pair.heatA).toBe(0);
+	});
+
+	it("pulls a link a compose newly makes reach the derived", () => {
+		const { Pair, a, pair } = pairOf();
+		expect(pair.plain).toBe(2);
+		const mod = Owner();
+		try {
+			Pair.compose.plain(mod, (self: Slots) => self.$heatA, (_self: Slots, plain: number, heat: number) => plain + heat);
+			expect(pair.plain).toBe(3);
+			a.types = ["Flying"];
+			expect(pair.plain).toBe(2);
+		} finally {
+			mod.dispose();
+		}
 	});
 });
 

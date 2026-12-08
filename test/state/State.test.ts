@@ -1,7 +1,8 @@
+import { types } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { Component } from "../../src/component/Component";
 import placeExtension from "../../src/component/extensions/placeExtension";
-import { Owner, State } from "../../src/state/State";
+import { isOwner, Owner, State } from "../../src/state/State";
 import { OrphanError, traceOrphans } from "../../src/utility/orphanCheck";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
 import { captureReported, reportedBy } from "../utility/captureReported";
@@ -67,6 +68,25 @@ describe("Owner", () => {
 		expect(firstOwner).toBeInstanceOf(Owner);
 		expect(secondOwner).toBeInstanceOf(Owner);
 		expect(Owner).not.toHaveProperty("create");
+	});
+
+	it("is callable, constructible and extendable, with no proxy for instanceof to look through", () => {
+		class Host extends Owner { id = 1; }
+		class Entity extends Host { }
+		const entity = new Entity();
+
+		expect(entity).toBeInstanceOf(Entity);
+		expect(entity).toBeInstanceOf(Owner);
+		expect(isOwner(entity)).toBe(true);
+		expect(entity.id).toBe(1);
+		expect(entity.disposed).toBe(false);
+		expect(isOwner(Owner())).toBe(true);
+		expect(isOwner(new (Owner as unknown as new () => Owner)())).toBe(true);
+		expect({}).not.toBeInstanceOf(Owner);
+
+		for (let link: object | null = Entity; link !== null; link = Object.getPrototypeOf(link) as object | null) {
+			expect(types.isProxy(link)).toBe(false);
+		}
 	});
 
 	it("owns State lifecycles from a standalone scope", () => {
@@ -1306,6 +1326,81 @@ describe("State", () => {
 		]);
 	});
 
+	it("notifies an ImmediateGroup's immediate listeners inside the member's set", async () => {
+		const owner = mountedOwner();
+		const core = State(owner, 0);
+		const bonuses = State(owner, new Map([["skill", 2]]));
+		const value = State.ImmediateGroup(owner, { core, bonuses }, ({ core, bonuses }) => core + (bonuses.get("skill") ?? 0));
+		const log: string[] = [];
+		value.subscribeImmediateUnbound(next => log.push(`value ${next}`));
+		core.subscribeImmediateUnbound(next => log.push(`core ${next}`));
+
+		core.set(1);
+		log.push("after set");
+		await Promise.resolve();
+		log.push("after microtask");
+
+		expect(log).toEqual(["value 3", "core 1", "after set", "after microtask"]);
+	});
+
+	it("tells an ImmediateGroup's immediate listeners every change, and queued ones once per tick", async () => {
+		const owner = mountedOwner();
+		const count = State(owner, 0);
+		const label = State(owner, "zero");
+		const grouped = State.ImmediateGroup(owner, { count, label });
+		const immediate: Array<[{ count: number; label: string }, { count: number; label: string }]> = [];
+		const queued: Array<[{ count: number; label: string }, { count: number; label: string }]> = [];
+
+		grouped.subscribeImmediateUnbound((value, previousValue) => immediate.push([previousValue, value]));
+		grouped.subscribeUnbound((value, previousValue) => queued.push([previousValue, value]));
+
+		count.set(1);
+		label.set("one");
+		count.set(2);
+
+		expect(immediate).toEqual([
+			[{ count: 0, label: "zero" }, { count: 1, label: "zero" }],
+			[{ count: 1, label: "zero" }, { count: 1, label: "one" }],
+			[{ count: 1, label: "one" }, { count: 2, label: "one" }],
+		]);
+		expect(queued).toEqual([]);
+
+		await flushEffects();
+
+		expect(queued).toEqual([
+			[{ count: 0, label: "zero" }, { count: 2, label: "one" }],
+		]);
+	});
+
+	it("tells a mapped ImmediateGroup's immediate listeners every change, and queued ones once per tick", async () => {
+		const owner = mountedOwner();
+		const count = State(owner, 0);
+		const label = State(owner, "zero");
+		const grouped = State.ImmediateGroup(owner, { count, label }, ({ count: currentCount, label: currentLabel }) => `${currentLabel}:${currentCount}`);
+		const immediate: Array<[string, string]> = [];
+		const queued: Array<[string, string]> = [];
+
+		grouped.subscribeImmediateUnbound((value, previousValue) => immediate.push([previousValue, value]));
+		grouped.subscribeUnbound((value, previousValue) => queued.push([previousValue, value]));
+
+		count.set(1);
+		label.set("one");
+		count.set(2);
+
+		expect(immediate).toEqual([
+			["zero:0", "zero:1"],
+			["zero:1", "one:1"],
+			["one:1", "one:2"],
+		]);
+		expect(queued).toEqual([]);
+
+		await flushEffects();
+
+		expect(queued).toEqual([
+			["zero:0", "one:2"],
+		]);
+	});
+
 	it("supports empty grouped state objects", async () => {
 		const owner = mountedOwner();
 		const grouped = State.Group(owner, {});
@@ -2378,7 +2473,7 @@ describe("State", () => {
 });
 
 describe("derived states link only while watched", () => {
-	const linksOf = (state: State.Readonly<unknown>) => (state as unknown as { immediateLinks: unknown[] | null }).immediateLinks;
+	const linksOf = (state: State.Readonly<unknown>) => (state as unknown as { immediateLinks: unknown[] | null }).immediateLinks?.filter(link => link !== null) ?? null;
 
 	it("an unwatched map links nothing, maps only when read, and reads exact", () => {
 		const owner = Owner();
@@ -2447,6 +2542,25 @@ describe("derived states link only while watched", () => {
 		expect(heard).toEqual([[8, 3]]);
 	});
 
+	it("a watched ImmediateGroup reads exact in the same tick, immediate listeners hear each change, queued ones once next tick", async () => {
+		const owner = Owner();
+		const core = State(owner, 1);
+		const bonus = State(owner, 2);
+		const total = State.ImmediateGroup(owner, { bonus, core }, ({ bonus, core }) => core + bonus);
+		const heard: Array<[number, number]> = [];
+		const queued: Array<[number, number]> = [];
+		total.subscribeImmediate(owner, (value, previous) => heard.push([value, previous]));
+		total.subscribe(owner, (value, previous) => queued.push([value, previous]));
+
+		core.set(5);
+		bonus.set(3);
+		expect(total.value).toBe(8);
+		expect(heard).toEqual([[7, 3], [8, 7]]);
+		expect(queued).toEqual([]);
+		await flushEffects();
+		expect(queued).toEqual([[8, 3]]);
+	});
+
 	it("a comparison against a state links neither side while unwatched", () => {
 		const owner = Owner();
 		const left = State(owner, 1);
@@ -2455,6 +2569,53 @@ describe("derived states link only while watched", () => {
 		expect(linksOf(right)).toBeNull();
 		right.set(1);
 		expect(same.value).toBe(true);
+	});
+});
+
+describe("constant readonly states", () => {
+	const storedLinks = (state: State.Readonly<unknown>) => {
+		const slots = state as unknown as { immediateLinks: unknown[] | null; queuedLinks: unknown[] | null };
+		return [...slots.immediateLinks ?? [], ...slots.queuedLinks ?? []].filter(link => link !== null).length;
+	};
+
+	it("outlive watched readers that go away, and keep nothing of them", () => {
+		const constant = State.Readonly(3);
+		const owners = Array.from({ length: 4 }, () => Owner());
+		for (const owner of owners) {
+			const source = State(owner, 1);
+			const total = State.Group(owner, { constant, source }, ({ constant, source }) => constant + source);
+			total.subscribeImmediate(owner, () => undefined);
+			constant.map(owner, value => value * 2).subscribe(owner, () => undefined);
+			constant.subscribe(owner, () => undefined);
+			constant.subscribeImmediate(owner, () => undefined);
+			source.set(2);
+			expect(total.value).toBe(5);
+		}
+
+		for (const owner of owners) {
+			owner.dispose();
+		}
+		expect(storedLinks(constant)).toBe(0);
+		expect(constant.disposed).toBe(false);
+		expect(constant.value).toBe(3);
+	});
+
+	it("never takes a subscriber's owner as its own, so it outlives subscribers and needs no owner", () => {
+		const capture = captureOrphanCheck();
+		try {
+			const constant = State.Readonly("fixed");
+			const first = Owner();
+			const second = Owner();
+			constant.subscribe(first, () => undefined);
+			constant.subscribe(second, () => undefined);
+			first.dispose();
+
+			expect(constant.disposed).toBe(false);
+			expect(constant.getOwner()).toBeNull();
+			expect(capture.orphanError()).toBeUndefined();
+		} finally {
+			capture.restore();
+		}
 	});
 });
 
@@ -2610,5 +2771,106 @@ describe("State failure isolation", () => {
 		} finally {
 			reported.restore();
 		}
+	});
+});
+
+describe("links detached one by one", () => {
+	const slotsOf = (state: State<number>) => (state as unknown as { immediateLinks: unknown[] | null }).immediateLinks;
+
+	/** Immediate listeners on one state, each with its own owner, logging their index. */
+	const listeners = (count: number) => {
+		const root = Owner();
+		const state = State(root, 0);
+		const heard: number[] = [];
+		const owners = Array.from({ length: count }, (_, index) => {
+			const owner = Owner();
+			state.subscribeImmediate(owner, () => { heard.push(index); });
+			return owner;
+		});
+		const notify = () => {
+			heard.length = 0;
+			state.set(state.value + 1);
+			return [...heard];
+		};
+		return { heard, notify, owners, root, state };
+	};
+
+	it("keeps attach order through removals and compaction", () => {
+		const { notify, owners, root, state } = listeners(10);
+		for (const index of [1, 3, 5]) owners[index].dispose();
+		expect(notify()).toEqual([0, 2, 4, 6, 7, 8, 9]);
+
+		for (const index of [7, 8, 0]) owners[index].dispose();
+		expect(notify()).toEqual([2, 4, 6, 9]);
+
+		state.subscribeImmediate(root, () => undefined);
+		owners[2].dispose();
+		expect(notify()).toEqual([4, 6, 9]);
+		root.dispose();
+	});
+
+	it("skips a listener detached mid-notification, and leaves one attached mid-notification for the next", () => {
+		const root = Owner();
+		const state = State(root, 0);
+		const heard: string[] = [];
+		const later = Owner();
+		const early = Owner();
+		let added = false;
+		state.subscribeImmediate(early, () => { heard.push("early"); });
+		state.subscribeImmediate(root, () => {
+			heard.push("detacher");
+			later.dispose();
+			early.dispose();
+			if (!added) {
+				added = true;
+				state.subscribeImmediate(root, () => { heard.push("added"); });
+			}
+		});
+		state.subscribeImmediate(later, () => { heard.push("later"); });
+
+		state.set(1);
+		expect(heard).toEqual(["early", "detacher"]);
+		heard.length = 0;
+		state.set(2);
+		expect(heard).toEqual(["detacher", "added"]);
+		root.dispose();
+	});
+
+	it("doesn't grow while listeners come and go", () => {
+		const { notify, root, state } = listeners(1);
+		for (let round = 0; round < 1000; round++) {
+			const owner = Owner();
+			state.subscribeImmediate(owner, () => undefined);
+			owner.dispose();
+		}
+		expect(notify()).toEqual([0]);
+		expect(slotsOf(state)!.length).toBeLessThanOrEqual(3);
+		root.dispose();
+	});
+
+	it("drops the slots once the last listener goes", () => {
+		const { owners, root, state } = listeners(4);
+		for (const owner of owners) owner.dispose();
+		expect(slotsOf(state)).toBeNull();
+		root.dispose();
+	});
+
+	it("keeps a derived state linked eagerly until its last listener goes, whatever order they leave in", () => {
+		const root = Owner();
+		const source = State(root, 1);
+		const doubled = source.map(root, value => value * 2);
+		const heard: number[] = [];
+		const owners = Array.from({ length: 4 }, () => Owner());
+		for (const owner of owners) doubled.subscribeImmediate(owner, value => { heard.push(value); });
+
+		for (const index of [2, 0, 3]) owners[index].dispose();
+		source.set(2);
+		expect(heard).toEqual([4]);
+
+		owners[1].dispose();
+		expect(slotsOf(source)).toBeNull();
+		source.set(3);
+		expect(doubled.value).toBe(6);
+		root.dispose();
 	});
 });

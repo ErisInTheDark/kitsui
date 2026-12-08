@@ -502,7 +502,7 @@ describe("Fields: inheritance", () => {
 });
 
 describe("Fields: compose", () => {
-	const linksOn = (state: State<unknown>) => (state as Slots)["immediateLinks"]?.length ?? 0;
+	const linksOn = (state: State.Readonly<unknown>) => ((state as Slots)["immediateLinks"] as unknown[] | null)?.filter(link => link !== null).length ?? 0;
 
 	it("a mapper without inputs caches, and unload lands the same tick", () => {
 		const mod = Owner();
@@ -790,6 +790,82 @@ describe("Fields: compose", () => {
 		expect(countedComputes(() => holder.value)).toBe(0);
 		second.input.set(8);
 		expect(holder.value).toBe(8);
+		mod.dispose();
+	});
+
+	it("an input selected in place of a constant fallback binds, and unbinds once the fallback is selected again", () => {
+		const mod = Owner();
+		const NONE = State.Readonly(0);
+		const Holder = emit({ derived: { value: { body: () => 0 } }, name: "ConstantHolder", state: { inner: undefined } });
+		Holder.compose.value(mod, (host: Slots) => [host.$inner, host.inner?.input ?? NONE], (_: unknown, value: number, [, extra]: [unknown, number]) => value + extra);
+		const holders = [new Holder(), new Holder()];
+		expect(holders.map(holder => holder.value)).toEqual([0, 0]);
+
+		const input = State(mod, 4);
+		holders[0].inner = { input };
+		expect(holders.map(holder => holder.value)).toEqual([4, 0]);
+		input.set(6);
+		expect(holders[0].value).toBe(6);
+
+		holders[0].inner = undefined;
+		expect(holders[0].value).toBe(0);
+		expect(linksOn(input)).toBe(0);
+		for (const holder of holders) {
+			holder.dispose();
+		}
+		mod.dispose();
+	});
+
+	it("disposed hosts leave nothing on the inputs they read, which keep working for new hosts", () => {
+		const mod = Owner();
+		const input = State(mod, 1);
+		Item.compose.defense(mod, () => input, (_, value, extra) => value + extra);
+		const leaving = new Item();
+		const staying = new Item();
+		expect([leaving.defense, staying.defense]).toEqual([1, 1]);
+
+		leaving.dispose();
+		staying.dispose();
+		expect(linksOn(input)).toBe(0);
+
+		const next = new Item();
+		expect(next.defense).toBe(1);
+		input.set(4);
+		expect(next.defense).toBe(4);
+		mod.dispose();
+	});
+
+	it("a disposed input dirties its hosts, which select again on the next read", () => {
+		const mod = Owner();
+		const source = Owner();
+		let input = State(source, 1);
+		Item.compose.defense(mod, () => input, (_, value, extra) => value + extra);
+		const item = new Item();
+		expect(item.defense).toBe(1);
+		source.dispose();
+		input = State(mod, 7);
+		expect(item.defense).toBe(7);
+		input.set(9);
+		expect(item.defense).toBe(9);
+		expect(linksOn(input)).toBe(1);
+		mod.dispose();
+	});
+
+	it("a disposed input in a tuple rebinds it and keeps the others' links", () => {
+		const mod = Owner();
+		const source = Owner();
+		const kept = State(mod, 100);
+		let input = State(source, 1);
+		Item.compose.defense(mod, () => [kept, input], (_, value, [x, y]) => value + x + y);
+		const item = new Item();
+		expect(item.defense).toBe(101);
+		source.dispose();
+		input = State(mod, 7);
+		expect(item.defense).toBe(107);
+		expect(linksOn(kept)).toBe(1);
+		expect((kept as Slots)["immediateLinks"][0].head.next).toBeNull();
+		kept.set(200);
+		expect(item.defense).toBe(207);
 		mod.dispose();
 	});
 
@@ -1130,10 +1206,49 @@ describe("LazyState", () => {
 	it("keeps a host's states off its own enumerable properties, so copies don't share them", () => {
 		const item = new Item({ attack: 1 });
 		void item.$quality;
-		expect(Object.keys(item)).not.toContain("_$lazy");
+		expect(Object.keys(item)).not.toContain("_$host");
 		const copy = Object.assign(Object.create(Item.prototype), item) as Slots;
-		expect(copy._$lazy).toBeNull();
-		expect(new Item()._$lazy).toBeNull();
+		expect(copy._$host).toBeNull();
+		expect(copy.$quality).not.toBe(item.$quality);
+		expect(new Item()._$host).toBeNull();
+	});
+});
+
+describe.each([["generated", false], ["closures", true]] as const)("Fields: host shapes (%s)", (_, closures) => {
+	let Shaped: any;
+	accessorMode.closures = closures;
+	try {
+		Shaped = F.define(Owner, closures ? "ShapedClosures" : "Shaped", {
+			state: { type: 1 },
+			derived: { worth: { reads: ["quality"], get: (host: Slots) => host.quality * 2 } },
+			forward: { quality: () => source },
+		} as never);
+	} finally {
+		accessorMode.closures = false;
+	}
+	let source: State<number> | null = null;
+
+	it("leaves hosts of a class at one shape, whichever of their states, forwards and inputs were reached first", () => {
+		const mod = Owner();
+		source = State(mod, 3);
+		const input = State(mod, 1);
+		Shaped.compose.worth(mod, () => input, (_host: unknown, value: number, extra: number) => value + extra);
+		const touches: Array<(host: Slots) => void> = [
+			host => { void host.$type; },
+			host => { void host.quality; },
+			host => { void host.worth; },
+		];
+		const shapes = [touches, [...touches].reverse(), [touches[1], touches[0]]].map(order => {
+			const host = new Shaped() as Slots;
+			for (const touch of order) touch(host);
+			return Object.getOwnPropertyNames(host);
+		});
+		const untouched = Object.getOwnPropertyNames(new Shaped());
+
+		expect(shapes[1]).toEqual(shapes[0]);
+		expect(shapes[2]).toEqual(shapes[0]);
+		expect(shapes[0]).toEqual([...untouched, "_$host"]);
+		mod.dispose();
 	});
 });
 
@@ -1273,7 +1388,7 @@ describe("Fields: forward", () => {
 		get (this: Slots) { return forwarded(this).value; },
 		set (this: Slots, v) { forwarded(this).set(v); },
 	});
-	const linksOf = (state: State.Readonly<unknown>) => (state as unknown as { immediateLinks: unknown[] | null }).immediateLinks;
+	const linksOf = (state: State.Readonly<unknown>) => (state as unknown as { immediateLinks: unknown[] | null }).immediateLinks?.filter(link => link !== null) ?? null;
 
 	it("dirties the host's own readers mid-tick on a write to the pick, a re-point, and a write to the new pick", () => {
 		const holder = new Holder();
