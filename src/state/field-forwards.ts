@@ -1,11 +1,18 @@
-import { hostRecord, recordOf } from "./field-host";
+import { hostRecord, recordOf, type HostRecord } from "./field-host";
 import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
 import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
 import { attachLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
 
 type ForwardSelect = (host: FieldHost, input: unknown) => unknown;
 export type ForwardAdder = (owner: Owner, inputOrSelect: unknown, select?: unknown) => void;
-export type ForwardChain = readonly ForwardEntry[];
+
+/** How many forwarded keys of a class get a memo bit; a host's mask of them is one small integer. */
+const MEMO_BITS = 31;
+
+/** A class's forward contributors for one key, in the order they run, and the key's memo bit in that class (0 past {@link MEMO_BITS}). */
+export class ForwardChain {
+	constructor (readonly entries: readonly ForwardEntry[], readonly bit: number) { }
+}
 
 /** The part of a model class's registration forwards read and keep: its declaration, lineage and contributors. */
 export interface ClassFields {
@@ -15,6 +22,8 @@ export interface ClassFields {
 	readonly children: readonly ClassFields[];
 	readonly forwards: Map<string, ForwardEntry[]>;
 	forwardChains: ReadonlyMap<string, ForwardChain>;
+	/** For each own field forward inputs of the lineage select as `$x`, the forwarded keys reading it. Also each `o_` slot. */
+	ownReaders: ReadonlyMap<string, readonly string[]>;
 	forward: Record<string, ForwardAdder> | undefined;
 	lineage (): readonly ClassFields[];
 }
@@ -35,7 +44,10 @@ export interface FieldsCore {
 /** A host's forward records by key, kept in its {@link HostRecord}. */
 export type ForwardRecords = Map<string, ForwardRecord>;
 const EMPTY_CHAINS: ReadonlyMap<string, ForwardChain> = new Map();
-/** What a host's forwarded field picked, while it's still trusted: until a contributor changes, an input notifies, or the link is lost. */
+/**
+ * What a host's forwarded field picked, while it's still trusted: until a contributor changes, an input notifies, an own field its
+ * input selects is written, or the link is lost. A key with a memo bit keeps one only while it picks a state; picking nothing sets its bit in the host record instead.
+ */
 class ForwardRecord {
 	state: State<unknown> | undefined = undefined;
 	link: FieldForward | null = null;
@@ -54,13 +66,13 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 	/** The pick links of this key, while this is one: a removed contributor unlinks them. */
 	tracked: Set<FieldForward> | null = null;
 
-	constructor (private readonly core: FieldsCore, private readonly host: FieldHost, readonly key: string, private readonly target: DirtyTarget, private readonly record: ForwardRecord | null) {
-		super(true);
+	constructor (private readonly forwards: FieldForwards, private readonly host: FieldHost, readonly key: string, private readonly target: DirtyTarget, private readonly record: ForwardRecord | null) {
+		super();
 	}
 
 	unsubscribe (): void {
 		super.unsubscribe();
-		this.core.pulls.remove(this.host, this);
+		this.forwards.core.pulls.remove(this.host, this);
 		this.tracked?.delete(this);
 	}
 
@@ -88,9 +100,9 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 
 		this.running = true;
 		try {
-			this.core.changed(this.host, this.target, this.key);
+			this.forwards.keyChanged(this.host, this.target, this.key);
 			// The state may now pick, or stop picking, something that changes unpushed.
-			this.core.pulls.reclassify(this.host, this);
+			this.forwards.core.pulls.reclassify(this.host, this);
 		} finally {
 			this.running = false;
 		}
@@ -102,7 +114,7 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 	}
 
 	sourceDisposed (): void {
-		this.core.pulls.remove(this.host, this);
+		this.forwards.core.pulls.remove(this.host, this);
 		this.tracked?.delete(this);
 		this.lost();
 	}
@@ -119,8 +131,18 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 
 /** A forward contributor: picks the State a forwarded field reads and writes through, for each host. */
 export class ForwardEntry extends InputEntry {
-	constructor (key: string, private readonly select: ForwardSelect, input: InputSelector | null, private readonly forwards: FieldForwards, readonly seq: number) {
+	constructor (key: string, private readonly select: ForwardSelect, input: InputSelector | null, private readonly forwards: FieldForwards, private readonly fields: ClassFields, readonly seq: number) {
 		super(key, input, `forward.${key}`);
+	}
+
+	/** Plain state fields other than this one: their setters, or their own picks changing, reach this through the class's `o_` slots. */
+	protected override ownable (host: FieldHost, key: string): boolean {
+		const fields = this.forwards.core.fieldsOf(host.constructor);
+		return key !== this.key && fields !== undefined && plainDeclarer(fields, key) !== undefined;
+	}
+
+	protected learned (): void {
+		this.forwards.refreshOwn(this.fields);
 	}
 
 	/** The live State this contributor picks for host, or undefined. */
@@ -145,7 +167,7 @@ export class ForwardEntry extends InputEntry {
 
 	dirtied (host: FieldHost, target: DirtyTarget): void {
 		this.forwards.markStale(host, this.key);
-		this.forwards.core.changed(host, target, this.key);
+		this.forwards.keyChanged(host, target, this.key);
 	}
 
 	get pulls (): FieldPulls {
@@ -207,6 +229,29 @@ export class FieldForwards {
 				}
 			}
 		}
+		this.writeOwnSlots(fields);
+	}
+
+	/** A forward input learned an own read: writes the `o_` slots of the class it was added to and every subclass. */
+	refreshOwn (fields: ClassFields): void {
+		this.writeOwnSlots(fields);
+		for (const child of fields.children) {
+			this.refreshOwn(child);
+		}
+	}
+
+	/** Each plain key's `o_` slot, which its setters check: the forwarded keys whose inputs select it as `$x`, or null. */
+	private writeOwnSlots (fields: ClassFields): void {
+		const readers = readersOf(fields.forwardChains);
+		fields.ownReaders = readers;
+		const prototype = fields.cls.prototype as Record<string, unknown>;
+		for (const each of fields.lineage()) {
+			for (const key of each.table.state) {
+				if (!each.table.forwards.includes(key)) {
+					prototype[`_$${each.table.name}$o_${key}`] = readers.get(key) ?? null;
+				}
+			}
+		}
 	}
 
 	/** The value `host[key]` reads: the picked state's, with null as undefined, or the field's own while nothing picks. */
@@ -243,9 +288,49 @@ export class FieldForwards {
 	}
 
 	markStale (host: FieldHost, key: string): void {
-		const record = recordOf(host)?.forwards?.get(key);
+		const owner = recordOf(host);
+		if (owner === null) {
+			return;
+		}
+		const record = owner.forwards?.get(key);
 		if (record !== undefined) {
 			record.stale = true;
+		}
+		owner.unpicked &= ~(this.core.fieldsOf(host.constructor)?.forwardChains.get(key)?.bit ?? 0);
+	}
+
+	/** `host[key]` changed: dirties its consumers, tells its `$x`, and has the forwards whose inputs select it as `$x` select again. */
+	keyChanged (host: FieldHost, target: DirtyTarget, key: string): void {
+		this.core.changed(host, target, key);
+		const readers = this.core.fieldsOf(host.constructor)?.ownReaders.get(key);
+		if (readers !== undefined) {
+			this.ownWrite(host, readers);
+		}
+	}
+
+	/**
+	 * A field that the inputs of the forwarded `keys` select as `$x` changed on host: each key that kept a pick, or none, selects again on
+	 * its next read, and its readers hear now. A key already stale has told its readers, which ends cycles of forwards reading each other.
+	 */
+	ownWrite (host: FieldHost, keys: readonly string[]): void {
+		const owner = recordOf(host);
+		if (owner === null) {
+			return;
+		}
+
+		const chains = this.core.fieldsOf(host.constructor)!.forwardChains;
+		for (let index = 0; index < keys.length; index++) {
+			const key = keys[index];
+			const chain = chains.get(key)!;
+			const record = owner.forwards?.get(key);
+			if (record !== undefined ? record.stale : owner.unpickedEpoch !== this.epoch || (owner.unpicked & chain.bit) === 0) {
+				continue;
+			}
+			if (record !== undefined) {
+				record.stale = true;
+			}
+			owner.unpicked &= ~chain.bit;
+			this.keyChanged(host, this.core.dirtyTarget(host, key), key);
 		}
 	}
 
@@ -259,7 +344,7 @@ export class FieldForwards {
 		if (typeof chosen !== "function" || reactive && typeof inputOrSelect !== "function") {
 			throw new TypeError(`forward.${key}: ${reactive ? "input and select" : "select"} must be functions.`);
 		}
-		const entry = new ForwardEntry(key, chosen as ForwardSelect, reactive ? inputOrSelect as InputSelector : null, this, this.serial++);
+		const entry = new ForwardEntry(key, chosen as ForwardSelect, reactive ? inputOrSelect as InputSelector : null, this, fields, this.serial++);
 
 		let entries = fields.forwards.get(key);
 		if (!entries) {
@@ -288,35 +373,80 @@ export class FieldForwards {
 
 	/** The live State `host[key]` reads and writes through, or undefined for its own slot. Keeps the host's link on it. */
 	private pickOf (host: FieldHost, key: string, chain: ForwardChain): State<unknown> | undefined {
-		const record = this.recordOf(host, key);
-		if (record.epoch === this.epoch && !record.stale && (record.state === undefined || !record.state.disposed)) {
-			return record.state;
+		const owner = recordOf(host);
+		const record = owner?.forwards?.get(key);
+		if (record !== undefined) {
+			if (record.epoch === this.epoch && !record.stale && (record.state === undefined || !record.state.disposed)) {
+				return record.state;
+			}
+		} else if (owner !== null && owner.unpickedEpoch === this.epoch && (owner.unpicked & chain.bit) !== 0) {
+			return undefined;
+		}
+		return this.select(host, hostRecord(host), key, chain, record);
+	}
+
+	/** Runs the chain for `host[key]` and keeps what it picked: a record while it picks a state, else the key's memo bit where it has one. */
+	private select (host: FieldHost, owner: HostRecord, key: string, chain: ForwardChain, known: ForwardRecord | undefined): State<unknown> | undefined {
+		// Trusted while picking, so a select that reads this field sees the last pick, or none, instead of recursing.
+		const memo = known === undefined && chain.bit !== 0;
+		let record = known;
+		if (memo) {
+			this.setUnpicked(owner, chain.bit);
+		} else {
+			record ??= this.addRecord(owner, key);
+			record.epoch = this.epoch;
+			record.stale = false;
 		}
 
-		// Trusted while picking, so a select that reads this field sees the last pick instead of recursing.
-		record.epoch = this.epoch;
-		record.stale = false;
 		let picked: State<unknown> | undefined;
 		try {
-			for (let index = 0; index < chain.length && picked === undefined; index++) {
-				picked = chain[index].pick(host);
+			const entries = chain.entries;
+			for (let index = 0; index < entries.length && picked === undefined; index++) {
+				picked = entries[index].pick(host);
 			}
 		} catch (error) {
-			record.stale = true;
+			if (record === undefined) {
+				owner.unpicked &= ~chain.bit;
+			} else {
+				record.stale = true;
+			}
 			throw error;
 		}
 
+		if (picked === undefined) {
+			if (record !== undefined) {
+				record.state = undefined;
+				this.syncLink(host, key, record, undefined);
+				if (chain.bit !== 0) {
+					owner.forwards!.delete(key);
+					this.setUnpicked(owner, chain.bit);
+				}
+			}
+			return undefined;
+		}
+
+		if (record === undefined) {
+			owner.unpicked &= ~chain.bit;
+			record = this.addRecord(owner, key);
+			record.epoch = this.epoch;
+			record.stale = false;
+		}
 		record.state = picked;
 		this.syncLink(host, key, record, picked);
 		return picked;
 	}
 
-	private recordOf (host: FieldHost, key: string): ForwardRecord {
-		const records = hostRecord(host).forwards ??= new Map();
-		let record = records.get(key);
-		if (record === undefined) {
-			records.set(key, record = new ForwardRecord());
+	private setUnpicked (owner: HostRecord, bit: number): void {
+		if (owner.unpickedEpoch !== this.epoch) {
+			owner.unpickedEpoch = this.epoch;
+			owner.unpicked = 0;
 		}
+		owner.unpicked |= bit;
+	}
+
+	private addRecord (owner: HostRecord, key: string): ForwardRecord {
+		const record = new ForwardRecord();
+		(owner.forwards ??= new Map()).set(key, record);
 		return record;
 	}
 
@@ -339,7 +469,7 @@ export class FieldForwards {
 
 	/** Links the host to the state it reads through. The host bounds the link; the state stays whoever made it's, never the host's. */
 	private attach (host: FieldHost & Owner, key: string, state: State<unknown>, record: ForwardRecord | null): FieldForward {
-		const link = new FieldForward(this.core, host, key, this.core.dirtyTarget(host, key), record);
+		const link = new FieldForward(this, host, key, this.core.dirtyTarget(host, key), record);
 		// A disposed host owns nothing: registering would run the link's cleanup at once, and its reads would relink forever.
 		if (host.disposed) {
 			return link;
@@ -378,22 +508,44 @@ export class FieldForwards {
 
 /** Each key's forward contributors across the lineage, in registration order. Most lineages have none, so they share one empty map. */
 function chainsOf (lineage: readonly ClassFields[]): ReadonlyMap<string, ForwardChain> {
-	let chains: Map<string, ForwardEntry[]> | null = null;
+	let entriesByKey: Map<string, ForwardEntry[]> | null = null;
 	for (const each of lineage) {
 		for (const [key, entries] of each.forwards) {
-			chains ??= new Map();
-			const chain = chains.get(key) ?? [];
-			chains.set(key, chain);
+			entriesByKey ??= new Map();
+			const chain = entriesByKey.get(key) ?? [];
+			entriesByKey.set(key, chain);
 			chain.push(...entries);
 		}
 	}
-	if (chains === null) {
+	if (entriesByKey === null) {
 		return EMPTY_CHAINS;
 	}
-	for (const chain of chains.values()) {
-		chain.sort((a, b) => a.seq - b.seq);
+	const chains = new Map<string, ForwardChain>();
+	for (const [key, entries] of entriesByKey) {
+		entries.sort((a, b) => a.seq - b.seq);
+		chains.set(key, new ForwardChain(entries, chains.size < MEMO_BITS ? 1 << chains.size : 0));
 	}
 	return chains;
+}
+
+const NO_READERS: ReadonlyMap<string, readonly string[]> = new Map();
+
+/** For each own field the chains' inputs select as `$x`, the forwarded keys reading it. Most classes have none, so they share one empty map. */
+function readersOf (chains: ReadonlyMap<string, ForwardChain>): ReadonlyMap<string, readonly string[]> {
+	let readers: Map<string, string[]> | null = null;
+	for (const [key, chain] of chains) {
+		for (const entry of chain.entries) {
+			for (const read of entry.ownReads) {
+				readers ??= new Map();
+				const keys = readers.get(read) ?? [];
+				readers.set(read, keys);
+				if (!keys.includes(key)) {
+					keys.push(key);
+				}
+			}
+		}
+	}
+	return readers ?? NO_READERS;
 }
 
 /** The class whose plain accessor `key` reads, or undefined for a derived, a forward-section key or a key no class declares. */

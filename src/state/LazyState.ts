@@ -1,5 +1,5 @@
 import { Fields, runtime } from "./Fields";
-import { hostRecord, recordOf } from "./field-host";
+import { hostRecord, recordOf, selection } from "./field-host";
 import { createStateGraph, flushGraph, isOwner, scheduleGraphFlush, State, type CleanupFunction, type Owner, type StateLink, type StateOptions } from "./State";
 import { reportUncaught } from "../utility/reportUncaught";
 
@@ -94,7 +94,7 @@ function toStateValue (value: unknown): unknown {
 }
 
 // Typed loosely so an accessor can replace `value`, which State declares as a property.
-const StateBase = State.extend() as unknown as new (owner: Owner, value: unknown, options: StateOptions<unknown>) => any;
+const StateBase = State.extend() as unknown as new (owner: Owner | null, value: unknown, options: StateOptions<unknown>, requiresOwner: boolean) => any;
 
 /** A host's `$x` states by key, kept in its {@link HostRecord}. */
 export type LazyFields = Map<string, LazyStateClass>;
@@ -105,8 +105,9 @@ class LazyStateClass extends StateBase {
 	/** Whether this has links, as counted in its host record's `live`. */
 	private linked = false;
 
-	constructor (readonly host: Host, readonly key: string, private readonly writable: boolean) {
-		super(host, toStateValue(host[key]), { equals: Fields.equals, graph } as StateOptions<unknown>);
+	/** A transient one has no owner and isn't kept in the host record: it only names the field to an input selecting it. */
+	constructor (readonly host: Host, readonly key: string, private readonly writable: boolean, transient: boolean) {
+		super(transient ? null : host, toStateValue(host[key]), { equals: Fields.equals, graph } as StateOptions<unknown>, !transient);
 	}
 
 	get value (): unknown {
@@ -226,7 +227,10 @@ class LazyStateClass extends StateBase {
 		if (this.host !== undefined) {
 			// Disposal drops the links without telling linksChanged.
 			this.setLinked(false);
-			recordOf(this.host)?.lazy?.delete(this.key);
+			const states = recordOf(this.host)?.lazy;
+			if (states?.get(this.key) === this) {
+				states.delete(this.key);
+			}
 		}
 	}
 }
@@ -241,9 +245,12 @@ function of<T> (host: object, key: string, writable: boolean): State<T> {
 	if (!isOwner(host)) {
 		throw new TypeError(`$${key}: the host must be an Owner.`);
 	}
+	if (selection.host === host) {
+		return new LazyStateClass(target, key, writable, true) as unknown as State<T>;
+	}
 
 	const states = hostRecord(host).lazy ??= new Map();
-	const state = new LazyStateClass(target, key, writable);
+	const state = new LazyStateClass(target, key, writable, false);
 	states.set(key, state);
 	return state as unknown as State<T>;
 }

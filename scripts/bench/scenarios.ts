@@ -31,6 +31,9 @@ const ENTITY_HOSTS = 3000;
 const ENTITY_MAGIC_DERIVED = 22;
 const PUSHLESS_HOLDERS = 1000;
 const PUSHLESS_SLOTS = 8;
+const RARE_HOSTS = 20_000;
+const RARE_KEYS = 8;
+const RARE_STRIDE = 1000;
 const CHURN_LINKS = 5000;
 const RESTORE_HOSTS = 2000;
 const RESTORE_AROUND = 8;
@@ -391,6 +394,8 @@ export const scenarios: Scenario[] = [
 			};
 		},
 	},
+	rarePickForwards("reactive input"),
+	rarePickForwards("own field input"),
 	pushlessForwards(),
 	entityLifecycle("unwatched"),
 	entityLifecycle("watched"),
@@ -1159,6 +1164,113 @@ function ownerInstanceof (): Scenario {
 					for (const instance of instances) (instance as Partial<KitsuiModule.Owner>).dispose?.();
 					created = [];
 					instances = [];
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
+
+type RarePickShape = "reactive input" | "own field input";
+
+/**
+ * Items forwarding every key through a slot only a few ever fill, as items forward to a doodad only a picked-up chest holds. A load
+ * reads every key of every item once, so `retained` is what each host keeps for forwards that pick nothing.
+ */
+function rarePickForwards (shape: RarePickShape): Scenario {
+	return {
+		name: `model forwards, rare picks (${shape})`,
+		description: `${RARE_HOSTS} items forwarding ${RARE_KEYS} keys through a slot 1 in ${RARE_STRIDE} fills, ${shape === "own field input" ? "selecting the item's own held field as input" : "watching a per-host slot forward as input"}`,
+		create (kitsui) {
+			const { Fields, Owner, State } = kitsui;
+			type Declaration = Parameters<typeof Fields.define>[2];
+			type Forwarder = (owner: KitsuiModule.Owner, inputOrSelect: unknown, select?: unknown) => void;
+			type RareHolds = Slots & { held: Slots | null; readonly $held: KitsuiModule.State<Slots | null>; dispose (): void };
+			type RareItem = KitsuiModule.Owner & Slots & {
+				holds: RareHolds | null;
+				heldDoodad: Slots | null;
+				readonly $holds: KitsuiModule.State<RareHolds | null>;
+				readonly $heldDoodad: KitsuiModule.State<Slots | null>;
+			};
+			const own = shape === "own field input";
+			const keys = Array.from({ length: RARE_KEYS }, (_, index) => `key${index}`);
+			const values = Object.fromEntries(keys.map(key => [key, 1]));
+			const Doodad = Fields.define(Owner, `BenchRareDoodad${own ? "O" : "I"}`, { state: values } as Declaration) as unknown as new () => Slots & { dispose (): void };
+			const Holds = Fields.define(Owner, `BenchRareHolds${own ? "O" : "I"}`, { state: { held: null } } as unknown as Declaration) as unknown as new () => RareHolds;
+			const Item = Fields.define(Owner, `BenchRareItem${own ? "O" : "I"}`, { state: { ...values, holds: null, heldDoodad: null } } as unknown as Declaration) as unknown as (new () => RareItem) & { forward: Record<string, Forwarder> };
+
+			const noHeld = State.Readonly<Slots | null>(null);
+			const slots = new WeakMap<RareItem, KitsuiModule.State.Readonly<Slots | null>>();
+			const slotOf = (item: RareItem): KitsuiModule.State.Readonly<Slots | null> => {
+				let slot = slots.get(item);
+				if (slot === undefined) {
+					slots.set(item, slot = item.$holds.forward(item, holds => holds === null ? noHeld : holds.$held));
+				}
+				return slot;
+			};
+			let mod: KitsuiModule.Owner | null = null;
+			let items: RareItem[] = [];
+			let holders: RareItem[] = [];
+			let doodads: (Slots & { dispose (): void })[] = [];
+			let sink = 0;
+			const link = (holder: RareItem, doodad: Slots | null): void => {
+				holder.holds!.held = doodad;
+				holder.heldDoodad = doodad;
+			};
+			return {
+				build () {
+					mod = Owner();
+					for (const key of keys) {
+						if (own) {
+							Item.forward[key](mod, (item: RareItem) => item.$heldDoodad, (_item: RareItem, held: Slots | null) => held === null ? undefined : held[`$${key}`]);
+						} else {
+							Item.forward[key](mod, slotOf, (_item: RareItem, held: Slots | null) => held === null ? undefined : held[`$${key}`]);
+						}
+					}
+					items = Array.from({ length: RARE_HOSTS }, () => new Item());
+					holders = items.filter((_, index) => index % RARE_STRIDE === 0);
+					doodads = holders.map(holder => {
+						holder.holds = new Holds();
+						const doodad = new Doodad();
+						link(holder, doodad);
+						return doodad;
+					});
+					for (const item of items) {
+						for (const key of keys) sink += item[key] as number;
+					}
+				},
+				steps: {
+					"read every key": () => {
+						for (let pass = 0; pass < 5; pass++) {
+							for (const item of items) {
+								for (const key of keys) sink += item[key] as number;
+							}
+						}
+					},
+					"isForwarded sweep": () => {
+						for (const item of items) {
+							for (const key of keys) sink += Fields.isForwarded(item, key) ? 1 : 0;
+						}
+					},
+					"unlink and relink holders": () => {
+						holders.forEach((holder, index) => {
+							link(holder, null);
+							sink += holder[keys[0]] as number;
+							link(holder, doodads[index]);
+							sink += holder[keys[0]] as number;
+						});
+					},
+				},
+				dispose () {
+					for (const item of items) {
+						item.holds?.dispose();
+						item.dispose();
+					}
+					for (const doodad of doodads) doodad.dispose();
+					items = holders = [];
+					doodads = [];
+					mod?.dispose();
+					mod = null;
 					if (sink < 0) console.log(sink);
 				},
 			};

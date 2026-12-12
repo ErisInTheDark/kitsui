@@ -1,55 +1,95 @@
 import { attachLink, CleanupLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
-import { hostRecord, recordOf } from "./field-host";
+import { hostRecord, recordOf, selection } from "./field-host";
 import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
 
 /** What a model field's owner is: a host with `$x` states and dirty words. */
 export type FieldHost = Record<string, unknown>;
 export type AnyState = State.Readonly<unknown>;
-/** Selects a host's input states: one state, or a tuple of them. */
-export type InputSelector = (host: unknown) => AnyState | readonly AnyState[];
-/** A watched input: a record that dirties its host when the state changes, or a `$x` of the host itself that its own setters already dirty through a mask edge. */
-export type Bound = InputRecord | AnyState;
-export type Binding = Bound | readonly Bound[];
+/** What an input selects for a host: one state, a tuple of them, or a record of them by name. */
+export type Selected = AnyState | readonly AnyState[] | Readonly<Record<string, AnyState>>;
+export type InputSelector = (host: unknown) => Selected;
+/**
+ * A watched input: a record that dirties its host when the state changes, or the key of a field of the host itself, whose own writes
+ * already reach the entry through its class.
+ */
+export type Bound = InputRecord | string;
+/** The bounds of a record input, in the order of the names it selected them by. */
+class NamedBinding {
+	constructor (readonly names: readonly string[], readonly bounds: readonly Bound[]) { }
+}
+export type Binding = Bound | readonly Bound[] | NamedBinding;
 /** The dirty word slots and masks a change ORs into a host's words: the derived and its own-class consumers. Refilled by rebuild. */
 export type DirtyTarget = (string | number)[];
 
-function stateOf (bound: Bound): AnyState {
-	return bound instanceof InputRecord ? bound.hub.state : bound;
+const NO_BOUNDS: readonly Bound[] = [];
+
+/** The selected states in order, or null for a selection that isn't a state, tuple or record. */
+function statesOf (selected: Selected): readonly AnyState[] | null {
+	if (Array.isArray(selected)) {
+		return selected as readonly AnyState[];
+	}
+	if (typeof selected !== "object" || selected === null) {
+		return null;
+	}
+	return isOwner(selected) ? [selected as AnyState] : Object.values(selected);
 }
 
-function boundValue (bound: Bound): unknown {
-	return stateOf(bound).value;
+function boundsOf (binding: Binding): readonly Bound[] {
+	return binding instanceof NamedBinding ? binding.bounds : Array.isArray(binding) ? binding as readonly Bound[] : [binding as Bound];
 }
 
-/** The values a binding watches, in order: a single input is a list of one. */
-function watchedValues (binding: Binding): unknown[] {
+/** A bound's value as a `$x` would give it: an own field's `undefined` is `null`. */
+function boundValue (host: FieldHost, bound: Bound): unknown {
+	if (typeof bound !== "string") {
+		return bound.hub.state.value;
+	}
+	const value = host[bound];
+	return value === undefined ? null : value;
+}
+
+function fieldOf (state: AnyState): { readonly host: object; readonly key: string } | null | undefined {
+	return (state as State<unknown>)._field;
+}
+
+function matches (host: FieldHost, bound: Bound, state: AnyState): boolean {
+	if (typeof bound !== "string") {
+		return bound.hub.state === state;
+	}
+	const field = fieldOf(state);
+	return field?.host === host && field.key === bound;
+}
+
+function sameStates (host: FieldHost, binding: Binding, selected: Selected): boolean {
+	if (binding instanceof NamedBinding) {
+		if (Array.isArray(selected) || isOwner(selected)) {
+			return false;
+		}
+		const { names, bounds } = binding;
+		let index = 0;
+		for (const name in selected) {
+			if (index >= names.length || names[index] !== name || !matches(host, bounds[index], (selected as Readonly<Record<string, AnyState>>)[name])) {
+				return false;
+			}
+			index++;
+		}
+		return index === names.length;
+	}
 	if (!Array.isArray(binding)) {
-		return [boundValue(binding as Bound)];
+		return !Array.isArray(selected) && isOwner(selected) && matches(host, binding as Bound, selected as AnyState);
 	}
 	const bounds = binding as readonly Bound[];
-	const values: unknown[] = new Array(bounds.length);
-	for (let index = 0; index < bounds.length; index++) {
-		values[index] = boundValue(bounds[index]);
-	}
-	return values;
-}
-
-function sameStates (binding: Binding, selected: AnyState | readonly AnyState[]): boolean {
-	if (!Array.isArray(selected)) {
-		return !Array.isArray(binding) && stateOf(binding as Bound) === selected;
-	}
-	if (!Array.isArray(binding) || binding.length !== selected.length) {
+	if (!Array.isArray(selected) || bounds.length !== selected.length) {
 		return false;
 	}
-	for (let index = 0; index < selected.length; index++) {
-		if (stateOf(binding[index]) !== selected[index]) {
+	for (let index = 0; index < bounds.length; index++) {
+		if (!matches(host, bounds[index], (selected as readonly AnyState[])[index])) {
 			return false;
 		}
 	}
 	return true;
 }
 
-/** A host's binding of each input entry, kept in its {@link HostRecord}. */
+/** A host's binding of each input entry that watches a state, kept in its {@link HostRecord}. Bindings of own fields alone aren't kept. */
 export type InputBindings = Map<InputEntry, Binding>;
 
 function bindingsOf (host: FieldHost): InputBindings | null {
@@ -59,10 +99,15 @@ function bindingsOf (host: FieldHost): InputBindings | null {
 /**
  * A model contributor's watch over the input states of each host: selects them again on every use, binds the ones that are new, and
  * dirties the host through `dirtied` when one changes. Compose and forward contributors share it.
+ *
+ * A `$x` of the host itself costs the host nothing: the entry learns its key once for the class, and the subclass makes the field's
+ * writes reach it there, so the host keeps no state, record or binding for it.
  */
 export abstract class InputEntry {
 	/** The one hub on each input state some host reads. A hub leaves once its last record does or its state is disposed. */
 	private readonly hubs = new Map<AnyState, InputHub>();
+	/** Keys of the host itself that inputs have selected as `$x`, learned on bind. */
+	readonly ownReads = new Set<string>();
 
 	constructor (readonly key: string, readonly input: InputSelector | null, protected readonly label: string) { }
 
@@ -75,64 +120,80 @@ export abstract class InputEntry {
 	/** The dirty target a watched change to this entry's key dirties on `host`. */
 	protected abstract targetOf (host: FieldHost & Owner): DirtyTarget;
 
-	/** The input's current value for host: one state's value, or a tuple of values. */
+	/** The input's current value for host: one state's value, a tuple of values, or a record of them by name. */
 	value (host: FieldHost): unknown {
 		const binding = this.bindingOf(host);
-		return Array.isArray(binding) ? watchedValues(binding) : boundValue(binding as Bound);
+		if (binding instanceof NamedBinding) {
+			const { names, bounds } = binding;
+			const values: Record<string, unknown> = {};
+			for (let index = 0; index < names.length; index++) {
+				values[names[index]] = boundValue(host, bounds[index]);
+			}
+			return values;
+		}
+		if (!Array.isArray(binding)) {
+			return boundValue(host, binding as Bound);
+		}
+		const bounds = binding as readonly Bound[];
+		const values: unknown[] = new Array(bounds.length);
+		for (let index = 0; index < bounds.length; index++) {
+			values[index] = boundValue(host, bounds[index]);
+		}
+		return values;
 	}
 
 	/** Selects again on every use, so an input reached through a replaced object follows it; unchanged states keep their links. */
 	private bindingOf (host: FieldHost): Binding {
-		const selected = this.input!(host);
+		const outer = selection.host;
+		selection.host = host;
+		let selected: Selected;
+		try {
+			selected = this.input!(host);
+		} finally {
+			selection.host = outer;
+		}
 		const previous = bindingsOf(host)?.get(this);
-		return previous !== undefined && sameStates(previous, selected) ? previous : this.bind(host, selected, previous);
+		return previous !== undefined && sameStates(host, previous, selected) ? previous : this.bind(host, selected, previous);
 	}
 
-	protected bind (host: FieldHost, selected: AnyState | readonly AnyState[], previous: Binding | undefined): Binding {
+	/** Binds the selected states, keeping the records of ones still selected and detaching the rest. Kept only while it watches a state. */
+	private bind (host: FieldHost, selected: Selected, previous: Binding | undefined): Binding {
 		if (!isOwner(host)) {
 			throw new TypeError(`${this.label}: a host with inputs must be an Owner.`);
 		}
 
-		const target = this.targetOf(host);
-		let binding: Binding;
-		if (previous === undefined) {
-			if (Array.isArray(selected)) {
-				const states = selected as readonly AnyState[];
-				const bounds: Bound[] = new Array(states.length);
-				for (let index = 0; index < states.length; index++) {
-					bounds[index] = this.bindOne(host, states[index], target);
-				}
-				binding = bounds;
-			} else {
-				binding = this.bindOne(host, selected as AnyState, target);
-			}
-		} else {
-			binding = this.rebind(host, selected, previous, target);
+		const states = statesOf(selected);
+		if (states === null) {
+			throw new TypeError(`${this.label}: an input must select states.`);
 		}
-
-		(hostRecord(host).inputs ??= new Map()).set(this, binding);
-		return binding;
-	}
-
-	/** Binds again, keeping the records of states still selected and detaching the rest. */
-	private rebind (host: FieldHost & Owner, selected: AnyState | readonly AnyState[], previous: Binding, target: DirtyTarget): Binding {
-		const old: readonly Bound[] = Array.isArray(previous) ? previous : [previous as Bound];
-		const kept: boolean[] = new Array(old.length).fill(false);
-		const states: readonly AnyState[] = Array.isArray(selected) ? selected as readonly AnyState[] : [selected as AnyState];
+		const learned = this.ownReads.size;
+		const old = previous === undefined ? NO_BOUNDS : boundsOf(previous);
+		const kept: boolean[] = old.length === 0 ? [] : new Array(old.length).fill(false);
 		const bounds: Bound[] = new Array(states.length);
+		let target: DirtyTarget | null = null;
+		let watching = false;
 		for (let index = 0; index < states.length; index++) {
 			const state = states[index];
 			let at = 0;
-			while (at < old.length && stateOf(old[at]) !== state) {
+			while (at < old.length && (kept[at] || !(old[at] instanceof InputRecord) || (old[at] as InputRecord).hub.state !== state)) {
 				at++;
 			}
-			const reused = at < old.length ? old[at] : undefined;
-			if (reused instanceof InputRecord) {
+			if (at < old.length) {
 				kept[at] = true;
-				bounds[index] = reused;
-			} else {
-				bounds[index] = reused === undefined ? this.bindOne(host, state, target) : this.own(host, state) ? state : this.record(host, state, target);
+				bounds[index] = old[at];
+				watching = true;
+				continue;
 			}
+			if (!isOwner(state) || !("value" in state)) {
+				throw new TypeError(`${this.label}: an input must select states.`);
+			}
+			const own = this.own(host, state);
+			if (own !== null) {
+				bounds[index] = own;
+				continue;
+			}
+			bounds[index] = this.record(host, this.watchable(host, state), target ??= this.targetOf(host));
+			watching = true;
 		}
 		for (let index = 0; index < old.length; index++) {
 			const bound = old[index];
@@ -140,15 +201,33 @@ export abstract class InputEntry {
 				bound.detach();
 			}
 		}
-		return Array.isArray(selected) ? bounds : bounds[0];
+
+		const binding: Binding = Array.isArray(selected) ? bounds : isOwner(selected) ? bounds[0] : new NamedBinding(Object.keys(selected), bounds);
+		if (watching) {
+			(hostRecord(host).inputs ??= new Map()).set(this, binding);
+		} else if (previous !== undefined) {
+			this.unbind(host);
+		}
+		if (this.ownReads.size !== learned) {
+			this.learned();
+		}
+		return binding;
 	}
 
-	/** Watches one newly selected state, unless it needs no watching. */
-	private bindOne (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): Bound {
-		if (!isOwner(state) || !("value" in state)) {
-			throw new TypeError(`${this.label}: an input must select states.`);
+	/** The key of a `$x` of the host whose writes reach this entry through its class, learning it on first sight, or null. */
+	private own (host: FieldHost, state: AnyState): string | null {
+		const field = fieldOf(state);
+		if (field?.host !== host || !this.ownable(host, field.key)) {
+			return null;
 		}
-		return this.own(host, state) ? state : this.record(host, state, target);
+		this.ownReads.add(field.key);
+		return field.key;
+	}
+
+	/** A `$x` of the host made transient while selecting must be the kept one to be watched: the host's writes reach only that. */
+	private watchable (host: FieldHost, state: AnyState): AnyState {
+		const field = fieldOf(state);
+		return field?.host === host ? host[`$${field.key}`] as AnyState : state;
 	}
 
 	/** Forgets `host`'s binding, so its next read selects and binds again. */
@@ -156,10 +235,13 @@ export abstract class InputEntry {
 		bindingsOf(host)?.delete(this);
 	}
 
-	/** Whether `state` is a `$x` of the host that its own setters already dirty this entry through, so it needs no record. */
-	protected own (_host: FieldHost, _state: AnyState): boolean {
-		return false;
+	/** Whether the host's own field `key` reaches this entry through its class when written, so selecting its `$x` needs no record. */
+	protected ownable (_host: FieldHost, _key: string): boolean {
+		return true;
 	}
+
+	/** `ownReads` grew: make writes to the new keys reach this entry for every host of the class. */
+	protected abstract learned (): void;
 
 	private record (host: FieldHost & Owner, state: AnyState, target: DirtyTarget): InputRecord {
 		let hub = this.hubs.get(state);
@@ -194,7 +276,7 @@ class InputHub extends StateLink<unknown> {
 	private running = false;
 
 	constructor (private readonly entry: InputEntry, readonly state: AnyState) {
-		super(true);
+		super();
 		if (!state.disposed) {
 			attachLink(state as State<unknown>, this);
 		}

@@ -1,7 +1,7 @@
 import { assertIdentifier, buildModel, type LayoutDerived } from "./field-accessors";
 import { type ForwardAdder, type ForwardChain, type ForwardEntry, FieldForwards } from "./field-forwards";
 import { HOST_SLOT, recordOf } from "./field-host";
-import { type AnyState, type Binding, type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
+import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
 import { FieldPulls, REACH_SLOT } from "./field-pulls";
 import { isOwner, State, type Owner, type StateLink } from "./State";
 
@@ -14,31 +14,15 @@ type InputMapper = (host: unknown, value: unknown, input?: unknown) => unknown;
 
 /** One composed mapper, and the input states it watches for each host that has computed with it. */
 class ComposeEntry extends InputEntry {
-	/** Keys of the host itself that inputs have selected as `$x`. Discovered on bind; rebuild turns them into mask edges. */
-	readonly ownReads = new Set<string>();
-
 	constructor (key: string, readonly mapper: InputMapper, input: InputSelector | null, private readonly fields: ClassFields) {
 		super(key, input, `compose.${key}`);
 	}
 
-	protected override bind (host: FieldHost, selected: AnyState | readonly AnyState[], previous: Binding | undefined): Binding {
-		const before = this.ownReads.size;
-		const binding = super.bind(host, selected, previous);
-		if (this.ownReads.size !== before) {
-			rebuild(this.fields);
-			// What can change unpushed may have moved, so hosts classify their pull links again.
-			bumpGeneration();
-		}
-		return binding;
-	}
-
-	protected override own (host: FieldHost, state: AnyState): boolean {
-		const field = (state as State<unknown>)._field;
-		if (field?.host !== host) {
-			return false;
-		}
-		this.ownReads.add(field.key);
-		return true;
+	/** Rebuild turns own reads into mask edges, so a write to one dirties the derived like a declared read. */
+	protected learned (): void {
+		rebuild(this.fields);
+		// What can change unpushed may have moved, so hosts classify their pull links again.
+		bumpGeneration();
 	}
 
 	protected override targetOf (host: FieldHost & Owner): DirtyTarget {
@@ -211,6 +195,8 @@ class ClassFields {
 	reach = new Map<string, ReadonlySet<string>>();
 	/** For each key, the forward contributors of the lineage in registration order. Refilled with the prototype's chain slots. */
 	forwardChains: ReadonlyMap<string, ForwardChain> = new Map();
+	/** For each own field forward inputs select as `$x`, the forwarded keys reading it. Refilled with the prototype's `o_` slots. */
+	ownReaders: ReadonlyMap<string, readonly string[]> = new Map();
 	compose: Record<string, unknown> | undefined;
 	forward: Record<string, ForwardAdder> | undefined;
 
@@ -715,6 +701,10 @@ export const runtime = {
 	forwardWrite (host: object, key: string, chain: unknown, value: unknown): boolean {
 		return forwards.write(host as FieldHost, key, chain as ForwardChain, value);
 	},
+	/** A plain state field whose `o_` slot is `keys` was written: those forwarded keys select again. */
+	ownWrite (host: object, keys: unknown): void {
+		forwards.ownWrite(host as FieldHost, keys as readonly string[]);
+	},
 	enter (): void {
 		if (pendingRebuild !== null) {
 			rebuildPending();
@@ -924,11 +914,12 @@ export namespace Fields {
 		 * Contributors run in registration order; the first whose `select` returns a live State wins, and `null`, `undefined` or a disposed
 		 * state pick nothing. With no pick, the field keeps its own value, which reads return again once the pick goes. A host's pick is
 		 * kept until its `input` states change, the host is released, the picked state is disposed, or contributors are added or removed;
-		 * `select` runs only then. Picks stay owned by whoever made them, and writing through a readonly one throws. Until the host is
-		 * released or disposed, its inputs and pick hold it. Lasts until the owner is disposed.
+		 * `select` runs only then. An input selecting the host's own plain state fields as `$x` costs the host nothing: a write to one
+		 * selects again, and a host that picks nothing keeps only a bit. Picks stay owned by whoever made them, and writing through a
+		 * readonly one throws. Until the host is released or disposed, its inputs and pick hold it. Lasts until the owner is disposed.
 		 *
 		 * ```ts
-		 * Item.forward.quality(mod, item => item.$heldDoodad, (item, doodad) => doodad?.$quality);
+		 * Item.forward.quality(mod, item => ({ held: item.$heldDoodad }), (item, { held }) => held?.$quality);
 		 * Item.forward.quality(mod, item => item.sharedQuality);
 		 * ```
 		 */
@@ -941,21 +932,23 @@ export namespace Fields {
 		readonly fresh: unknown;
 	}
 
-	/** What a compose input selects for a host: one state, or a tuple of them. */
-	export type Input = State.Readonly<unknown> | readonly State.Readonly<unknown>[];
+	/** What an input selects for a host: one state, a tuple of them, or a record of them by name. */
+	export type Input = State.Readonly<unknown> | readonly State.Readonly<unknown>[] | { readonly [name: string]: State.Readonly<unknown> };
 
-	/** The values a mapper receives for an input: the state's value, or a tuple of values. */
+	/** The values a mapper receives for an input: the state's value, or a tuple or record of values, as `State.Group` gives them. */
 	export type InputValue<INPUT extends Input> = INPUT extends State.Readonly<infer VALUE>
 		? VALUE
-		: { readonly [INDEX in keyof INPUT]: INPUT[INDEX] extends State.Readonly<infer VALUE> ? VALUE : never };
+		: { readonly [KEY in keyof INPUT]: INPUT[KEY] extends State.Readonly<infer VALUE> ? VALUE : never };
 
 	/**
 	 * Maps a derived value until the owner is disposed. The value stays cached between reads.
 	 *
 	 * With an input, `input(host)` runs on each compute and its states are watched for that host: a change dirties the derived
-	 * at once, so the next read is exact. Pass a tuple for several states; a `State.Group` or `map` of them also works.
+	 * at once, so the next read is exact. Pass a tuple, or a record of states by name, for several: the mapper gets their values the same
+	 * way, a record like `State.Group`'s value without a State per host.
 	 * A host with inputs must be an Owner; it owns its watching, so its release or disposal stops it, and until then the states it
-	 * watches hold it. A `$x` of the host itself is watched through its own setter, so it's exact too.
+	 * watches hold it. A `$x` of the host itself is watched through its own setter, so it's exact too, and costs the host nothing: asked
+	 * for while the input runs, it isn't kept.
 	 *
 	 * Mappers read host data through inputs or the derived body, never `host.x` directly: nothing watches that read, so its value goes
 	 * stale. `verify` catches it in development.
@@ -968,6 +961,7 @@ export namespace Fields {
 	 * const multiplier = State(mod, 1.5);
 	 * Item.compose.attack(mod, () => multiplier, (item, attack, scale) => Math.round(attack * scale));
 	 * Human.compose.defense(mod, human => human.$tactics, (human, defense, tactics) => defense + tactics);
+	 * Human.compose.defense(mod, human => ({ tactics: human.$tactics, armor: human.$armor }), (human, defense, { tactics, armor }) => defense + tactics + armor);
 	 * ```
 	 */
 	export interface Composer<HOST, VALUE> {
@@ -988,7 +982,7 @@ export namespace Fields {
 	 * input states are watched per host and `select` runs again when they change. The first contributor to pick a live State wins.
 	 * @example
 	 * ```
-	 * Item.forward.quality(mod, item => item.$heldDoodad, (item, doodad) => doodad?.$quality);
+	 * Item.forward.quality(mod, item => ({ held: item.$heldDoodad }), (item, { held }) => held?.$quality);
 	 * ```
 	 */
 	export interface Forwarder<HOST, VALUE> {

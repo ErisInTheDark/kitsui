@@ -19,9 +19,19 @@ export class HostRecord {
 	links: HostLinks | null = null;
 	/** `links` while any of them pulls, else `null`: the gate generated getters read on every derived read. */
 	pulls: HostLinks | null = null;
+	/** Forward records of the keys whose pick holds a state, or every read key past the class's memo bits. */
 	forwards: ForwardRecords | null = null;
+	/** The memo bits of forwarded keys found picking nothing at forward epoch `unpickedEpoch`: those cost no record. */
+	unpicked = 0;
+	unpickedEpoch = -1;
 	inputs: InputBindings | null = null;
 }
+
+/**
+ * The host whose input selector is running, or `null`. Its own `$x` asked for then only names a field to watch, which the input
+ * entry tracks through the class, so one not already made is made transient: not kept, not owned by the host.
+ */
+export const selection: { host: object | null } = { host: null };
 
 /** The host's record, or `null` while nothing has needed one. */
 export function recordOf (host: object): HostRecord | null {

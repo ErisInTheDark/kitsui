@@ -60,6 +60,11 @@ FieldsFixture.forward.label(fixtureMod, () => State<string | null>(fixtureMod, n
 FieldsFixture.forward.quality(fixtureMod, host => host.$attack);
 // @ts-expect-error forward covers state fields only.
 FieldsFixture.forward.attack;
+// A record input gives the mapper its values by name, as `State.Group` does.
+FieldsFixture.forward.quality(fixtureMod, host => ({ held: host.$held }), (_host, { held }) => held?.$quality);
+FieldsFixture.compose.attack(fixtureMod, host => ({ quality: host.$quality, label: fixtureInput }), (_host, value, { quality, label }) => value + quality + label.length);
+// @ts-expect-error a record input's values keep their types.
+FieldsFixture.compose.attack(fixtureMod, host => ({ label: host.$label }), (_host, value, { label }) => value + label.length);
 F.isForwarded(fixtureHost, "quality") satisfies boolean;
 F.verify(fixtureHost) satisfies readonly Fields.Mismatch[];
 F.lock(fixtureMod, State(fixtureMod, false));

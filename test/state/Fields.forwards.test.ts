@@ -1,6 +1,7 @@
 /* eslint-disable */
 import { afterEach, describe, expect, it } from "vitest";
 import { accessorMode, Fields } from "../../src/state/Fields";
+import { recordOf } from "../../src/state/field-host";
 import { LazyState } from "../../src/state/LazyState";
 import forwardExtension from "../../src/state/extensions/forwardExtension";
 import { Owner, State } from "../../src/state/State";
@@ -242,7 +243,8 @@ describe("Fields: class forwards, observers and dirty readers", () => {
 		holder.held = doodad;
 		expect(holder.quality).toBe(1);
 		const linksOn = (state: Slots) => state.immediateLinks?.filter((link: Slots | null) => link !== null && !link.isListener).length ?? 0;
-		expect([linksOn(holder.$held), linksOn(doodad.$quality)]).toEqual([1, 1]);
+		// Its own `$held` needs no link: writes to `held` reach the forward through the class.
+		expect([linksOn(holder.$held), linksOn(doodad.$quality)]).toEqual([0, 1]);
 
 		holder.release();
 		expect([linksOn(holder.$held), linksOn(doodad.$quality)]).toEqual([0, 0]);
@@ -968,6 +970,226 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 		} finally {
 			mod.dispose();
 		}
+	});
+});
+
+describe("Fields: own-field inputs", () => {
+	/** A holder whose quality forwards to its held doodad's through a record input of its own `$held`, counting selects. */
+	const ownHolder = () => {
+		const mod = Owner();
+		const Holder = makeHolder();
+		const selects = { count: 0 };
+		Holder.forward.quality(mod, (holder: Slots) => (selects.count++, { held: holder.$held }), (_holder: Slots, { held }: { held: Slots | null }) => held?.$quality);
+		return { Holder, mod, selects };
+	};
+
+	for (const closures of [false, true]) {
+		it(`a forward follows a write to the own field its input selects, and readers and $x hear (closure accessors ${closures})`, () => {
+			accessorMode.closures = closures;
+			try {
+				const { Holder, mod } = ownHolder();
+				const Doodad = makeDoodad();
+				const holder = new Holder();
+				const doodad = new Doodad();
+				doodad.quality = 5;
+				const owner = Owner();
+				const heard: number[] = [];
+				holder.quality = 2;
+				holder.$quality.subscribeImmediate(owner, (value: number) => heard.push(value));
+				expect(holder.score).toBe(20);
+
+				holder.held = doodad;
+				expect(heard).toEqual([5]);
+				expect(holder.quality).toBe(5);
+				expect(holder.score).toBe(50);
+				expect(F.isForwarded(holder, "quality")).toBe(true);
+				holder.quality = 6;
+				expect(doodad.quality).toBe(6);
+				doodad.quality = 7;
+				expect(holder.score).toBe(70);
+
+				holder.held = null;
+				expect(holder.quality).toBe(2);
+				expect(holder.score).toBe(20);
+				expect(F.isForwarded(holder, "quality")).toBe(false);
+				doodad.quality = 8;
+				expect(holder.score).toBe(20);
+				expect(heard).toEqual([5, 6, 7, 2]);
+				owner.dispose();
+				mod.dispose();
+			} finally {
+				accessorMode.closures = false;
+			}
+		});
+	}
+
+	it("a host that picks nothing keeps no state, binding or record for it, and selects again only after a write", () => {
+		const { Holder, mod, selects } = ownHolder();
+		const holder = new Holder();
+		holder.held = null;
+		expect(selects.count).toBe(0);
+
+		for (let read = 0; read < 3; read++) {
+			void holder.quality;
+			void F.isForwarded(holder, "quality");
+		}
+		expect(selects.count).toBe(1);
+		const record = recordOf(holder)!;
+		expect(record.lazy).toBeNull();
+		expect(record.inputs).toBeNull();
+		expect(record.forwards).toBeNull();
+
+		holder.shared = null;
+		void holder.quality;
+		expect(selects.count).toBe(1);
+		holder.held = null;
+		void holder.quality;
+		expect(selects.count).toBe(1);
+		holder.held = new (makeDoodad())();
+		holder.held = null;
+		void holder.quality;
+		expect(selects.count).toBe(2);
+		mod.dispose();
+	});
+
+	it("a `$x` the host already made stays itself and keeps working", () => {
+		const { Holder, mod } = ownHolder();
+		const Doodad = makeDoodad();
+		const holder = new Holder();
+		const held = holder.$held;
+		const owner = Owner();
+		const heard: unknown[] = [];
+		held.subscribeImmediate(owner, (value: unknown) => heard.push(value));
+
+		void holder.quality;
+		const doodad = new Doodad();
+		holder.held = doodad;
+		expect(holder.$held).toBe(held);
+		expect(holder.quality).toBe(1);
+		expect(heard).toEqual([doodad]);
+		owner.dispose();
+		mod.dispose();
+	});
+
+	it("a forward selecting another forwarded field as `$x` follows that field's pick", () => {
+		const mod = Owner();
+		const Doodad = makeDoodad();
+		const Holder = makeHolder();
+		const first = new Doodad();
+		first.quality = 3;
+		const second = new Doodad();
+		second.quality = 4;
+		const source = State<Slots | null>(mod, first);
+		Holder.forward.held(mod, () => source);
+		Holder.forward.quality(mod, (holder: Slots) => ({ held: holder.$held }), (_holder: Slots, { held }: { held: Slots | null }) => held?.$quality);
+		const holder = new Holder();
+		expect(holder.quality).toBe(3);
+		expect(holder.score).toBe(30);
+
+		source.set(second);
+		expect(holder.quality).toBe(4);
+		expect(holder.score).toBe(40);
+		source.set(null);
+		expect(holder.quality).toBe(0);
+		mod.dispose();
+	});
+
+	it("a forward selecting a derived of the host as `$x` stays exact through a kept watch", () => {
+		const mod = Owner();
+		const Doodad = makeDoodad();
+		const Holder = makeHolder();
+		const doodad = new Doodad();
+		const picked = State<Slots | null>(mod, doodad);
+		Holder.forward.held(mod, (holder: Slots) => ({ score: holder.$score }), (_holder: Slots, { score }: { score: number }) => score > 50 ? picked : undefined);
+		const holder = new Holder();
+		holder.quality = 2;
+		expect(holder.held).toBeNull();
+
+		holder.quality = 6;
+		expect(holder.held).toBe(doodad);
+		holder.quality = 1;
+		expect(holder.held).toBeNull();
+		mod.dispose();
+	});
+
+	it("forwards selecting each other's fields as `$x` settle on a write", () => {
+		const mod = Owner();
+		const Holder = makeHolder();
+		Holder.forward.held(mod, (holder: Slots) => ({ shared: holder.$shared }), () => undefined);
+		Holder.forward.shared(mod, (holder: Slots) => ({ held: holder.$held }), () => undefined);
+		const holder = new Holder();
+		void holder.held;
+		void holder.shared;
+
+		const doodad = new (makeDoodad())();
+		holder.held = doodad;
+		holder.shared = doodad;
+		expect(holder.held).toBe(doodad);
+		expect(holder.shared).toBe(doodad);
+		mod.dispose();
+	});
+
+	it("writes stop selecting again once the contributor is removed", () => {
+		const { Holder, mod, selects } = ownHolder();
+		const holder = new Holder();
+		void holder.quality;
+		mod.dispose();
+
+		holder.held = new (makeDoodad())();
+		void holder.quality;
+		expect(selects.count).toBe(1);
+		expect(holder.quality).toBe(0);
+	});
+
+	it("a compose input of the host's own fields alone keeps no binding, and named values reach the mapper", () => {
+		const mod = Owner();
+		const Doodad = makeDoodad();
+		const Holder = makeHolder();
+		type Selected = { quality: number; held: Slots | null; heldQuality?: number };
+		Holder.compose.score(mod, (holder: Slots) => holder.held === null
+			? { quality: holder.$quality, held: holder.$held }
+			: { quality: holder.$quality, held: holder.$held, heldQuality: holder.held.$quality }, (_holder: Slots, score: number, { quality, heldQuality }: Selected) => score + quality + (heldQuality ?? 0));
+		const holder = new Holder();
+		holder.quality = 2;
+		// The first compute learns the input's own `$quality`, which rebuilds the class and leaves that value uncached.
+		expect(holder.score).toBe(22);
+		expect(holder.score).toBe(22);
+		expect(recordOf(holder)?.inputs ?? null).toBeNull();
+		expect(recordOf(holder)?.lazy ?? null).toBeNull();
+
+		const doodad = new Doodad();
+		doodad.quality = 5;
+		holder.held = doodad;
+		expect(holder.score).toBe(27);
+		expect(recordOf(holder)!.inputs!.size).toBe(1);
+		doodad.quality = 7;
+		expect(holder.score).toBe(29);
+		holder.held = null;
+		expect(holder.score).toBe(22);
+		expect(recordOf(holder)!.inputs!.size).toBe(0);
+		mod.dispose();
+	});
+
+	it("every key of a class with more forwarded keys than memo bits picks and unpicks the same", () => {
+		const mod = Owner();
+		const keys = Array.from({ length: 34 }, (_, index) => `k${index}`);
+		const Source = F.define(Owner, `OwnSource${serial++}`, { state: Object.fromEntries(keys.map(key => [key, 1])) }) as any;
+		const Wide = F.define(Owner, `OwnWide${serial++}`, { state: { source: null as Slots | null, ...Object.fromEntries(keys.map(key => [key, 0])) } }) as any;
+		for (const key of keys) {
+			Wide.forward[key](mod, (host: Slots) => ({ source: host.$source }), (_host: Slots, { source }: { source: Slots | null }) => source?.[`$${key}`]);
+		}
+		const host = new Wide();
+		const source = new Source();
+		expect(keys.map(key => host[key])).toEqual(keys.map(() => 0));
+
+		host.source = source;
+		expect(keys.map(key => host[key])).toEqual(keys.map(() => 1));
+		expect(keys.every(key => F.isForwarded(host, key))).toBe(true);
+
+		host.source = null;
+		expect(keys.map(key => host[key])).toEqual(keys.map(() => 0));
+		expect(keys.some(key => F.isForwarded(host, key))).toBe(false);
+		mod.dispose();
 	});
 });
 
