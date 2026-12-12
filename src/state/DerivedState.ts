@@ -14,7 +14,7 @@ const StateBase = State.extend() as unknown as new (owner: Owner | null, value: 
 /** Hears one input, as an immediate link. */
 class InputLink extends StateLink<unknown> {
 	constructor (private readonly target: DerivedState, private readonly input: AnyState, private readonly isLazy: boolean) {
-		super(true);
+		super();
 	}
 
 	get lazy (): boolean {
@@ -40,7 +40,8 @@ class InputLink extends StateLink<unknown> {
  */
 export abstract class DerivedState extends StateBase {
 	protected linking: Linking = "none";
-	private inputLinks = new Map<AnyState, InputLink>();
+	/** Made by the first link: most derived states are only read, and never link their inputs. */
+	private inputLinks: Map<AnyState, InputLink> | null = null;
 	private passing = false;
 	private classifying = false;
 
@@ -102,10 +103,13 @@ export abstract class DerivedState extends StateBase {
 		}
 
 		this.linking = linking;
-		for (const link of this.inputLinks.values()) {
-			link.unsubscribe();
+		const old = this.inputLinks;
+		this.inputLinks = null;
+		if (old !== null) {
+			for (const link of old.values()) {
+				link.unsubscribe();
+			}
 		}
-		this.inputLinks = new Map();
 		this.relinkInputs();
 	}
 
@@ -127,16 +131,18 @@ export abstract class DerivedState extends StateBase {
 				continue;
 			}
 
-			let link = old.get(input);
+			let link = old?.get(input);
 			if (link === undefined) {
 				link = new InputLink(this, input, this.linking === "lazy");
 				input._link(this as unknown as Owner, link);
 			}
 			links.set(input, link);
 		}
-		for (const [input, link] of old) {
-			if (!links.has(input)) {
-				link.unsubscribe();
+		if (old !== null) {
+			for (const [input, link] of old) {
+				if (!links.has(input)) {
+					link.unsubscribe();
+				}
 			}
 		}
 		this.inputLinks = links;

@@ -216,10 +216,6 @@ describe("State.forward", () => {
 		class LazyReader extends StateLink<unknown> {
 			tells = 0;
 
-			constructor () {
-				super(true);
-			}
-
 			get lazy (): boolean {
 				return true;
 			}

@@ -27,6 +27,7 @@
 ## ⚡ PERFORMANCE
 
 - `pnpm agents:bench` measures heavy realistic scenarios in happy-dom; `--save <name>`, `--compare <name>`, `--source <old src/index.ts>` for before/after. Compare kitsui scenarios against the raw-DOM control; happy-dom inflates DOM costs.
+- `pnpm agents:bench:sizes` prints retained bytes per State, link, derived and model host shape; `--save`/`--compare <name>`. Check it when changing their fields.
 - Hot paths avoid per-instance closures, eager collections, and `State.Readonly` wrappers for static values. Owner cleanups and State subscriptions are link objects (`CleanupLink`, `StateLink`).
 
 ## 🌿 ARC VIEW

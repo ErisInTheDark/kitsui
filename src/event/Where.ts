@@ -265,7 +265,7 @@ export class HostSelection {
 /** Follows one key's shared state for every host with that key, telling them through the selection's version. */
 class KeyLink extends StateLink<boolean> {
 	constructor (private readonly selection: WhereSelection, readonly state: State<boolean>) {
-		super(true);
+		super();
 	}
 
 	notify (): void {
@@ -287,7 +287,7 @@ class FollowLink extends StateLink<unknown> {
 	count = 1;
 
 	constructor (private readonly wheres: HostWheres, readonly state: State<unknown>) {
-		super(true);
+		super();
 	}
 
 	notify (): void {

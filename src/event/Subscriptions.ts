@@ -72,7 +72,7 @@ function handlerOf (value: unknown): StoredHandler | null {
 /** Follows a handler state for one subscription. */
 class HandlerSource extends StateLink<unknown> {
 	constructor (private readonly subscription: Subscription) {
-		super(true);
+		super();
 	}
 
 	notify (value: unknown): void {

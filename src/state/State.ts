@@ -116,6 +116,7 @@ export type ExtendableStateClass = MutableStateConstructor & StateStaticExtensio
 /** Queued links of states that share one batching scope, waiting for the next flush. */
 /** @internal */
 export interface StateGraph {
+	/** Queued (`subscribe`) links only. */
 	pending: StateLink<unknown>[];
 	scheduled: boolean;
 	/** Runs first in every flush, before deliveries are snapshotted, for states that commit lazily, like a model's `$x`. */
@@ -173,7 +174,7 @@ export function flushGraph (graph: StateGraph): void {
 		reportUncaught(error);
 	}
 
-	const links = graph.pending;
+	const links = graph.pending as QueuedLink<unknown>[];
 	if (links.length === 0) {
 		return;
 	}
@@ -306,7 +307,7 @@ export function linkCleanup (owner: OwnerClass, link: CleanupLink): void {
 		unlinkCleanup(previousOwner, link);
 	}
 
-	if (owner["disposedValue"]) {
+	if ((owner["ownerFlags"] & DISPOSED) !== 0) {
 		link.runCleanup();
 		return;
 	}
@@ -350,9 +351,18 @@ function initOwner (owner: OwnerClass): void {
 	owner["abortController"] = null;
 	owner["cleanupHead"] = null;
 	owner["cleanupTail"] = null;
-	owner["disposingValue"] = false;
-	owner["disposedValue"] = false;
+	owner["ownerFlags"] = 0;
 }
+
+/** The booleans of an owner, and of a state on top, packed into one `ownerFlags` word so every owner and state carries one slot for them. */
+const DISPOSED = 1;
+const DISPOSING = 2;
+const IMPLICIT_OWNER = 4;
+const IMMUTABLE = 8;
+const REQUIRES_EXPLICIT_OWNER = 16;
+/** A notification in progress iterates `immediateLinks`; attaching then copies the array instead of growing it. */
+const LINKS_SHARED = 32;
+const NOTIFYING = 64;
 
 /**
  * Implements the shared disposal lifecycle for owner-aware resources.
@@ -362,8 +372,7 @@ abstract class OwnerClass {
 	declare private abortController: AbortController | null;
 	declare private cleanupHead: CleanupLink | null;
 	declare private cleanupTail: CleanupLink | null;
-	declare private disposingValue: boolean;
-	declare private disposedValue: boolean;
+	declare private ownerFlags: number;
 
 	/** @hidden */
 	constructor () {
@@ -375,7 +384,7 @@ abstract class OwnerClass {
 	 * @readonly
 	 */
 	get disposed (): boolean {
-		return this.disposedValue;
+		return (this.ownerFlags & DISPOSED) !== 0;
 	}
 
 	/**
@@ -384,7 +393,7 @@ abstract class OwnerClass {
 	 * @readonly
 	 */
 	get disposing (): boolean {
-		return this.disposingValue;
+		return (this.ownerFlags & DISPOSING) !== 0;
 	}
 
 	/**
@@ -396,7 +405,7 @@ abstract class OwnerClass {
 		if (this.abortController === null) {
 			this.abortController = new AbortController();
 
-			if (this.disposedValue) {
+			if ((this.ownerFlags & DISPOSED) !== 0) {
 				this.abortController.abort();
 			}
 		}
@@ -411,12 +420,11 @@ abstract class OwnerClass {
 	 * A throwing cleanup or disposal hook is reported as uncaught and the rest still run, so disposing never throws.
 	 */
 	dispose (): void {
-		if (this.disposedValue) {
+		if ((this.ownerFlags & DISPOSED) !== 0) {
 			return;
 		}
 
-		this.disposedValue = true;
-		this.disposingValue = true;
+		this.ownerFlags |= DISPOSED | DISPOSING;
 
 		try {
 			try {
@@ -460,7 +468,7 @@ abstract class OwnerClass {
 			}
 		}
 		finally {
-			this.disposingValue = false;
+			this.ownerFlags &= ~DISPOSING;
 		}
 	}
 
@@ -475,7 +483,7 @@ abstract class OwnerClass {
 	 * A subclass whose lifetime supports reuse can widen it to public.
 	 */
 	protected release (): void {
-		if (this.disposedValue) {
+		if ((this.ownerFlags & DISPOSED) !== 0) {
 			return;
 		}
 
@@ -535,7 +543,7 @@ abstract class OwnerClass {
 			const cleanupFunction = ownerOrCleanupFunction instanceof OwnerClass
 				? maybeCleanupFunction as CleanupFunction
 				: ownerOrCleanupFunction;
-			if (this.disposedValue) {
+			if ((this.ownerFlags & DISPOSED) !== 0) {
 				cleanupFunction();
 				return noop;
 			}
@@ -551,7 +559,7 @@ abstract class OwnerClass {
 		}
 
 		const cleanupFunction = maybeCleanupFunction as CleanupFunction;
-		if (this.disposedValue) {
+		if ((this.ownerFlags & DISPOSED) !== 0) {
 			cleanupFunction();
 			return noop;
 		}
@@ -593,7 +601,7 @@ abstract class OwnerClass {
  * so a cleanup releasing another link mid-release can't touch the owner's new list. Re-registering elsewhere also takes a link off the release.
  */
 const releasingOwner = new (class extends OwnerClass { })();
-releasingOwner["disposedValue"] = true;
+releasingOwner["ownerFlags"] = DISPOSED;
 
 /**
  * A disposable lifetime for a living scope and its owner-aware resources.
@@ -666,14 +674,10 @@ export abstract class StateLink<T> extends CleanupLink {
 	source: StateClass<T> | null = null;
 	/** Where this sits in its source's link array, so detaching clears the slot instead of searching. */
 	slot = -1;
-	queued = false;
-	forcePendingEmit = false;
-	pendingOriginalValue: T | undefined = undefined;
-	pendingFinalValue: T | undefined = undefined;
-	equals: StateEqualityFunction<T> = Object.is;
 
-	constructor (readonly immediate: boolean) {
-		super();
+	/** Whether this hears every change during the write, rather than once per flush with the first and last value. Only `subscribe` queues. */
+	get immediate (): boolean {
+		return true;
 	}
 
 	/** Receives a change from the source state. */
@@ -718,8 +722,8 @@ export abstract class StateLink<T> extends CleanupLink {
 }
 
 class ListenerLink<T> extends StateLink<T> {
-	constructor (immediate: boolean, private readonly listener: StateListener<T>) {
-		super(immediate);
+	constructor (private readonly listener: StateListener<T>) {
+		super();
 	}
 
 	notify (value: T, previousValue: T): void {
@@ -728,6 +732,19 @@ class ListenerLink<T> extends StateLink<T> {
 
 	get isListener (): boolean {
 		return true;
+	}
+}
+
+/** A `subscribe` listener: its source's graph delivers the first and last value of each flush, so only it carries what's pending. */
+class QueuedLink<T> extends ListenerLink<T> {
+	queued = false;
+	forcePendingEmit = false;
+	pendingOriginalValue: T | undefined = undefined;
+	pendingFinalValue: T | undefined = undefined;
+	equals: StateEqualityFunction<T> = Object.is;
+
+	get immediate (): boolean {
+		return false;
 	}
 }
 
@@ -747,15 +764,15 @@ export function attachLink<T> (state: StateClass<T>, link: StateLink<T>): void {
 			state["immediateLinks"] = [link];
 		} else {
 			link.slot = links.length;
-			if (state["immediateLinksShared"]) {
+			if ((state["ownerFlags"] & LINKS_SHARED) !== 0) {
 				state["immediateLinks"] = [...links, link];
-				state["immediateLinksShared"] = false;
+				state["ownerFlags"] &= ~LINKS_SHARED;
 			} else {
 				links.push(link);
 			}
 		}
 	} else {
-		link.equals = state["equalityFunction"];
+		(link as QueuedLink<T>).equals = state["equalityFunction"];
 		const links = state["queuedLinks"];
 		if (links === null) {
 			link.slot = 0;
@@ -807,7 +824,7 @@ function detachLink<T> (state: StateClass<T>, link: StateLink<T>): void {
 				state["immediateHoles"] = holes;
 			} else {
 				state["immediateHoles"] = 0;
-				state["immediateLinksShared"] = false;
+				state["ownerFlags"] &= ~LINKS_SHARED;
 			}
 		}
 	} else {
@@ -827,9 +844,6 @@ function detachLink<T> (state: StateClass<T>, link: StateLink<T>): void {
 class StateClass<T> extends OwnerClass {
 	private owner: Owner | null;
 	private ownerLink: DisposeLink | null = null;
-	private isImplicitOwner = false;
-	private mutable = true;
-	private requiresExplicitOwner = false;
 	private implicitOwnerDependents: Set<StateClass<unknown>> | null = null;
 	private currentValue: T;
 	// Members that accept T are typed `any` so State<T> stays covariant (a State<string> is usable as a State<string | null>).
@@ -837,14 +851,11 @@ class StateClass<T> extends OwnerClass {
 	private readonly fixFunction: StateFixFunction<any>;
 	private graph: StateGraph | null;
 	private immediateLinks: LinkSlots | null = null;
-	/** True while a notification in progress iterates `immediateLinks`; attaching then copies the array instead of growing it. */
-	private immediateLinksShared = false;
 	private immediateHoles = 0;
 	/** Immediate links that aren't lazy readers, so `linksChanged` can tell eager from lazy linking without a scan. */
 	private eagerLinks = 0;
 	private queuedLinks: LinkSlots | null = null;
 	private queuedHoles = 0;
-	private notifying = false;
 	private pendingNotifications: StateNotification<any>[] | null = null;
 	/** Counts commits, forced ones included, so readers can tell an in-place `update()` from no change. */
 	private changes = 0;
@@ -885,7 +896,7 @@ class StateClass<T> extends OwnerClass {
 	 * Whether the public state reference can be safely treated as mutable.
 	 */
 	isMutable (): this is State<T> {
-		return this.mutable;
+		return (this["ownerFlags"] & IMMUTABLE) === 0;
 	}
 
 	/**
@@ -927,9 +938,9 @@ class StateClass<T> extends OwnerClass {
 		this.changes++;
 		const immediateLinks = this.immediateLinks;
 
-		if (this.notifying) {
+		if ((this["ownerFlags"] & NOTIFYING) !== 0) {
 			if (immediateLinks !== null) {
-				this.immediateLinksShared = true;
+				this["ownerFlags"] |= LINKS_SHARED;
 			}
 			(this.pendingNotifications ??= []).push({ force, immediateLinks, previousValue, value: nextValue });
 			return this.currentValue;
@@ -939,10 +950,7 @@ class StateClass<T> extends OwnerClass {
 			return this.currentValue;
 		}
 
-		this.notifying = true;
-		if (immediateLinks !== null) {
-			this.immediateLinksShared = true;
-		}
+		this["ownerFlags"] |= immediateLinks !== null ? NOTIFYING | LINKS_SHARED : NOTIFYING;
 
 		try {
 			this.deliver(immediateLinks, force, previousValue, nextValue);
@@ -956,9 +964,8 @@ class StateClass<T> extends OwnerClass {
 				notifications = this.pendingNotifications;
 			}
 		} finally {
-			this.notifying = false;
+			this["ownerFlags"] &= ~(NOTIFYING | LINKS_SHARED);
 			this.pendingNotifications = null;
-			this.immediateLinksShared = false;
 		}
 
 		return this.currentValue;
@@ -990,10 +997,11 @@ class StateClass<T> extends OwnerClass {
 		}
 
 		const graph = this.getGraph();
-		for (const link of queuedLinks) {
-			if (link === null) {
+		for (const slot of queuedLinks) {
+			if (slot === null) {
 				continue;
 			}
+			const link = slot as QueuedLink<T>;
 			if (!link.queued) {
 				link.queued = true;
 				link.forcePendingEmit = force;
@@ -1099,7 +1107,7 @@ class StateClass<T> extends OwnerClass {
 			return noop;
 		}
 
-		const link = new ListenerLink(true, listener);
+		const link = new ListenerLink(listener);
 		attachLink(this, link);
 		return () => link.unsubscribe();
 	}
@@ -1117,7 +1125,7 @@ class StateClass<T> extends OwnerClass {
 			return noop;
 		}
 
-		const link = new ListenerLink(false, listener);
+		const link = new QueuedLink(listener);
 		attachLink(this, link);
 		return () => link.unsubscribe();
 	}
@@ -1131,7 +1139,7 @@ class StateClass<T> extends OwnerClass {
 	 * @returns Function to unsubscribe (also triggered automatically when owner is disposed).
 	 */
 	subscribeImmediate (owner: Owner, listener: StateListener<T>): CleanupFunction {
-		const link = new ListenerLink(true, listener);
+		const link = new ListenerLink(listener);
 		this._link(owner, link);
 		return () => link.unsubscribe();
 	}
@@ -1145,7 +1153,7 @@ class StateClass<T> extends OwnerClass {
 	 * @returns Function to unsubscribe (also triggered automatically when owner is disposed).
 	 */
 	subscribe (owner: Owner, listener: StateListener<T>): CleanupFunction {
-		const link = new ListenerLink(false, listener);
+		const link = new QueuedLink(listener);
 		this._link(owner, link);
 		return () => link.unsubscribe();
 	}
@@ -1166,13 +1174,14 @@ class StateClass<T> extends OwnerClass {
 	_registerImplicitOwnerDependent (dependent: State.Readonly<unknown>): CleanupFunction {
 		const dependentState = dependent as StateClass<unknown>;
 
-		if (this.disposed || dependentState.disposed) {
+		// An explicitly owned state never takes an implicit owner, so it never has one to pass on.
+		if (this.disposed || dependentState.disposed || !this.canTakeImplicitOwner()) {
 			return noop;
 		}
 
 		(this.implicitOwnerDependents ??= new Set()).add(dependentState);
 
-		if (this.isImplicitOwner && this.owner !== null) {
+		if ((this["ownerFlags"] & IMPLICIT_OWNER) !== 0 && this.owner !== null) {
 			dependentState.setImplicitOwnerCandidate(this.owner);
 		}
 
@@ -1239,36 +1248,29 @@ class StateClass<T> extends OwnerClass {
 		scheduleOrphanCheck(this as StateClass<unknown>, StateClass.checkOrphan);
 	}
 
+	/** Whether a subscriber's owner can still become, or replace, this state's owner. Once false, it stays false. */
+	private canTakeImplicitOwner (): boolean {
+		const flags = this["ownerFlags"];
+		return (flags & REQUIRES_EXPLICIT_OWNER) === 0 && (this.owner === null || (flags & IMPLICIT_OWNER) !== 0);
+	}
+
 	private setImplicitOwnerCandidate (candidate: Owner): void {
-		if (candidate instanceof StateClass) {
+		if (candidate instanceof StateClass || !this.canTakeImplicitOwner() || this.owner === candidate) {
 			return;
 		}
 
-		if (this.requiresExplicitOwner) {
-			return;
-		}
-
-		if (this.owner !== null && !this.isImplicitOwner) {
-			return;
-		}
-
-		if (this.owner === candidate) {
-			return;
-		}
-
-		if (this.isImplicitOwner) {
+		if ((this["ownerFlags"] & IMPLICIT_OWNER) !== 0) {
 			this.ownerLink?.releaseCleanup();
 			this.ownerLink = null;
 			this.owner = null;
-			this.isImplicitOwner = false;
-			this.requiresExplicitOwner = true;
+			this["ownerFlags"] = (this["ownerFlags"] & ~IMPLICIT_OWNER) | REQUIRES_EXPLICIT_OWNER;
 			this.refreshOrphanCheck();
 			this.notifyImplicitOwnerDependents(candidate);
 			return;
 		}
 
 		this.owner = candidate;
-		this.isImplicitOwner = true;
+		this["ownerFlags"] |= IMPLICIT_OWNER;
 		this.ownerLink = new DisposeLink(this);
 		linkCleanup(candidate, this.ownerLink);
 		cancelNextTickCheck(this);
@@ -1300,8 +1302,7 @@ interface StateClass<T> extends State.Readonly<T>, StateExtensions<T> { }
 class ReadonlyStateClass<T> extends StateClass<T> {
 	constructor (value: T) {
 		super(null, value, {}, false);
-		this["mutable"] = false;
-		this["requiresExplicitOwner"] = true;
+		this["ownerFlags"] |= IMMUTABLE | REQUIRES_EXPLICIT_OWNER;
 	}
 
 	override set (nextValue: T): T {
