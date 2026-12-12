@@ -1,0 +1,3225 @@
+declare module "@inthedark/kitsui" {
+export type AriaRole = "alert" | "alertdialog" | "application" | "article" | "banner" | "blockquote" | "button" | "caption" | "cell" | "checkbox" | "code" | "columnheader" | "combobox" | "complementary" | "contentinfo" | "definition" | "deletion" | "dialog" | "directory" | "document" | "emphasis" | "feed" | "figure" | "form" | "generic" | "grid" | "gridcell" | "group" | "heading" | "img" | "insertion" | "link" | "list" | "listbox" | "listitem" | "log" | "main" | "marquee" | "math" | "menu" | "menubar" | "menuitem" | "menuitemcheckbox" | "menuitemradio" | "meter" | "navigation" | "none" | "note" | "option" | "paragraph" | "presentation" | "progressbar" | "radio" | "radiogroup" | "region" | "row" | "rowgroup" | "rowheader" | "scrollbar" | "search" | "searchbox" | "separator" | "slider" | "spinbutton" | "status" | "strong" | "subscript" | "superscript" | "switch" | "tab" | "table" | "tablist" | "tabpanel" | "term" | "textbox" | "time" | "timer" | "toolbar" | "tooltip" | "tree" | "treegrid" | "treeitem";
+
+export type AriaText = string | null | undefined;
+
+export type AriaTextInput = AriaText | State.Readonly<string | null>;
+
+export type AriaRoleInput = AriaRole | null | undefined | State.Readonly<AriaRole | null>;
+
+export type AriaBooleanInput = boolean | null | undefined | State.Readonly<boolean | null>;
+
+export type AriaBooleanMixed = boolean | "mixed" | null | undefined;
+
+export type AriaBooleanMixedInput = AriaBooleanMixed | State.Readonly<boolean | "mixed" | null>;
+
+export type AriaCurrent = boolean | "page" | "step" | "location" | "date" | "time" | null | undefined;
+
+export type AriaCurrentInput = AriaCurrent | State.Readonly<boolean | "page" | "step" | "location" | "date" | "time" | null>;
+
+export type AriaLive = "off" | "polite" | "assertive" | null | undefined;
+
+export type AriaLiveInput = AriaLive | State.Readonly<"off" | "polite" | "assertive" | null>;
+
+export type AriaReference = string | HTMLElement | {
+    readonly element: HTMLElement;
+} | Falsy;
+
+export type AriaReferenceSelection = AriaReference | Iterable<AriaReference>;
+
+export type AriaReferenceInput = AriaReferenceSelection | State.Readonly<AriaReferenceSelection>;
+
+export class AriaManipulator<OWNER extends Owner> {
+    private readonly owner;
+    private readonly attribute;
+    constructor(owner: OWNER, attribute: AttributeManipulator<OWNER>);
+    /**
+     * Set the ARIA role.
+     * @param value The role value or reactive State.
+     */
+    role(value: AriaRoleInput): OWNER;
+    /**
+     * Set the ARIA label.
+     * @param value The label text or reactive State.
+     */
+    label(value: AriaTextInput): OWNER;
+    /**
+     * Set the ARIA description.
+     * @param value The description text or reactive State.
+     */
+    description(value: AriaTextInput): OWNER;
+    /**
+     * Set the ARIA role description.
+     * @param value The role description text or reactive State.
+     */
+    roleDescription(value: AriaTextInput): OWNER;
+    /**
+     * Set aria-labelledby: elements that label this element.
+     * @param value Element reference(s) or reactive State.
+     */
+    labelledBy(value: AriaReferenceInput): OWNER;
+    /**
+     * Set aria-describedby: elements that describe this element.
+     * @param value Element reference(s) or reactive State.
+     */
+    describedBy(value: AriaReferenceInput): OWNER;
+    /**
+     * Set aria-controls: elements controlled by this element.
+     * @param value Element reference(s) or reactive State.
+     */
+    controls(value: AriaReferenceInput): OWNER;
+    /**
+     * Set aria-details: elements that provide details for this element.
+     * @param value Element reference(s) or reactive State.
+     */
+    details(value: AriaReferenceInput): OWNER;
+    /**
+     * Set aria-owns: elements owned by this element.
+     * @param value Element reference(s) or reactive State.
+     */
+    owns(value: AriaReferenceInput): OWNER;
+    /**
+     * Set aria-flowto: elements that follow this element.
+     * @param value Element reference(s) or reactive State.
+     */
+    flowTo(value: AriaReferenceInput): OWNER;
+    /**
+     * Set aria-hidden: whether this element is hidden from assistive technology.
+     * @param value The boolean value or reactive State.
+     */
+    hidden(value: AriaBooleanInput): OWNER;
+    /**
+     * Set aria-disabled: whether this element is disabled.
+     * @param value The boolean value or reactive State.
+     */
+    disabled(value: AriaBooleanInput): OWNER;
+    /**
+     * Set aria-expanded: whether this element is expanded.
+     * @param value The boolean value or reactive State.
+     */
+    expanded(value: AriaBooleanInput): OWNER;
+    /**
+     * Set aria-busy: whether this element is busy/loading.
+     * @param value The boolean value or reactive State.
+     */
+    busy(value: AriaBooleanInput): OWNER;
+    /**
+     * Set aria-selected: whether this element is selected.
+     * @param value The boolean value or reactive State.
+     */
+    selected(value: AriaBooleanInput): OWNER;
+    /**
+     * Set aria-checked: whether this element is checked (true, false, or "mixed").
+     * @param value The boolean/mixed value or reactive State.
+     */
+    checked(value: AriaBooleanMixedInput): OWNER;
+    /**
+     * Set aria-pressed: whether this element is pressed (true, false, or "mixed").
+     * @param value The boolean/mixed value or reactive State.
+     */
+    pressed(value: AriaBooleanMixedInput): OWNER;
+    /**
+     * Set aria-current: mark this element or one of its descendants as the current page/step/location.
+     * @param value The current value (true, false, or a location type) or reactive State.
+     */
+    current(value: AriaCurrentInput): OWNER;
+    /**
+     * Set aria-live: announce dynamic content updates (off, polite, or assertive).
+     * @param value The politeness level or reactive State.
+     */
+    live(value: AriaLiveInput): OWNER;
+    private set;
+    /** Checked before resolving, so a disposed owner never gets a mapped reference state. */
+    private setReference;
+}
+
+export type AttributeNameSelection = string | Falsy | Iterable<string | Falsy>;
+
+type ReactiveAttributeNameSelection = Exclude<AttributeNameSelection, undefined>;
+
+export type AttributeValue = string | number | bigint | boolean;
+
+export type AttributeValueSelection = AttributeValue | null | undefined;
+
+type ReactiveAttributeValueSelection = Exclude<AttributeValueSelection, undefined>;
+
+export type AttributeNameInput = AttributeNameSelection | State.Readonly<ReactiveAttributeNameSelection>;
+
+export type AttributeValueInput = AttributeValueSelection | State.Readonly<ReactiveAttributeValueSelection>;
+
+export interface AttributeEntry {
+    name: AttributeNameInput;
+    value: AttributeValueInput;
+}
+
+export class AttributeManipulator<OWNER extends Owner> {
+    private readonly owner;
+    private readonly element;
+    private readonly attributeDeterminers;
+    private staticCleanupRegistered;
+    /**
+     * @param owner The owner managing this manipulator's cleanup.
+     * @param element The DOM element whose attributes are managed.
+     */
+    constructor(owner: OWNER, element: HTMLElement);
+    /**
+     * Adds valueless attributes to the element. Multiple names can be passed as separate arguments or as an iterable.
+     * @param attributes Attribute names to add.
+     * @returns The owner of this manipulator.
+     */
+    add(...attributes: AttributeNameInput[]): OWNER;
+    /**
+     * Sets attribute values using either a (name, value) pair or entries with name and value.
+     * Values or names can be subscribable sources that update automatically.
+     * @param name - Attribute name or source.
+     * @param value - Attribute value or source.
+     * @returns The owner of this manipulator.
+     */
+    set(name: AttributeNameInput, value: AttributeValueInput): OWNER;
+    /**
+     * Sets attribute values using entries with name and value pairs.
+     * Values or names can be subscribable sources that update automatically.
+     * @param entries - Objects with `name` and `value` properties.
+     * @returns The owner of this manipulator.
+     */
+    set(...entries: AttributeEntry[]): OWNER;
+    /**
+     * Removes attributes from the element. Multiple names can be passed as separate arguments or as an iterable.
+     * @param attributes Attribute names to remove.
+     * @returns The owner of this manipulator.
+     */
+    remove(...attributes: AttributeNameInput[]): OWNER;
+    /**
+     * Toggles valueless attributes on the element based on a boolean.
+     * @param attribute Attribute name or names to toggle.
+     * @param enabled Whether the attributes should be present.
+     * @returns The owner of this manipulator.
+     */
+    toggle(attribute: AttributeNameInput, enabled: boolean): OWNER;
+    /**
+     * Binds valueless attributes to a boolean state, adding/removing them based on state value.
+     * @param state A subscribable boolean state.
+     * @param attributes Attribute names to bind.
+     * @returns The owner of this manipulator.
+     */
+    bind(state: State.Readonly<boolean>, ...attributes: AttributeNameInput[]): OWNER;
+    /**
+     * Binds attribute entries to a boolean state, setting/removing them based on state value.
+     * When state is true, attributes are set; when false, they are removed.
+     * @param state A subscribable boolean state.
+     * @param entries Objects with `name` and `value` properties.
+     * @returns The owner of this manipulator.
+     */
+    bind(state: State.Readonly<boolean>, ...entries: AttributeEntry[]): OWNER;
+    private rejectDisposed;
+    private resolveSetEntries;
+    /**
+     * Applies attributes whose names and value never change. Skips the reactive selection machinery entirely;
+     * one owner cleanup per manipulator removes them when the owner disposes, as reactive determiners do.
+     */
+    private installStaticAttributes;
+    private installAttributePresence;
+    private installAttributeValue;
+    private installAttributeSelection;
+    private replaceAttributeDeterminer;
+}
+
+export type Falsy = false | 0 | 0n | "" | null | undefined;
+
+export type StyleSelection = Style.Class | Falsy | Iterable<Style.Class | Falsy>;
+
+export type StyleInput = Style.Class | Falsy | State.Readonly<StyleSelection>;
+
+export class ClassManipulator<OWNER extends Owner> {
+    private readonly owner;
+    private readonly element;
+    private readonly styleDeterminers;
+    /**
+     * @param owner The owner managing this manipulator's lifecycle.
+     * @param element The HTML element to manipulate.
+     */
+    constructor(owner: OWNER, element: HTMLElement);
+    /**
+     * Adds one or more styles to the element. Each style replaces any prior determiner
+     * for that class. Falsy values and values in iterables are ignored.
+     *
+     * @param classes Static or reactive styles to add. Accepts individual styles,
+     * falsy values for conditional logic, or reactive style sources (States).
+     * @returns The owner of this manipulator.
+     *
+     * @example
+     * // Static
+     * component.class.add(primaryStyle);
+     *
+     * // Conditional
+     * component.class.add(isPrimary ? primaryStyle : null);
+     *
+     * // Reactive
+     * const selection = State(component, null);
+     * component.class.add(selection);
+     */
+    add(...classes: StyleInput[]): OWNER;
+    /**
+     * Removes one or more styles from the element. Each style replaces any prior determiner
+     * for that class. Falsy values and values in iterables are ignored.
+     *
+     * @param classes Static or reactive styles to remove. Accepts individual styles,
+     * falsy values for conditional logic, or reactive style sources (States).
+     * @returns The owner of this manipulator.
+     */
+    remove(...classes: StyleInput[]): OWNER;
+    /**
+     * Binds one or more styles to a boolean State. The classes are added when the
+     * state value is true, and removed when false. Each style replaces any prior
+     * determiner for that class. Falsy values are ignored.
+     *
+     * @param state A boolean State controlling the visibility of the classes.
+     * @param classes Styles to bind to the state. Accepts individual styles, falsy
+     * values, or reactive style sources.
+     * @returns The owner of this manipulator.
+     *
+     * @example
+     * const isActive = State(component, false);
+     * component.class.bind(isActive, activeStyle);
+     * // activeStyle is present iff isActive.value is true
+     */
+    bind(state: State.Readonly<boolean>, ...classes: StyleInput[]): OWNER;
+    /**
+     * Adds one or more styles under the ownership of another Owner. The styles are
+     * automatically removed when that owner is cleaned up. Falsy values and values
+     * in iterables are ignored.
+     *
+     * @param owner The external owner managing the lifetime of these class additions.
+     * @param classes Static or reactive styles to add.
+     * @returns The owner of this manipulator.
+     *
+     * @example
+     * const externalOwner = ComponentOwner(); // some lifecycle manager
+     * component.class.addFrom(externalOwner, externalStyle);
+     * // externalStyle is removed when externalOwner is cleaned up
+     */
+    addFrom(owner: Owner, ...classes: StyleInput[]): OWNER;
+    private rejectDisposed;
+    private installAddInput;
+    /** Statically adds or removes a class, reusing the existing determiner when it already statically decides the same thing. */
+    private installStaticPresence;
+    private installRemoveInput;
+    private installStateDrivenStyles;
+    private replaceDeterminer;
+}
+
+export type ComponentChild = Component | Node | string | Falsy;
+
+export type ComponentChildren = ComponentChild | Iterable<ComponentChild> | ComponentSelectionState;
+
+export type ComponentRender<TValue, TComponent extends Component = Component> = (value: TValue, component: TComponent) => void;
+
+export type ComponentSource = Component | keyof HTMLElementTagNameMap | HTMLElement;
+
+export type ComponentFromSource<SOURCE extends ComponentSource> = SOURCE extends Component ? SOURCE : SOURCE extends keyof HTMLElementTagNameMap ? HTMLElementTagNameMap[SOURCE] extends infer ELEMENT extends HTMLElement ? Component<ELEMENT> : Component<HTMLElement> : SOURCE extends HTMLElement ? Component<SOURCE> : never;
+
+export type ComponentBuilderFunction<PARAMS extends unknown[] = unknown[], RESULT extends Component = Component> = (this: Component | void, ...params: PARAMS) => RESULT;
+
+export type ComponentExtensionFactory<TComponent extends Component, TExtensions extends object> = (component: TComponent & TExtensions) => TExtensions & ThisType<TComponent & TExtensions>;
+
+export type InsertWhere = "before" | "after";
+
+export type ComponentSelection = Component | Falsy | Iterable<Component | Falsy>;
+
+export interface ComponentSelectionState {
+    readonly value: ComponentSelection;
+    subscribe(owner: Owner, listener: (value: ComponentSelection) => void): CleanupFunction;
+}
+
+interface ComponentExtensions {
+}
+
+interface ComponentStaticExtensions {
+}
+
+type ExtendableComponentClass = ComponentConstructor & ComponentStaticExtensions;
+
+type ComponentConstructor = {
+    /**
+     * @returns A new component that wraps a <span> element.
+     */
+    (): Component<HTMLSpanElement>;
+    /**
+     * @param tagName - An HTML tag name (creates new element).
+     * @returns A new component that wraps a DOM element.
+     */
+    <NAME extends keyof HTMLElementTagNameMap>(tagName: NAME): Component<HTMLElementTagNameMap[NAME]>;
+    /**
+     * @param element - An existing HTMLElement to wrap.
+     * @returns A new component that wraps a DOM element.
+     * @throws If wrapping an element that already has a component.
+     */
+    <ELEMENT extends HTMLElement>(element: ELEMENT): Component<ELEMENT>;
+    /**
+     * @param source - A Component to return, an HTML tag name to create, or an HTMLElement to wrap.
+     * @param builder - Function identity that marks the component as having been built by that function.
+     * @returns A marked component resolved from the source.
+     */
+    <SOURCE extends ComponentSource>(source: SOURCE, builder: Function): ComponentFromSource<SOURCE>;
+    new (): Component<HTMLSpanElement>;
+    /**
+     * @param tagName - An HTML tag name (creates new element).
+     * @returns A new component that wraps a DOM element.
+     * @throws If wrapping an element that already has a component.
+     */
+    new <NAME extends keyof HTMLElementTagNameMap>(tagName: NAME): Component<HTMLElementTagNameMap[NAME]>;
+    /**
+     * @param element - An existing HTMLElement to wrap.
+     * @returns A new component that wraps a DOM element.
+     * @throws If wrapping an element that already has a component.
+     */
+    new <ELEMENT extends HTMLElement>(element: ELEMENT): Component<ELEMENT>;
+    /**
+     * @param source - A Component to return, an HTML tag name to create, or an HTMLElement to wrap.
+     * @param builder - Function identity that marks the component as having been built by that function.
+     * @returns A marked component resolved from the source.
+     * @throws If wrapping an element that already has a component.
+     */
+    new <SOURCE extends ComponentSource>(source: SOURCE, builder: Function): ComponentFromSource<SOURCE>;
+    prototype: Component;
+    /**
+     * Selects the first element in the document matching the CSS selector and wraps it in a component (or returns the existing).
+     * @param selector - A CSS selector string to match the element.
+     * @returns A component wrapping the matched element, or null if no element is found.
+     */
+    query(selector: string): Component | null;
+    /**
+     * Returns a component wrapping an element created from the provided HTML string.
+     * @param html - A string of HTML to parse and create an element from. Should contain a single root element.
+     * @returns A component wrapping the created element.
+     * @throws If the HTML string is invalid or contains multiple root elements.
+     */
+    fromHTML(html: string): Component;
+    /**
+     * Returns the extendable Component class for adding custom methods to all component instances.
+     * Used to define custom extensions that should be available on every component.
+     * @returns The Component class prototype that can be extended.
+     * @example
+     * declare module "kitsui/Component" {
+     *   interface ComponentExtensions {
+     *     custom (): string;
+     *   }
+     * }
+     * const ComponentClass = Component.extend();
+     * ComponentClass.prototype.custom = function() { return "custom"; };
+     */
+    extend(): ExtendableComponentClass;
+};
+
+type ComponentOwnerResolver = (component: Component) => Owner | null;
+
+function registerComponentOwnerResolver(resolver: ComponentOwnerResolver): CleanupFunction;
+
+class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
+    /**
+     * The underlying DOM element managed by this component.
+     */
+    readonly element: ELEMENT;
+    private readonly domTreeRegistration;
+    private readonly structuralCleanups;
+    private mounted;
+    private retainedResolverOwner;
+    private releaseRetainedResolverOwner;
+    constructor(tagNameOrElement: string | HTMLElement);
+    /**
+     * Lazily creates and memoizes a ClassManipulator for adding/removing CSS classes.
+     */
+    get class(): ClassManipulator<this>;
+    /**
+     * Lazily creates and memoizes an AttributeManipulator for managing element attributes.
+     */
+    get attribute(): AttributeManipulator<this>;
+    /**
+     * Lazily creates and memoizes a StyleManipulator for managing inline styles.
+     */
+    get style(): StyleManipulator<this>;
+    /**
+     * Lazily creates and memoizes an AriaManipulator for managing ARIA attributes.
+     */
+    get aria(): AriaManipulator<this>;
+    /**
+     * Lazily creates and memoizes an OwnerManipulator for managing explicit owners.
+     */
+    get owner(): OwnerManipulator<this>;
+    /**
+     * Lazily creates and memoizes a TextManipulator for managing text content.
+     */
+    get text(): TextManipulator<this>;
+    /**
+     * Lazily creates and memoizes an EventManipulator for managing host event listeners.
+     */
+    get event(): EventManipulator<this>;
+    /**
+     * Appends children to this component's element.
+     * Strings are converted to text nodes. Falsy values are ignored.
+     * Components are owned by this component and removed when this component is removed.
+     * @param children - Nodes, components, strings, iterables, or ComponentSelectionState.
+     * @returns This component for chaining.
+     */
+    append(...children: ComponentChildren[]): this;
+    /**
+     * Prepends children to this component's element, before existing content.
+     * Strings are converted to text nodes. Falsy values are ignored.
+     * Components are owned by this component and removed when this component is removed.
+     * @param children - Nodes, components, strings, iterables, or ComponentSelectionState.
+     * @returns This component for chaining.
+     */
+    prepend(...children: ComponentChildren[]): this;
+    /**
+     * Inserts children before or after this component (relative to its parent).
+     * Strings are converted to text nodes. Falsy values are filtered out. Useful for inserting siblings.
+     * @param where - "before" to insert before this component, or "after" to insert after.
+     * @param nodes - One or more nodes, strings, iterables, or ComponentSelectionState to insert.
+     * A component without a parent node inserts nothing, reporting it as uncaught.
+     * @returns This component for chaining.
+     */
+    insert(where: InsertWhere, ...nodes: ComponentChildren[]): this;
+    /**
+     * Appends children conditionally based on state.
+     * When the state becomes true, children are inserted. When false, they are parked in storage and placeholders remain in-flow.
+     * @param state - A State<boolean> that controls visibility.
+     * @param nodes - Nodes or iterables of nodes to append conditionally.
+     * @returns This component for chaining.
+     */
+    appendWhen(state: State.Readonly<boolean>, ...nodes: ComponentChildren[]): this;
+    /**
+     * Prepends children conditionally based on state.
+     * When the state becomes true, children are inserted before the current first child.
+     * @param state - A State<boolean> that controls visibility.
+     * @param nodes - Nodes or iterables of nodes to prepend conditionally.
+     * @returns This component for chaining.
+     */
+    prependWhen(state: State.Readonly<boolean>, ...nodes: ComponentChildren[]): this;
+    /**
+     * Inserts children conditionally before or after this component, based on state.
+     * When the state becomes true, children are inserted. When false, they're stored but stay in the DOM as a placeholder.
+     * @param state - A State<boolean> that controls visibility.
+     * @param where - "before" to insert before this component, or "after" to insert after.
+     * @param nodes - Nodes or iterables of nodes to insert conditionally.
+     * @returns This component for chaining.
+     */
+    insertWhen(state: State.Readonly<boolean>, where: InsertWhere, ...nodes: ComponentChildren[]): this;
+    private attachConditionalSelectionState;
+    /**
+     * Clears all child nodes from this component.
+     * @returns This component for chaining.
+     */
+    clear(): this;
+    /**
+     * Runs a setup callback against this component, or subscribes a render function to a state.
+     * The stateful form invokes the render immediately with the current value, then again each time the state changes.
+     * @param setup A setup callback that can perform additional fluent configuration.
+     * @returns This component for chaining.
+     */
+    use<PARAMS extends any[]>(setup: (component: this, ...params: PARAMS) => unknown, ...params: PARAMS): this;
+    /**
+     * Subscribes this component to state changes and re-renders when the state updates.
+     * The render function is called immediately with the current state value, then again each time the state changes.
+     * The subscription is automatically cleaned up when this component is removed.
+     * @typeParam TValue - The type of state value being rendered.
+     * @param state - The state to subscribe to.
+     * @param render - Function called with the state value and this component, for each update.
+     * @returns This component for chaining.
+     */
+    use<TValue>(state: State.Readonly<TValue>, render: ComponentRender<TValue, this>): this;
+    /**
+     * Assigns instance-specific members onto this component and returns the same narrowed component.
+     * The extension factory receives this component typed as the final intersection.
+     * A disposed component still runs the factory, reporting it as uncaught, so the members its callers expect exist.
+     * @param extensions Builds the object members to assign onto this component.
+     * @returns This component narrowed with the assigned extension members.
+     */
+    extend<TExtensions extends object>(extensions: ComponentExtensionFactory<this, TExtensions>): this & TExtensions;
+    /**
+     * Removes this component from the DOM and disposes its resources.
+     * Owned child components are also removed.
+     * Modifying the component after removal does nothing, reporting it as uncaught.
+     */
+    remove(): void;
+    /** @internal Dispatches the Mount event if this component has never been mounted. */
+    dispatchMount(): void;
+    protected beforeDispose(): void;
+    protected afterDispose(): void;
+    private rejectDisposed;
+    private clearOrphanCheck;
+    private refreshOrphanCheck;
+    private refreshPlacementOwner;
+    private releaseShadowPlacementOwner;
+    private bindRetainedResolverOwner;
+    private disposeIfUnmanagedAfterPlacementCleanup;
+    private isManaged;
+    /** @returns The node to place for `child`, or null for a disposed component, which is skipped and reported. */
+    private resolveNode;
+    private expandChildren;
+    private expandConditionalChildren;
+    private processPreparedChildren;
+    private prepareComponentChildren;
+    private disposePreparedChild;
+    private trackStructuralCleanup;
+    private releaseStructuralCleanups;
+    private attachConditionalNode;
+    private attachStatefulChildren;
+    private resolveComponentSelection;
+}
+
+interface ComponentClass<ELEMENT extends HTMLElement> extends ComponentExtensions {
+}
+
+export type Component<ELEMENT extends HTMLElement = HTMLElement> = ComponentClass<ELEMENT>;
+
+export namespace Component {
+    type EventMap<TEvents extends {
+        readonly [K in keyof TEvents]: Event;
+    }> = ComponentHTMLElementEventMap & TEvents;
+    interface WithEvents<TEvents extends {
+        readonly [K in keyof TEvents]: Event;
+    }> extends Component {
+        readonly event: EventManipulator<this, "component", EventMap<TEvents>>;
+    }
+}
+
+export const Component: ComponentConstructor & ComponentStaticExtensions;
+
+export type DragPhase = "idle" | "pending" | "dragging";
+
+export interface DragPoint {
+    readonly x: number;
+    readonly y: number;
+}
+
+export type DragInputSource = {
+    readonly type: "pointer";
+    readonly pointerId: number;
+    readonly pointerType: string;
+} | {
+    readonly type: "external";
+    readonly id?: string;
+};
+
+export interface DragPosition {
+    readonly initial: DragPoint;
+    readonly current: DragPoint;
+    readonly previous: DragPoint | null;
+    readonly offset: DragPoint;
+    readonly delta: DragPoint;
+    readonly source: DragInputSource;
+}
+
+export interface DragStartContext<TComponent extends Component = Component> {
+    readonly component: DraggableHost<TComponent>;
+    readonly event?: Event;
+    readonly localPosition: DragPoint;
+    readonly position: DragPoint;
+    readonly rect: DOMRectReadOnly;
+    readonly source: DragInputSource;
+}
+
+export interface DragPreviewContext<TComponent extends Component = Component> extends DragStartContext<TComponent> {
+}
+
+export type DragPreviewRenderer<TComponent extends Component = Component> = (context: DragPreviewContext<TComponent>) => Component;
+
+export interface DragInputStart {
+    readonly event?: Event;
+    readonly localPosition?: DragPoint;
+    readonly position: DragPoint;
+    readonly source: DragInputSource;
+    readonly target?: Component;
+}
+
+export interface DragInputMove {
+    readonly event?: Event;
+    readonly position: DragPoint;
+    readonly source?: DragInputSource;
+    readonly target?: Component;
+}
+
+export interface DragInputEnd {
+    readonly event?: Event;
+    readonly position?: DragPoint;
+    readonly source?: DragInputSource;
+    readonly target?: Component;
+}
+
+export interface DragInputCancel {
+    readonly event?: Event;
+    readonly position?: DragPoint;
+    readonly source?: DragInputSource;
+    readonly target?: Component;
+}
+
+export interface DragInputReceiver {
+    start(input: DragInputStart): boolean;
+    move(input: DragInputMove): void;
+    end(input: DragInputEnd): void;
+    cancel(input?: DragInputCancel): void;
+}
+
+export type DragInputAdapter<TComponent extends Component = Component> = (component: DraggableHost<TComponent>, receiver: DragInputReceiver) => CleanupFunction | void;
+
+export interface DraggableOptions<TComponent extends Component = Component> {
+    readonly canStart?: (context: DragStartContext<TComponent>) => boolean;
+    readonly input?: DragInputAdapter<TComponent>;
+    readonly renderPreview?: false | DragPreviewRenderer<TComponent>;
+    readonly threshold?: number;
+}
+
+export interface DraggableExtensions {
+    readonly draggable: Draggable;
+}
+
+export interface Draggable {
+    readonly active: State.Readonly<boolean>;
+    readonly pending: State.Readonly<boolean>;
+    readonly phase: State.Readonly<DragPhase>;
+    readonly position: State.Readonly<DragPosition | null>;
+    readonly preview: State.Readonly<Component | null>;
+    cancel(): void;
+    dispose(): void;
+    end(): void;
+}
+
+export interface DragEventDetail<TComponent extends Component = Component> {
+    readonly component: DraggableHost<TComponent>;
+    readonly event?: Event;
+    readonly position: DragPosition;
+    readonly target?: Component;
+}
+
+export interface DraggableEvents<TComponent extends Component = Component> {
+    DragCancel: CustomEvent<DragEventDetail<TComponent>>;
+    DragEnd: CustomEvent<DragEventDetail<TComponent>>;
+    DragMove: CustomEvent<DragEventDetail<TComponent>>;
+    DragStart: CustomEvent<DragEventDetail<TComponent>>;
+    DragStartRequested: CustomEvent<DragStartContext<TComponent>>;
+}
+
+export interface DraggableComponent<TComponent extends Component = Component> extends Component.WithEvents<DraggableEvents<TComponent>>, DraggableExtensions {
+}
+
+type DraggableHost<TComponent extends Component = Component> = TComponent & DraggableComponent<TComponent>;
+
+export type DragComponentEvent<TComponent extends Component = Component> = ComponentEvent<CustomEvent<DragEventDetail<TComponent>>, DraggableHost<TComponent>>;
+
+type DraggableConstructor = ComponentBuilderFunction<[DraggableOptions?], DraggableComponent> & {
+    Input<TComponent extends Component = Component>(input: DragInputAdapter<TComponent>): DragInputAdapter<TComponent>;
+};
+
+export const Draggable: DraggableConstructor;
+
+export interface DropTargetExtensions {
+    readonly dropTarget: DropTarget;
+}
+
+export interface DropTarget {
+    readonly accepting: State.Readonly<boolean>;
+    readonly draggable: State.Readonly<DraggableComponent | null>;
+    readonly hovering: State.Readonly<boolean>;
+    dispose(): void;
+}
+
+export interface DropTargetContext<TTarget extends Component = Component, TDraggable extends DraggableComponent = DraggableComponent> {
+    readonly draggable: TDraggable;
+    readonly position: DragPoint;
+    readonly source: DragInputSource;
+    readonly target: TTarget & DropTargetExtensions;
+}
+
+export interface DropTargetOptions<TTarget extends Component = Component, TDraggable extends DraggableComponent = DraggableComponent> {
+    accepts(context: DropTargetContext<TTarget, TDraggable>): boolean;
+    drop(context: DropTargetContext<TTarget, TDraggable>): void;
+}
+
+interface ResolvedDropTarget {
+    readonly controller: DropTargetController;
+    readonly target: Component & DropTargetExtensions;
+    drop(): void;
+}
+
+function resolveDropTarget(draggable: DraggableComponent, position: DragPoint, source: DragInputSource, explicitTarget?: Component): ResolvedDropTarget | null;
+
+function setActiveDropTarget(documentRef: Document, controller: DropTargetController | null, draggable: DraggableComponent | null): void;
+
+function clearDropTargetState(documentRef: Document): void;
+
+function handleDropTargetDrop(event: Event | null, draggable: DraggableComponent, position: DragPoint, source: DragInputSource, explicitTarget?: Component): boolean;
+
+class DropTargetController implements DropTarget {
+    readonly component: Component & DropTargetExtensions;
+    private readonly options;
+    readonly accepting: State<boolean>;
+    readonly draggable: State<DraggableComponent | null>;
+    readonly hovering: State<boolean>;
+    private cleanupRegistration;
+    private disposedValue;
+    constructor(component: Component & DropTargetExtensions, options: DropTargetOptions);
+    accepts(draggable: DraggableComponent, position: DragPoint, source: DragInputSource): boolean;
+    dispose(): void;
+    setAccepting(accepting: boolean): void;
+    setHovering(hovering: boolean, draggable: DraggableComponent | null): void;
+    toResolved(draggable: DraggableComponent, position: DragPoint, source: DragInputSource): ResolvedDropTarget;
+}
+
+type DropTargetConstructor = ComponentBuilderFunction<[DropTargetOptions], Component & DropTargetExtensions>;
+
+export const DropTarget: DropTargetConstructor;
+
+type HostedEvent<TEvent extends Event, THost extends Owner, THostKey extends string> = TEvent & {
+    readonly [KEY in THostKey]: THost;
+};
+
+type EventListenerFor<THost extends Owner, THostKey extends string, TEvent extends Event> = (event: HostedEvent<TEvent, THost, THostKey>) => unknown;
+
+type EventListenerInputFor<THost extends Owner, THostKey extends string, TEvent extends Event> = EventListenerFor<THost, THostKey, TEvent> | State.Readonly<EventListenerFor<THost, THostKey, TEvent> | null> | null | undefined;
+
+type EventMapValue<TEventMap, TEventName extends keyof TEventMap & string> = TEventMap[TEventName] extends Event ? TEventMap[TEventName] : Event;
+
+type ListenerInput<THost extends Owner, THostKey extends string, TEventMap, KEventName extends keyof TEventMap & string> = EventListenerInputFor<THost, THostKey, EventMapValue<TEventMap, KEventName>>;
+
+type EventOnProxyFor<THost extends Owner, THostKey extends string, TEventMap> = {
+    [KEventName in keyof TEventMap & string]: (owner: Owner, listener: ListenerInput<THost, THostKey, TEventMap, KEventName>, priority?: number) => THost;
+};
+
+type EventOffProxyFor<THost extends Owner, THostKey extends string, TEventMap> = {
+    [KEventName in keyof TEventMap & string]: (listener: ListenerInput<THost, THostKey, TEventMap, KEventName>, priority?: number) => THost;
+};
+
+type OwnedEventOnProxyFor<THost extends Owner, THostKey extends string, TEventMap> = {
+    [KEventName in keyof TEventMap & string]: (listener: ListenerInput<THost, THostKey, TEventMap, KEventName>, priority?: number) => THost;
+};
+
+type EventNextProxyFor<THost extends Owner, THostKey extends string, TEventMap> = {
+    [KEventName in keyof TEventMap & string]: (signal?: AbortSignal | Owner | null, priority?: number) => Promise<HostedEvent<EventMapValue<TEventMap, KEventName>, THost, THostKey>>;
+};
+
+type EventHasProxyFor<THost extends Owner, THostKey extends string, TEventMap> = {
+    [KEventName in keyof TEventMap & string]: (listener?: ListenerInput<THost, THostKey, TEventMap, KEventName>, priority?: number) => boolean;
+};
+
+type EventWhenProxyFor<TEventMap> = {
+    readonly [KEventName in keyof TEventMap & string]: Emitter.EventTrigger;
+};
+
+type EventLimitProxyFor<THost extends Owner, TEventMap> = {
+    [KEventName in keyof TEventMap & string]: (max: number) => THost;
+};
+
+type EventUntilOnProxyFor<THost extends Owner, THostKey extends string, TEventMap> = {
+    [KEventName in keyof TEventMap & string]: {
+        (listener: ListenerInput<THost, THostKey, TEventMap, KEventName>, priority?: number): THost;
+        (owner: Owner, listener: ListenerInput<THost, THostKey, TEventMap, KEventName>, priority?: number): THost;
+    };
+};
+
+interface EventUntil<THost extends Owner, THostKey extends string, TEventMap> {
+    until(...triggers: Emitter.Trigger[]): EventUntil<THost, THostKey, TEventMap>;
+    /** `on.x(listener, priority?)` ends at the triggers. `on.x(owner, listener, priority?)` also ends at `owner`. */
+    readonly on: EventUntilOnProxyFor<THost, THostKey, TEventMap>;
+    /** Like `on`, consumed by the first event it fires for. */
+    readonly once: EventUntilOnProxyFor<THost, THostKey, TEventMap>;
+}
+
+type CustomEventMapValue<TEventMap, TEventName extends keyof TEventMap & string> = Extract<EventMapValue<TEventMap, TEventName>, CustomEvent>;
+
+type CustomEventDetail<TEvent extends CustomEvent> = TEvent extends CustomEvent<infer TDetail> ? TDetail : never;
+
+type EventDispatchOptions<TEvent extends CustomEvent> = Omit<CustomEventInit<CustomEventDetail<TEvent>>, "detail"> & {
+    readonly tweak?: (event: TEvent) => unknown;
+};
+
+type EventDispatchArguments<TEvent extends CustomEvent> = undefined extends CustomEventDetail<TEvent> ? [detail?: CustomEventDetail<TEvent>, options?: EventDispatchOptions<TEvent>] : [detail: CustomEventDetail<TEvent>, options?: EventDispatchOptions<TEvent>];
+
+type EventDispatchMethod<TEvent extends CustomEvent> = {
+    dispatch(...args: EventDispatchArguments<TEvent>): boolean;
+}["dispatch"];
+
+type EventDispatchProxyMap<TEventMap> = {
+    [KEventName in keyof TEventMap & string]: EventMapValue<TEventMap, KEventName> extends CustomEvent ? EventDispatchMethod<CustomEventMapValue<TEventMap, KEventName>> : never;
+};
+
+type EventDispatchProxyFor<TEventMap> = EventDispatchProxyMap<ComponentHTMLElementEventMap> & EventDispatchProxyMap<TEventMap>;
+
+export type ComponentEvent<TEvent extends Event, THost extends Component = Component> = HostedEvent<TEvent, THost, "component">;
+
+export type ComponentEventListener<THost extends Component, TEvent extends Event> = EventListenerFor<THost, "component", TEvent>;
+
+export type EventListenerInput<THost extends Component, TEvent extends Event> = EventListenerInputFor<THost, "component", TEvent>;
+
+interface ComponentHTMLElementEventMap extends HTMLElementEventMap {
+    Mount: CustomEvent;
+    Dispose: CustomEvent;
+}
+
+type EventOnProxy<THost extends Component> = EventOnProxyFor<THost, "component", ComponentHTMLElementEventMap>;
+
+type EventOffProxy<THost extends Component> = EventOffProxyFor<THost, "component", ComponentHTMLElementEventMap>;
+
+type OwnedEventOnProxy<THost extends Component> = OwnedEventOnProxyFor<THost, "component", ComponentHTMLElementEventMap>;
+
+interface OwnedEventManipulator<THost extends Component> {
+    readonly on: OwnedEventOnProxy<THost>;
+    readonly once: OwnedEventOnProxy<THost>;
+    readonly off: EventOffProxy<THost>;
+}
+
+export class EventManipulator<THost extends Owner = Component, THostKey extends string = "component", TEventMap = ComponentHTMLElementEventMap> {
+    private readonly owner;
+    private readonly target;
+    private readonly hostPropertyName;
+    private emitProxy;
+    private lists;
+    private cellLimits;
+    private verbViews;
+    constructor(owner: THost, target: EventTarget, hostPropertyName?: THostKey);
+    get dispatch(): EventDispatchProxyFor<TEventMap>;
+    get emit(): EventDispatchProxyFor<TEventMap>;
+    /** `event.on.x(owner, listener, priority?)`: listens until `owner` disposes. */
+    get on(): EventOnProxyFor<THost, THostKey, TEventMap>;
+    /** `event.once.x(owner, listener, priority?)`: like `on`, consumed by the first event it fires for. */
+    get once(): EventOnProxyFor<THost, THostKey, TEventMap>;
+    /** `event.off.x(listener, priority?)`: removes the listener with this listener and priority. */
+    get off(): EventOffProxyFor<THost, THostKey, TEventMap>;
+    /** The same listening verbs with the host as the owner. */
+    get owned(): {
+        readonly on: OwnedEventOnProxyFor<THost, THostKey, TEventMap>;
+        readonly once: OwnedEventOnProxyFor<THost, THostKey, TEventMap>;
+        readonly off: EventOffProxyFor<THost, THostKey, TEventMap>;
+    };
+    /** `await event.next.x(signal?, priority?)`: the next event. An aborted signal or disposed owner rejects with the abort reason. */
+    get next(): EventNextProxyFor<THost, THostKey, TEventMap>;
+    /** `event.has.x()`: whether any kitsui listener would run for this event. `event.has.x(listener, priority?)`: whether that exact one is subscribed. */
+    get has(): EventHasProxyFor<THost, THostKey, TEventMap>;
+    /** `event.when.x`: a trigger for `until` that fires on this event. */
+    get when(): EventWhenProxyFor<TEventMap>;
+    /** `event.limit.x(max)`: how many listeners this event can have before the `possible-leak` warning. */
+    get limit(): EventLimitProxyFor<THost, TEventMap>;
+    /** Starts listeners that end at the first of `triggers`: an event from `when`, an owner disposing, a state changing, or a promise settling. */
+    until(...triggers: Emitter.Trigger[]): EventUntil<THost, THostKey, TEventMap>;
+    private verbView;
+    private get eventHost();
+    private eventsClosed;
+    private eventOwner;
+    private subscribeCell;
+    private unsubscribeCell;
+    private setCellLimit;
+    private hasHandlers;
+    private nextValue;
+    private createDispatchProxy;
+}
+
+export type PlacementTarget = Node | Component | Marker | Place | Falsy;
+
+type PlacementParent = ParentNode & Node;
+
+type PlaceConstructor = {
+    (): Place;
+    new (): Place;
+    prototype: Place;
+};
+
+export type PlacerFunction = (Place: PlaceConstructor) => State.Readonly<Place | null>;
+
+type PlacementContainer = Component | PlacementParent;
+
+class PlaceClass {
+    readonly owner: Owner;
+    readonly marker: Marker;
+    constructor(owner: Owner, marker: Marker);
+    /**
+     * Moves this placement marker to the end of the target component or DOM parent.
+     * @param target The target component or DOM parent.
+     * @returns This place for chaining.
+     */
+    appendTo(target: PlacementContainer): this;
+    /**
+     * Moves this placement marker to the start of the target component or DOM parent.
+     * @param target The target component or DOM parent.
+     * @returns This place for chaining.
+     */
+    prependTo(target: PlacementContainer): this;
+    /**
+     * Moves this placement marker before or after a reference node/component/place.
+     * @param where "before" or "after" the target.
+     * @param target The reference node, component, or place.
+     * @returns This place for chaining, or this unchanged if target does not exist.
+     * @throws If the target's parent is not a valid insert location.
+     */
+    insertTo(where: InsertWhere, target: PlacementTarget): this;
+    /**
+     * Removes this placement marker from the DOM.
+     */
+    remove(): void;
+}
+
+export type Place = PlaceClass;
+
+type Claimant = Owner | State<boolean>;
+
+export abstract class GenericClaimManipulator<OWNER extends Owner> {
+    protected readonly owner: OWNER;
+    private readonly anonymousClaims;
+    private readonly claimsByClaimant;
+    private readonly keyedClaims;
+    private activeClaimCount;
+    /**
+     * True while any registered claim is currently active.
+     * Subclasses can observe or bind this state through their own public API.
+     */
+    protected readonly hasClaim: State<boolean>;
+    constructor(owner: OWNER);
+    /**
+     * Registers a claim against this manipulator.
+     * A non-null id reserves a single slot, so later claims with the same id replace the previous claimant.
+     * A null id registers an anonymous claim that overlaps with any number of other anonymous claims.
+     * Owner claims stay active until that owner is cleaned up, and State claims stay active while their value is true.
+     * @param id Unique claim slot to replace, or null to register an overlapping anonymous claim.
+     * @param claim Owner or boolean state contributing the claim.
+     */
+    protected registerClaim(id: string | null, claim: Claimant): void;
+    /** Returns the claimant registered in a keyed slot, if any. */
+    protected getRegisteredClaimant(id: string): Claimant | null;
+    /** Returns whether the claimant has an anonymous registration. */
+    protected hasAnonymousClaim(claimant: Claimant): boolean;
+    /** Returns every registered claimant in keyed-then-anonymous order. */
+    protected getRegisteredClaimants(): Claimant[];
+    /** Runs after the registered claim set changes. */
+    protected onClaimsChanged(_disposedClaimantRemoved?: boolean): void;
+    /**
+     * Deregisters claims by claimant, by keyed id, or by the `(id, claimant)` composite used during registration.
+     * When `id` is null, the composite form removes all anonymous claims currently registered for that claimant.
+     * @param claimant Owner or boolean state whose claims should be removed.
+     */
+    protected deregisterClaim(claimant: Claimant): void;
+    /**
+     * Deregisters the currently registered keyed claim for the provided id.
+     * @param id Unique keyed claim id.
+     */
+    protected deregisterClaim(id: string): void;
+    /**
+     * Deregisters the claim matching the provided registration composite.
+     * @param id Unique claim slot, or null for anonymous claims.
+     * @param claimant Owner or boolean state contributing the claim.
+     */
+    protected deregisterClaim(id: string | null, claimant: Claimant): void;
+    private createClaimRecord;
+    private createOwnerClaimRecord;
+    private createStateClaimRecord;
+    private cleanupMatchingClaims;
+    private trackClaimant;
+    private untrackClaimant;
+    private setClaimActive;
+    private syncHasClaim;
+    private rejectDisposed;
+}
+
+interface PropertySource<SELECTION> {
+    readonly value: SELECTION;
+    subscribe(owner: Owner, listener: (value: SELECTION) => void): CleanupFunction;
+}
+
+function staticPropertySource<SELECTION>(value: SELECTION): PropertySource<SELECTION>;
+
+export abstract class GenericPropertyManipulator<OWNER extends Owner, INPUT, SELECTION> {
+    protected readonly owner: OWNER;
+    private determiner;
+    constructor(owner: OWNER);
+    /**
+     * Sets the property from a direct value or subscribable source.
+     * @param value Direct or reactive property input.
+     * @returns The owner of this manipulator.
+     */
+    set(value: INPUT): OWNER;
+    /**
+     * Applies the property while visible and clears it while hidden.
+     * @param visible Boolean source controlling whether the property is shown.
+     * @param value Direct or reactive property input.
+     * @returns The owner of this manipulator.
+     */
+    bind(visible: State.Readonly<boolean>, value: INPUT): OWNER;
+    /**
+     * Converts a public input value into the source used by the determiner lifecycle.
+     * Return a State for reactive inputs, or {@link staticPropertySource} for direct values.
+     * @param value Direct or reactive property input.
+     * @returns A source that yields concrete property selections.
+     */
+    protected abstract toSource(value: INPUT): PropertySource<SELECTION>;
+    /**
+     * Writes the current selection to the underlying component property.
+     * Undefined is used internally to clear the property when a binding is hidden or replaced.
+     * @param value Concrete property selection or undefined to clear the property.
+     */
+    protected abstract writeProperty(value: SELECTION | undefined): void;
+    private replaceDeterminer;
+    private rejectDisposed;
+}
+
+export interface MarkerEventMap {
+    Mount: CustomEvent;
+    Dispose: CustomEvent;
+}
+
+export interface MarkerExtensions {
+}
+
+export interface MarkerStaticExtensions {
+}
+
+export type ExtendableMarkerClass = MarkerConstructor & MarkerStaticExtensions;
+
+interface MarkerBuilderDefinition<A extends any[]> {
+    /**
+     * Returns the identifier text to store in the marker's comment node.
+     * @param args The arguments passed into the generated marker factory.
+     * @returns The comment text for the created marker.
+     */
+    id(...args: A): string;
+    /**
+     * Runs when the marker mounts and may return disposal cleanup.
+     * @param marker The marker instance created by the factory.
+     * @param args The arguments passed into the generated marker factory.
+     * @returns Optional cleanup to run when the marker disposes.
+     */
+    build(marker: Marker, ...args: A): CleanupFunction;
+}
+
+type MarkerConstructor = {
+    (id: string): Marker;
+    new (id: string): Marker;
+    prototype: Marker;
+    /**
+     * Returns the underlying Marker class for prototype extension.
+     * Use this when adding methods through module augmentation.
+     */
+    extend(): ExtendableMarkerClass;
+    /**
+     * Creates a marker factory from an id/build definition pair.
+     * The returned function creates markers lazily and wires their mount/dispose lifecycle automatically.
+     */
+    builder<A extends any[]>(definition: MarkerBuilderDefinition<A>): (...args: A) => Marker;
+};
+
+class MarkerClass extends Owner {
+    /** The underlying DOM comment node that this marker wraps. */
+    readonly node: Comment;
+    private readonly domTreeRegistration;
+    private readonly useHooks;
+    private mounted;
+    /**
+     * Creates a new marker comment with the given identifier text.
+     * @param id The comment text to store in the marker node.
+     */
+    constructor(id: string);
+    /** Lazily creates the marker's event manipulator for mount and dispose lifecycle events. */
+    get event(): EventManipulator<this, "marker", MarkerEventMap>;
+    /** Lazily creates and memoizes an OwnerManipulator for managing explicit owners. */
+    get owner(): OwnerManipulator<this>;
+    /** Disposes the marker and removes its comment node from the DOM. */
+    remove(): void;
+    /**
+     * Registers mount and optional dispose hooks tied to this marker's lifecycle events.
+     * @param onMount Called when the marker mounts. May return a cleanup function.
+     * @param onDispose Called after the marker disposes.
+     * @returns This marker for chaining.
+     */
+    use(onMount: () => CleanupFunction | undefined, onDispose?: () => unknown): this;
+    protected beforeDispose(): void;
+    protected afterDispose(): void;
+    /** @internal */
+    private dispatchMount;
+    private settleUseHook;
+    private clearOrphanCheck;
+    /** @internal */
+    refreshOrphanCheck(): void;
+    /** @internal Updates Kitsui-derived placement ownership from the current virtual tree. */
+    private refreshPlacementOwner;
+    private isManaged;
+}
+
+interface MarkerClass extends MarkerExtensions {
+}
+
+export type Marker = MarkerClass;
+
+export const Marker: MarkerConstructor & MarkerStaticExtensions;
+
+export class OwnerManipulator<HOST extends Owner & {
+    remove(): void;
+}> extends GenericClaimManipulator<HOST> {
+    private readonly refreshManagement;
+    constructor(owner: HOST, refreshManagement: () => void);
+    /**
+     * Adds an explicit owner claim to the host.
+     * A non-null id replaces any previous claim registered in the same slot.
+     * Anonymous claims are deduplicated by owner.
+     * An already disposed owner's claim ends at once, removing a host left with no other owner; it is reported as uncaught.
+     * @param owner Explicit owner to register.
+     * @param id Optional keyed claim slot.
+     * @returns The owning host for fluent chaining.
+     * @throws If the host attempts to own itself.
+     */
+    add(owner: Owner, id?: string | null): HOST;
+    /**
+     * Removes explicit owner claims by owner, by keyed id, or by the `(id, owner)` composite.
+     * @param owner Explicit owner whose claims should be removed.
+     * @returns The owning host for fluent chaining.
+     */
+    remove(owner: Owner): HOST;
+    /**
+     * Removes the explicit owner claim registered for a keyed id.
+     * @param id Keyed claim slot to clear.
+     * @returns The owning host for fluent chaining.
+     */
+    remove(id: string): HOST;
+    /**
+     * Removes the explicit owner claim matching the provided composite.
+     * When `id` is null, this removes the anonymous claim for that owner if present.
+     * @param id Keyed claim slot, or null for the anonymous owner slot.
+     * @param owner Explicit owner that registered the claim.
+     * @returns The owning host for fluent chaining.
+     */
+    remove(id: string | null, owner: Owner): HOST;
+    /**
+     * Returns one explicit owner if any are registered.
+     * When multiple owners are present, which owner is returned is not guaranteed.
+     * @returns One explicit owner or null when no owners are registered.
+     */
+    get(): Owner | null;
+    /**
+     * Returns every currently registered explicit owner without duplicates.
+     * @returns All explicit owners currently managing the host.
+     */
+    getAll(): Owner[];
+    protected onClaimsChanged(disposedOwnerRemoved?: boolean): void;
+}
+
+export type StyleValue = string | number;
+
+export type QueryExpression = `(${string})`;
+
+export interface AnimationMarker extends Marker {
+    readonly name: string;
+}
+
+export type KeyframesDefinition = Record<string, StyleDefinition | null | undefined>;
+
+export type StyleDefinition = ({
+    [KEY in keyof CSSStyleDeclaration as CSSStyleDeclaration[KEY] extends string ? KEY extends "animation" | "animationName" ? never : KEY : never]?: StyleValue | null | undefined;
+} & {
+    [KEY in `$${string}`]?: StyleValue | null | undefined;
+} & {
+    [KEY in `{${string}}`]?: StyleDefinition | null | undefined;
+} & {
+    animationName?: readonly AnimationMarker[] | AnimationMarker | "none" | null | undefined;
+});
+
+type StyleContainerSize = "inline-size" | "size";
+
+interface StyleContainerCapabilities {
+    size?: StyleContainerSize;
+    style?: true;
+    scrollState?: true;
+}
+
+type StyleContainerOptions = ({
+    size: StyleContainerSize;
+    style?: true;
+    scrollState?: true;
+} | {
+    size?: never;
+    style: true;
+    scrollState?: true;
+} | {
+    size?: never;
+    style?: true;
+    scrollState: true;
+});
+
+type StyleContainerFactory<CAPABILITIES extends StyleContainerCapabilities = object> = ({
+    readonly inlineSize: StyleContainerFactory<Omit<CAPABILITIES, "size"> & {
+        size: "inline-size";
+    }>;
+    readonly scrollState: StyleContainerFactory<Omit<CAPABILITIES, "scrollState"> & {
+        scrollState: true;
+    }>;
+    readonly size: StyleContainerFactory<Omit<CAPABILITIES, "size"> & {
+        size: "size";
+    }>;
+    readonly style: StyleContainerFactory<Omit<CAPABILITIES, "style"> & {
+        style: true;
+    }>;
+} & (CAPABILITIES extends StyleContainerOptions ? {
+    name(name: string): StyleContainer<CAPABILITIES>;
+} : object));
+
+type StyleContainerStuckSide = "block-end" | "block-start" | "bottom" | "inline-end" | "inline-start" | "left" | "none" | "right" | "top";
+
+type StyleContainerSnappedAxis = "block" | "both" | "inline" | "none" | "x" | "y";
+
+type StyleContainerScrollDirection = Exclude<StyleContainerStuckSide, "none"> | "block" | "inline" | "none" | "x" | "y";
+
+type StyleContainerPropertyName = `$${string}` | `--${string}`;
+
+type StyleContainerDefinition = {
+    readonly containerName: string;
+    readonly containerType?: string;
+};
+
+interface StyleContainerSizeQueries {
+    query(expression: QueryExpression, definition: StyleDefinition): StyleDefinition;
+}
+
+interface StyleContainerStyleQueries {
+    style(expression: QueryExpression, definition: StyleDefinition): StyleDefinition;
+    styleProperty(propertyName: StyleContainerPropertyName, value: StyleValue, definition: StyleDefinition): StyleDefinition;
+}
+
+interface StyleContainerScrollStateQueries {
+    scrollState(expression: QueryExpression, definition: StyleDefinition): StyleDefinition;
+    scrolled(direction: StyleContainerScrollDirection, definition: StyleDefinition): StyleDefinition;
+    scrollable(direction: StyleContainerScrollDirection, definition: StyleDefinition): StyleDefinition;
+    snapped(axis: StyleContainerSnappedAxis, definition: StyleDefinition): StyleDefinition;
+    stuck(definition: StyleDefinition): StyleDefinition;
+    stuck(side: StyleContainerStuckSide, definition: StyleDefinition): StyleDefinition;
+}
+
+type StyleContainer<OPTIONS extends StyleContainerOptions> = (StyleContainerDefinition & (OPTIONS extends {
+    size: StyleContainerSize;
+} ? StyleContainerSizeQueries : object) & (OPTIONS extends {
+    style: true;
+} ? StyleContainerStyleQueries : object) & (OPTIONS extends {
+    scrollState: true;
+} ? StyleContainerScrollStateQueries : object));
+
+type StyleClassConstructor = {
+    (className: string, definition: StyleDefinition): Style.Class;
+    new (className: string, definition: StyleDefinition): Style.Class;
+    prototype: Style.Class;
+};
+
+class StyleClass {
+    readonly className: string;
+    readonly afterClassNames: readonly string[];
+    readonly definition: Readonly<StyleDefinition>;
+    readonly cssText: string;
+    constructor(className: string, definition: StyleDefinition, cssText: string, afterClassNames: readonly string[]);
+    toString(): string;
+}
+
+function mountStylesheet(): void;
+
+function unmountStylesheet(): void;
+
+export function resetStyles(): void;
+
+export function Style(definition: StyleDefinition): StyleDefinition;
+
+export namespace Style {
+    /** @group Style.Class */
+    type Class = StyleClass;
+    /** A spreadable named CSS query container with methods gated by its configured capabilities. */
+    type Container<CAPABILITIES extends StyleContainerOptions = StyleContainerOptions> = StyleContainer<CAPABILITIES>;
+    /**
+     * Creates or retrieves a CSS stylesheet entry with the given class name and style definition.
+     * Can be called with or without the `new` keyword.
+     *
+     * The style is immediately registered in a `<style>` element and available for use.
+     * CSS property names are converted from camelCase to kebab-case.
+     * Custom variables are prefixed with `$` in the definition and become `--` in CSS.
+     *
+     * @param className - Unique identifier for the style class. Must be unique or identical rules.
+     * @param definition - CSS property definitions to register.
+     * @returns The registered Style instance with a `.className` property.
+     * @throws If `className` is already registered with different rules.
+     *
+     * @example
+     * const cardStyle = Style.Class("card", { backgroundColor: "#fff", borderRadius: "8px" });
+     * // className: "card", renders: .card { background-color: #fff; border-radius: 8px }
+     * @group Style.Class
+     */
+    const Class: StyleClassConstructor & {
+        prototype: StyleClass;
+    };
+    /**
+     * Immutable factory for named CSS query containers with capability-gated query helpers.
+     * Select one or more capabilities, then finish with `.name(...)`. The `.size` and
+     * `.inlineSize` getters replace one another, so the last selected size capability wins.
+     *
+     * The finalized object can be spread into a `StyleDefinition`; only `containerName` and
+     * the configured CSS `containerType` value are enumerable.
+     *
+     * @example
+     * const cardContainer = Style.Container
+     *   .inlineSize
+     *   .style
+     *   .scrollState
+     *   .name("card");
+     * const containerStyle = Style.Class("card-container", { ...cardContainer });
+     * const cardStyle = Style.Class("card", {
+     *   ...cardContainer.query("(inline-size > 30rem)", { display: "grid" }),
+     * });
+     */
+    const Container: StyleContainerFactory;
+    /**
+     * Creates styles that will be rendered after the given dependency styles.
+     * Useful for ensuring CSS specificity or cascading order when styles depend on others.
+     *
+     * @param classes - One or more Style instances that this style should be ordered after.
+     * @returns An object with a `Class` method for defining the dependent style.
+     *
+     * @example
+     * const base = Style.Class("base", { color: "black" });
+     * const accent = Style.after(base).Class("accent", { color: "red" });
+     * // In the stylesheet, .base appears before .accent
+     */
+    function after(...classes: Style.Class[]): {
+        Class(className: string, definition: StyleDefinition): Style.Class;
+    };
+}
+
+export function StyleAnimation(name: string, keyframes: KeyframesDefinition): AnimationMarker;
+
+export const StyleReset: (definition: StyleDefinition) => Marker;
+
+export const StyleRoot: (definition: StyleDefinition) => Marker;
+
+export const StyleSelector: (selector: string, definition: StyleDefinition) => Marker;
+
+export const StyleImport: (url: string) => Marker;
+
+export type FontFaceDefinition = StyleDefinition & {
+    fontFamily: string;
+    src: string;
+    fontDisplay?: "auto" | "block" | "swap" | "fallback" | "optional";
+    unicodeRange?: string;
+};
+
+export const StyleFontFace: (definition: FontFaceDefinition) => Marker;
+
+export function elements(tagName: keyof HTMLElementTagNameMap, definition: StyleDefinition): StyleDefinition;
+
+export const whenFirst: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenNotFirst: (definition: StyleDefinition) => StyleDefinition;
+
+const whenAfterSelf: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenLast: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenNotLast: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenMiddle: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenEmpty: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenFull: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenOdd: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenEven: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenHover: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenHoverSelf: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenActive: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenActiveSelf: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenDisabled: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenFocus: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenFocusSelf: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenFocusAny: (definition: StyleDefinition) => StyleDefinition;
+
+export const whenFocusAnySelf: (definition: StyleDefinition) => StyleDefinition;
+
+export const pseudoBefore: (definition: StyleDefinition) => StyleDefinition;
+
+export const pseudoAfter: (definition: StyleDefinition) => StyleDefinition;
+
+export function mediaQuery(expression: QueryExpression, definition: StyleDefinition): StyleDefinition;
+
+export function lightScheme(definition: StyleDefinition): StyleDefinition;
+
+export function darkScheme(definition: StyleDefinition): StyleDefinition;
+
+export function whenOpen(definition: StyleDefinition): StyleDefinition;
+
+export function whenClosed(definition: StyleDefinition): StyleDefinition;
+
+export type StyleAttributeValue = StyleValue | null | undefined;
+
+type ReactiveStyleAttributeValue = StyleValue | null;
+
+export type StyleAttributeValueInput = StyleAttributeValue | State.Readonly<ReactiveStyleAttributeValue>;
+
+export type StyleAttributeDefinition = ({
+    [KEY in keyof CSSStyleDeclaration as KEY extends string ? CSSStyleDeclaration[KEY] extends string ? KEY extends "animation" | "animationName" ? never : KEY : never : never]?: StyleAttributeValueInput;
+} & {
+    [KEY in `$${string}`]?: StyleAttributeValueInput;
+});
+
+export type StyleAttributeInput = StyleAttributeDefinition | State.Readonly<StyleAttributeDefinition | null>;
+
+export class StyleManipulator<OWNER extends Owner> {
+    private readonly owner;
+    private readonly element;
+    private readonly layers;
+    private reportedReactiveLayerBuildup;
+    /**
+     * @param owner The owner managing this manipulator's lifecycle.
+     * @param element The element whose inline styles are controlled.
+     */
+    constructor(owner: OWNER, element: HTMLElement);
+    /**
+     * Sets inline styles from a direct definition or a subscribable definition source.
+     * Each property can also be driven by its own subscribable value.
+     * Nullish property values remove that property from the inline style attribute.
+     * @param value Direct or reactive inline style definition.
+     * @returns The owner of this manipulator.
+     */
+    set(value: StyleAttributeInput): OWNER;
+    /**
+     * Reactive layers can't be pruned (their property sets can change), so they live until the owner disposes.
+     * Many on one component almost always means `style.set(state)` is being called repeatedly instead of once.
+     */
+    private reportReactiveLayerBuildup;
+    /**
+     * Drops static layers that can never win a property again: every property they define is also defined by a later
+     * static layer. Reactive-definition layers are kept, since their property set can change. Without this, repeatedly
+     * restyling a component (e.g. once per Breakdown pass) would keep every past layer alive until disposal.
+     */
+    private pruneShadowedLayers;
+    private installDefinition;
+    private releaseLayerProperties;
+    private releaseLayer;
+    private writeResolvedProperty;
+    private writeProperty;
+    private rejectDisposed;
+}
+
+type TokenName = `$${string}`;
+
+type TokenOverrides<NAME extends TokenName> = {
+    readonly [KEY in NAME]?: StyleValue;
+};
+
+type NewTokenValues<VALUES, EXISTING extends TokenName = never> = {
+    readonly [KEY in keyof VALUES]: KEY extends EXISTING ? never : KEY extends TokenName ? StyleValue : never;
+};
+
+function resolveStyleTokenReference(definition: object, name: string): StyleValue | undefined;
+
+class StyleTokenSet<NAME extends TokenName> {
+    constructor(values: Readonly<Record<TokenName, StyleValue>>);
+    /**
+     * Returns new values for some of this set's tokens, to spread into a `Style.Class`, `StyleSelector` or inline
+     * style so they apply within that scope. Unknown token names are rejected.
+     */
+    override(values: TokenOverrides<NAME>): TokenOverrides<NAME>;
+    /**
+     * Returns a new set with this set's tokens plus more, whose values can reference this set's tokens.
+     * Existing tokens cannot be redefined; override them in a scope instead.
+     */
+    extend<const VALUES extends Readonly<Record<TokenName, StyleValue>>>(define: (tokens: StyleTokens<NAME>) => VALUES & NewTokenValues<VALUES, NAME>): StyleTokens<NAME | (keyof VALUES & TokenName)>;
+}
+
+export type StyleTokens<NAME extends TokenName = TokenName> = StyleTokenSet<NAME> & {
+    readonly [KEY in NAME]: KEY;
+};
+
+export function StyleTokens<const VALUES extends Readonly<Record<TokenName, StyleValue>>>(values: VALUES & NewTokenValues<VALUES>): StyleTokens<keyof VALUES & TokenName>;
+
+type SortableDraggableItem<TItem extends Component> = TItem & DraggableComponent<TItem>;
+
+export interface SortableExtensions<T, TItem extends Component = Component, K extends PropertyKey = number> {
+    readonly sortable: Sortable<T, TItem, K>;
+}
+
+export interface Sortable<T, TItem extends Component = Component, K extends PropertyKey = number> {
+    readonly dragging: State.Readonly<SortableDraggableItem<TItem> | null>;
+    readonly items: State.Readonly<readonly T[]>;
+    readonly phase: State.Readonly<"idle" | "sorting">;
+    readonly preview: State.Readonly<readonly T[]>;
+    cancel(): void;
+    dispose(): void;
+}
+
+export interface SortableTransfer<T> {
+    readonly label: string | undefined;
+    readonly type?: (value: T) => T;
+}
+
+export interface SortableTransferContext<T, TItem extends Component = Component, K extends PropertyKey = number> {
+    readonly item: T;
+    readonly key: K;
+    readonly sortable: Component & SortableExtensions<T, TItem, K>;
+}
+
+export interface SortableOptions<T, TItem extends Component = Component, K extends PropertyKey = number> {
+    readonly canTransferIn?: (context: SortableTransferContext<T, TItem, K>) => boolean;
+    readonly canTransferOut?: (context: SortableTransferContext<T, TItem, K>) => boolean;
+    readonly key?: (item: T, index: number) => K;
+    placeholder(component: SortableDraggableItem<TItem>, key: K): Component;
+    render(item: State.Readonly<T>, key: K, index: number): TItem;
+    readonly transfer?: SortableTransfer<T>;
+}
+
+type SortableInput<T> = readonly T[] | State.Readonly<readonly T[]>;
+
+interface SortableRecord<T, TItem extends Component, K extends PropertyKey> {
+    readonly cleanup: CleanupFunction;
+    readonly component: SortableDraggableItem<TItem>;
+    readonly key: K;
+    readonly state: State<T>;
+}
+
+interface ActiveSortSession<T, TItem extends Component, K extends PropertyKey> {
+    readonly dragging: SortableDraggableItem<TItem>;
+    item: T;
+    readonly key: K;
+    placeholder: Component | null;
+    source: SortableController<T, TItem, K>;
+    target: SortableController<any, any, any>;
+    targetIndex: number;
+}
+
+class SortableController<T, TItem extends Component = Component, K extends PropertyKey = number> implements Sortable<T, TItem, K> {
+    readonly component: Component & SortableExtensions<T, TItem, K>;
+    private readonly input;
+    private readonly options;
+    readonly dragging: State<SortableDraggableItem<TItem> | null>;
+    readonly items: State<readonly T[]>;
+    readonly phase: State<"idle" | "sorting">;
+    readonly preview: State<readonly T[]>;
+    private readonly recordsByKey;
+    private cleanupDisposeEvent;
+    private currentOrder;
+    private disposedValue;
+    private previewOrder;
+    private releaseSourceSubscription;
+    constructor(component: Component & SortableExtensions<T, TItem, K>, input: SortableInput<T>, options: SortableOptions<T, TItem, K>);
+    cancel(): void;
+    canAcceptSession(session: ActiveSortSession<any, any, any>): boolean;
+    dispose(): void;
+    handleDragStart(record: SortableRecord<T, TItem, K>, detail: DragEventDetail): void;
+    handleDragMove(detail: DragEventDetail): void;
+    handleDragEnd(event: Event, detail: DragEventDetail): void;
+    handleDragCancel(): void;
+    previewSession(session: ActiveSortSession<any, any, any>, point: {
+        readonly x: number;
+        readonly y: number;
+    }): void;
+    private cleanupSession;
+    private cancelSession;
+    private cancelDragSession;
+    private clearPreviewFromSession;
+    private suspendPlaceholder;
+    private commitSession;
+    private normalize;
+    private keyFor;
+    private syncItems;
+    private createRecord;
+    private removeRecord;
+    private placeRecords;
+    private placePlaceholder;
+    private baseOrderForSession;
+    private previewOrderForSession;
+    private previewValuesForSession;
+    private recordAtInsertionIndex;
+    private resolveInsertionIndex;
+    private insertionSlotsForSession;
+    private mergeActivePreviewOrder;
+    private insertKeyBySourceNeighbors;
+    private transferContextFor;
+}
+
+type SortableConstructor = {
+    <T, TItem extends Component = Component, K extends PropertyKey = number>(this: Component | void, input: SortableInput<T>, options: SortableOptions<T, TItem, K>): Component & SortableExtensions<T, TItem, K>;
+    Transfer<T>(label?: string): SortableTransfer<T>;
+};
+
+export const Sortable: SortableConstructor;
+
+export type TextValue = string | number | bigint | boolean;
+
+export type TextSelection = TextValue | null | undefined;
+
+type ReactiveTextSelection = Exclude<TextSelection, undefined>;
+
+export type TextInput = TextSelection | State.Readonly<ReactiveTextSelection>;
+
+export class TextManipulator<OWNER extends Component> extends GenericPropertyManipulator<OWNER, TextInput, ReactiveTextSelection> {
+    /**
+     * Sets the element's text content from a direct value or subscribable source.
+     * Nullish values clear the text content.
+     * @param value Direct or reactive text input.
+     * @returns The owning component for fluent chaining.
+     */
+    set(value: TextInput): OWNER;
+    /**
+     * Shows or clears text content based on a boolean source.
+     * When visible, the latest text value is applied; when hidden, the text content is cleared.
+     * @param visible Boolean source controlling whether text is shown.
+     * @param value Direct or reactive text input.
+     * @returns The owning component for fluent chaining.
+     */
+    bind(visible: State.Readonly<boolean>, value: TextInput): OWNER;
+    protected toSource(value: TextInput): PropertySource<ReactiveTextSelection>;
+    protected writeProperty(value: ReactiveTextSelection | undefined): void;
+}
+
+type ArgsOf<F> = F extends (...args: infer A) => unknown ? A : never;
+
+type ReturnOf<F> = F extends (...args: never[]) => infer R ? R : never;
+
+type TailOf<A> = A extends [unknown?, ...infer T] ? T : never;
+
+type UndefinedFromVoid<V> = V extends void ? undefined : V;
+
+type OnMethod<H, F, R> = {
+    on(this: object, owner: Owner | null, handler: Emitter.HandlerInput<H, F>, priority?: number): R;
+}["on"];
+
+type ClassOnMethod<H, F> = {
+    on(this: object, owner: Owner | null, handler: Emitter.HandlerInput<H, F>, priority?: number): void;
+}["on"];
+
+type OwnedOnMethod<H, F, R> = {
+    on(this: object, handler: Emitter.HandlerInput<H, F>, priority?: number): R;
+}["on"];
+
+type UntilOnMethod<H, F> = {
+    on(this: object, handler: Emitter.HandlerInput<H, F>, priority?: number): H;
+    on(this: object, owner: Owner | null, handler: Emitter.HandlerInput<H, F>, priority?: number): H;
+}["on"];
+
+type OffMethod<H, F, R> = {
+    off(this: object, handler: Emitter.HandlerInput<H, F>, priority?: number): R;
+}["off"];
+
+type EmitMethod<H, F> = {
+    emit(this: object, ...args: ArgsOf<F>): H;
+}["emit"];
+
+type FirstMethod<F> = {
+    first(this: object, ...args: ArgsOf<F>): UndefinedFromVoid<ReturnOf<F>> | undefined;
+}["first"];
+
+type ReduceMethod<F> = {
+    reduce<A extends ReturnOf<F> & ArgsOf<F>[0]>(this: object, value: A, ...args: TailOf<ArgsOf<F>>): undefined extends A ? ReturnOf<F> : A;
+}["reduce"];
+
+type CollectMethod<F> = {
+    collect(this: object, ...args: ArgsOf<F>): Array<ReturnOf<F>>;
+}["collect"];
+
+type AsyncMethod<F> = {
+    async(this: object, ...args: ArgsOf<F>): Promise<Array<Awaited<ReturnOf<F>>>>;
+}["async"];
+
+type NextMethod<F> = {
+    next(this: object, signal?: AbortSignal | Owner | null, priority?: number): Promise<ArgsOf<F>>;
+}["next"];
+
+type HasMethod<H, F> = {
+    has(this: object, handler?: Emitter.HandlerInput<H, F>, priority?: number): boolean;
+}["has"];
+
+type LimitMethod<R> = {
+    limit(this: object, max: number): R;
+}["limit"];
+
+export class Emitter<out H, out E> {
+    private readonly eventHost;
+    private static classEmitters;
+    /**
+     * Receives misuse reports from every emitter and element event, for the whole process, like `traceOrphans`.
+     * `null` restores the default, which logs each kind of warning for each event once through `console.warn`.
+     */
+    static warnings(handler: ((warning: Emitter.Warning) => void) | null): void;
+    /** Class-level subscriptions: they apply to every instance of the class and of its subclasses, including ones defined later. */
+    static of<THost extends {
+        readonly event: Emitter<unknown, unknown>;
+    }>(cls: {
+        readonly prototype: THost;
+    }): Emitter.ClassLevel<THost, EventsOf<THost>>;
+    private readonly classInfo;
+    private instanceLists;
+    private wheres;
+    private cellLimits;
+    private closedValue;
+    private emitView;
+    private firstView;
+    private reduceView;
+    private hasView;
+    private verbViews;
+    /** @param eventHost The value handlers receive first, and whose class selects class-level subscriptions. `null` fires instance subscriptions only. */
+    constructor(eventHost: H);
+    /** Whether this emitter is closed: it fires nothing and subscribing warns instead of subscribing. */
+    get closed(): boolean;
+    /** `emitter.on.x(owner, handler, priority?)`: subscribes until `owner` disposes. A `null` owner lives as long as the emitter. */
+    get on(): Emitter.On<H, E>;
+    /** `emitter.once.x(owner, handler, priority?)`: like `on`, consumed by the first emit it fires in. */
+    get once(): Emitter.On<H, E>;
+    /** `emitter.off.x(handler, priority?)`: removes the subscription with this handler and priority. Returns the host. */
+    get off(): Emitter.Off<H, E>;
+    /** The same subscribing verbs with the host as the owner. */
+    get owned(): Emitter.Owned<H, E>;
+    /**
+     * `emitter.emit.x(...args)`, or `emitter.emit("x", ...args)` for an event named at runtime: fires every handler. Returns the host.
+     * The view is a function without `Function.prototype`, so `emit.call`, `emit.apply`, `emit.bind` and `emit.toString` are events like
+     * any other, and events named `name` or `length` are reached by calling.
+     */
+    get emit(): Emitter.Emit<H, E>;
+    /** `emitter.first.x(...args)`: fires every handler, returning the first non-nullish result in priority order. */
+    get first(): Emitter.First<E>;
+    /**
+     * `emitter.reduce.x(value, ...args)`: threads the first argument through every handler, returning the last result.
+     *
+     * For decisions made from one call's arguments, like the damage of one hit from one attacker. A value that is state, read by formulas,
+     * stats or UI, belongs in a model's derived, shaped by plugins through `compose`, so it stays cached and its `$x` hears changes.
+     * @example
+     * ```
+     * Emitter.of(Human).on.getDamageTaken(mod, (human, damage, attacker) => attacker.undead ? damage * 2 : damage);
+     * const taken = human.event.reduce.getDamageTaken(rawDamage, attacker);
+     * ```
+     */
+    get reduce(): Emitter.Reduce<E>;
+    /** `emitter.collect.x(...args)`: fires every handler, returning their results. */
+    get collect(): Emitter.Collect<E>;
+    /** `await emitter.async.x(...args)`: fires handlers one at a time in priority order, awaiting each. */
+    get async(): Emitter.Async<E>;
+    /** `await emitter.parallel.x(...args)`: fires every handler, awaiting all of them together. */
+    get parallel(): Emitter.Async<E>;
+    /** `await emitter.next.x(signal?, priority?)`: the arguments of the next emit. An aborted signal or disposed owner rejects with the abort reason. */
+    get next(): Emitter.Next<E>;
+    /**
+     * `emitter.has.x()`: whether emitting would fire anything, for skipping expensive argument construction.
+     * `emitter.has.x(handler, priority?)`: whether this emitter holds that exact subscription, as `off` would remove it.
+     */
+    get has(): Emitter.Has<H, E>;
+    /** `emitter.when.x`: a trigger for {@link Emitter.until} that fires on this event. */
+    get when(): Emitter.When<E>;
+    /** `emitter.limit.x(max)`: how many subscriptions this event can have before the `possible-leak` warning. Returns the host. */
+    get limit(): Emitter.Limit<H, E>;
+    /** Starts a subscription that ends at the first of `triggers`: an event from `when`, an owner disposing, a state changing, or a promise settling. */
+    until(...triggers: Emitter.Trigger[]): Emitter.Until<H, E>;
+    /** Prevents further subscriptions and emits and releases every instance subscription. Class-level subscriptions are unaffected. */
+    close(): void;
+    /** Reopens a closed emitter, with no instance subscriptions. An emitter whose host owner has disposed stays closed. */
+    open(): void;
+    private verbView;
+    private snapshotCell;
+    /** The handlers that fire for this host: the class's and its own, less those whose where is `false` for it. */
+    private handlersFor;
+    private eventsClosed;
+    private eventOwner;
+    private subscribeCell;
+    private unsubscribeCell;
+    private setCellLimit;
+    private hasHandlers;
+    private nextValue;
+}
+
+export namespace Emitter {
+    /** A handler for event signature `F` on host `H`. */
+    type Handler<H, F> = (host: H, ...args: ArgsOf<F>) => ReturnOf<F>;
+    /** A handler, or a state holding one, which follows it and fires nothing while it holds `null`. */
+    type HandlerInput<H, F> = Handler<H, F> | State.Readonly<Handler<H, F> | null | undefined>;
+    /**
+     * Which instances class-level subscriptions fire for, as a state per instance. It is called once per instance, and again only after the
+     * subscriptions of the instance's class change. The states it returns are followed, so when one changes only the instances that returned it
+     * pick again, and a state per instance, such as one forwarded from the instance's own type, stays cheap.
+     */
+    type Where<H> = (host: H) => State.Readonly<boolean>;
+    /**
+     * Which key an instance has, as the instance's own state, for a keyed {@link ClassLevel.where}. It is called once per instance, and again
+     * only after the subscriptions of the instance's class change.
+     */
+    type WhereKey<H, K> = (host: H) => State.Readonly<K>;
+    /**
+     * Whether the instances whose key holds `key` fire, as one state shared by all of them. It is called once per key value, keys compared as
+     * `Map` keys are, and that state is followed once for every instance with the key.
+     */
+    type WhereKeyFilter<K> = (key: K) => State.Readonly<boolean>;
+    /** Class-level subscribing verbs limited by a {@link Where}, returned by `Emitter.of(C).where`. */
+    interface ClassWhere<out H, out E> {
+        readonly on: {
+            [K in keyof E]-?: ClassOnMethod<H, E[K]>;
+        };
+        readonly once: {
+            [K in keyof E]-?: ClassOnMethod<H, E[K]>;
+        };
+        readonly self: {
+            [K in keyof E]-?: ClassOnMethod<H, E[K]>;
+        };
+    }
+    type On<H, E> = {
+        [K in keyof E]-?: OnMethod<H, E[K], H>;
+    };
+    type Off<H, E> = {
+        [K in keyof E]-?: OffMethod<H, E[K], H>;
+    };
+    type OwnedOn<H, E> = {
+        [K in keyof E]-?: OwnedOnMethod<H, E[K], H>;
+    };
+    type UntilOn<H, E> = {
+        [K in keyof E]-?: UntilOnMethod<H, E[K]>;
+    };
+    /** Events named `name` or `length` are reached by calling, as `emit("name", ...)`: the view is a function, which keeps both. */
+    type Emit<H, E> = {
+        [K in keyof E]-?: EmitMethod<H, E[K]>;
+    } & EmitCall<H, E>;
+    type EmitCall<H, E> = <K extends keyof E>(event: K, ...args: ArgsOf<E[K]>) => H;
+    type First<E> = {
+        [K in keyof E]-?: FirstMethod<E[K]>;
+    };
+    type Reduce<E> = {
+        [K in keyof E]-?: ReduceMethod<E[K]>;
+    };
+    type Collect<E> = {
+        [K in keyof E]-?: CollectMethod<E[K]>;
+    };
+    type Async<E> = {
+        [K in keyof E]-?: AsyncMethod<E[K]>;
+    };
+    type Next<E> = {
+        [K in keyof E]-?: NextMethod<E[K]>;
+    };
+    type Has<H, E> = {
+        [K in keyof E]-?: HasMethod<H, E[K]>;
+    };
+    type When<E> = {
+        readonly [K in keyof E]-?: EventTrigger;
+    };
+    type Limit<H, E> = {
+        [K in keyof E]-?: LimitMethod<H>;
+    };
+    /** The subscribing verbs with the host as the owner. */
+    interface Owned<out H, out E> {
+        readonly on: OwnedOn<H, E>;
+        readonly once: OwnedOn<H, E>;
+        readonly off: Off<H, E>;
+    }
+    /** Class-level subscribing verbs, returned by {@link Emitter.of}. */
+    interface ClassLevel<out H, out E> {
+        /**
+         * `on.x(owner, handler, priority?)`: observes every instance of this class and its subclasses. `null` lives as long as the class.
+         * At equal priority, observers of a subclass run before observers of its parent.
+         */
+        readonly on: {
+            [K in keyof E]-?: ClassOnMethod<H, E[K]>;
+        };
+        /** Like `on`, consumed by the first emit it fires in. */
+        readonly once: {
+            [K in keyof E]-?: ClassOnMethod<H, E[K]>;
+        };
+        /**
+         * `self.x(owner, handler, priority?)`: the class's own behaviour for this event, for every instance of it and its subclasses, like
+         * a method. At equal priority it runs after observers, parent class first, so a subclass's behaviour extends its parent's as an
+         * override calling `super` would. Ends with `owner`; `null` lives as long as the class.
+         */
+        readonly self: {
+            [K in keyof E]-?: ClassOnMethod<H, E[K]>;
+        };
+        /**
+         * `where(host => state).on.x(owner, handler, priority?)`: like `on`, `once` and `self`, for the instances whose state is `true`.
+         * The rest skip it, as if it weren't there, and their `has.x()` doesn't count it. Subscribing the same handler and priority again
+         * replaces the where, or removes it when subscribed without one, as it replaces the owner.
+         * @example
+         * ```
+         * Emitter.of(Doodad).where(doodad => handlesType(doodad.type)).on.specialTick(mod, handler);
+         * ```
+         */
+        where(filter: Where<H>): ClassWhere<H, E>;
+        /**
+         * `where(host => keyState, key => sharedState).on.x(owner, handler, priority?)`: like `where`, for instances whose state is shared by
+         * every instance with the same key. Each instance follows only its own key state, and each key's shared state is asked for and followed
+         * once, so thousands of instances of a few keys allocate and link nothing per instance.
+         * @example
+         * ```
+         * Emitter.of(Doodad).where(doodad => doodad.$type, type => handlesType(type)).on.specialTick(mod, handler);
+         * ```
+         */
+        where<K>(key: WhereKey<H, K>, filter: WhereKeyFilter<K>): ClassWhere<H, E>;
+        /** `off.x(handler, priority?)`: removes an `on` or `once` subscription made at this class. */
+        readonly off: {
+            [K in keyof E]-?: OffMethod<H, E[K], void>;
+        };
+        /** `has.x()`: whether any class-level handler applies here. `has.x(handler, priority?)`: whether `on` or `once` holds it at this class. */
+        readonly has: Has<H, E>;
+        /** `when.x`: a trigger for {@link Emitter.until} that fires when any instance emits this event. */
+        readonly when: When<E>;
+        readonly limit: {
+            [K in keyof E]-?: LimitMethod<void>;
+        };
+    }
+    /** A trigger firing on one event, from `emitter.when.x` or a component's `event.when.x`. */
+    interface EventTrigger {
+        readonly emitter: object;
+        readonly event: string;
+    }
+    /** What can end an {@link Emitter.until} subscription. A state ends it on any change, whatever the value. */
+    type Trigger = EventTrigger | Owner | State.Readonly<unknown> | PromiseLike<unknown>;
+    /** A subscription being limited by triggers. */
+    interface Until<out H, out E> {
+        until(...triggers: Trigger[]): Until<H, E>;
+        /** `on.x(handler, priority?)` ends at the triggers. `on.x(owner, handler, priority?)` also ends at `owner`, without ending other subscriptions made through this `until`. */
+        readonly on: UntilOn<H, E>;
+        /** Like `on`, consumed by the first emit it fires in. */
+        readonly once: UntilOn<H, E>;
+    }
+    type Warning = {
+        readonly kind: "closed-subscribe" | "closed-emit" | "until-released";
+        readonly event: string;
+        readonly host: unknown;
+    } | {
+        readonly kind: "possible-leak";
+        readonly event: string;
+        readonly host: unknown;
+        readonly count: number;
+        readonly max: number;
+    };
+}
+
+type EventsOf<THost extends {
+    readonly event: Emitter<unknown, unknown>;
+}> = THost["event"] extends Emitter<unknown, infer E> ? E : never;
+
+type Nullish = null;
+
+export type Mapper<T, TMapped> = (value: T, oldValue?: T) => TMapped;
+
+export const AsyncPending: Readonly<{
+    readonly type: "pending";
+}>;
+
+export type AsyncPending = typeof AsyncPending;
+
+export interface AsyncResolved<T> {
+    readonly type: "resolved";
+    readonly value: T;
+}
+
+export interface AsyncRejected<E> {
+    readonly type: "rejected";
+    readonly error: E;
+}
+
+export type AsyncResult<T, E> = AsyncPending | AsyncResolved<T> | AsyncRejected<E>;
+
+export type AsyncSettled<T, E> = AsyncResolved<T> | AsyncRejected<E>;
+
+export interface AsyncState<T, E> extends State.Readonly<AsyncResult<T, E>> {
+    /**
+     * The latest accepted resolved or rejected result, or `null` before the first settlement.
+     * Starting a newer evaluation does not clear this State.
+     */
+    readonly lastSettled: State.Readonly<AsyncSettled<T, E> | null>;
+}
+
+interface RecomputableState<T> extends State.Readonly<T> {
+    /**
+     * Recomputes the current value of the state by reapplying all mapping and transformation functions.
+     * Useful when external conditions affecting the mapped values have changed and a manual update is needed.
+     */
+    recompute(): void;
+}
+
+interface Table {
+    /** Unique within an inheritance chain; prefixes the class's slots. */
+    readonly name: string;
+    /** Plain and forward-section keys alike: each is a state, read from its own slot or through a forward. */
+    readonly state: readonly string[];
+    /** The keys of the declaration's forward section: states read through a forward, which `forward` contributors can't pick. */
+    readonly forwards: readonly string[];
+    /** Each derived with the state and derived of the lineage it reads unguarded. Order gives each its dirty bit. */
+    readonly derived: Readonly<Record<string, readonly string[]>>;
+    /**
+     * Each derived that compares other reads on every access, with the path each reads as written, `?.` as `.`:
+     * `"this.type"`, `"this.description.attack"`. Paths rooted at a state or derived of the lineage are pushed.
+     */
+    readonly guards: Readonly<Record<string, readonly string[]>>;
+    /** Derived whose body runs on every read. */
+    readonly volatile: readonly string[];
+}
+
+function lock(owner: Owner, locked: State.Readonly<boolean>): void;
+
+function verify(host: object, compare?: (a: unknown, b: unknown) => boolean): Fields.Mismatch[];
+
+function equals(a: unknown, b: unknown): boolean;
+
+const runtime: {
+    /** The compose generation, already shifted into the high bits of a dirty word. Never zero, so an unset word reads as stale. */
+    generation: number;
+    /** How many observed lazy states must be polled every flush. Written by LazyState. */
+    observing: number;
+    /** Nonzero while a model write must schedule a flush: something is polled and no flush is pending. Written by LazyState. */
+    wake: number;
+    /** Above zero while a derived computes. Anything that must not run inside one, like a seeded random, can throw on this. */
+    computing: number;
+    /** A lazy state's value may have changed: queues it for the next flush if anything eager listens. Set by LazyState. */
+    touch: (_state: unknown) => void;
+    /** Every lazy state's value may have changed, after a compose loaded or unloaded. Set by LazyState. */
+    touchAll: () => void;
+    /** The `$x` state of a field, made on first use. Set by LazyState. */
+    of: (_host: object, _key: string, _writable: boolean) => unknown;
+    /** A model's state was written, on a host with a linked `$x` or while `wake` is set. Set by LazyState. */
+    onWrite: (_host: object, _key: string) => void;
+    /** Carries a write to `host[key]` to everything lazy that reads it. */
+    propagate(host: object, key: string): void;
+    /** A host's pulling links changed: its observed `$x` classify again. Set by LazyState. */
+    reclassify: (_host: object) => void;
+    /**
+     * Whether `host[key]` can change with no write reaching it, through a check, a rerun, or a link to a state that can: its `$x` must
+     * be polled, and readers that cache must read it again.
+     */
+    pushless(host: object, key: string): boolean;
+    /** Before the derived `host[key]` trusts its cached value: reads what it may find changed, so the change dirties it. */
+    pull(host: object, keys: readonly string[] | null, key: string): void;
+    /**
+     * A derived just computed `value`: if it changes unpushed and differs, its readers are dirtied and lazy ones told, as for a write.
+     * Its watched `$x` aren't touched: they're polled, and a delivery from inside a read could arrive after a newer one.
+     */
+    discover(host: object, key: string, previous: unknown, value: unknown): void;
+    /** A host computes for the first time since a compose or forward change: its pull links classify again. */
+    regenerated(host: object): void;
+    /** Dirties the derived a state's write reaches in other classes of the lineage. */
+    dirty(host: object, target: unknown): void;
+    /** Links a forward field's state to its host, for generated forward fields. */
+    bindForward(host: object, key: string, state: unknown): State<unknown>;
+    /** What a plain state field reads while its class has forward contributors for it. */
+    forwardRead(host: object, key: string, chain: unknown, own: unknown): unknown;
+    /** Writes a plain state field through its pick, if it has one; says whether it did. */
+    forwardWrite(host: object, key: string, chain: unknown, value: unknown): boolean;
+    /** A plain state field whose `o_` slot is `keys` was written: those forwarded keys select again. */
+    ownWrite(host: object, keys: unknown): void;
+    enter(): void;
+    exit(): void;
+    /** Runs composed mappers over a computed value. */
+    chain(chain: unknown, host: object, value: unknown): unknown;
+};
+
+const accessorMode: {
+    closures: boolean;
+};
+
+export const Fields: {
+    /**
+     * Returns a class extending `Base` with the declared fields. Extend it, adding your own members; derived bodies receive the instance.
+     * `name` prefixes the class's slots and must be unique within an inheritance chain. A model extending a model inherits its fields.
+     *
+     * - `state`: writable fields, with their initial values.
+     * - `derived`: cached values. `reads` lists the state and derived of the class or its ancestors the body reads: a write to one marks
+     *   the value stale. `checks` maps each other read, by its path from `this`, to a function reading it; it is compared on every read.
+     *   A check rooted at a state or derived, like `"this.description.attack"` under a derived `description`, is pushed by its writes too.
+     *   `volatile` runs the body on every read, for bodies that call methods or loop over other objects.
+     * - `forward`: fields that read and write whichever state `select` returns, usually a `forward` of one of the model's own states.
+     *   Made on first use per instance; their `$x` is that state.
+     *
+     * Every field `x` also gets `$x`, its State, made on first use; an `undefined` value reads as `null` there.
+     *
+     * Initial state values are shared by every instance, so give objects and arrays their own in the constructor, after `super()`.
+     * Don't redeclare a model field as a class field in the subclass: a class field replaces the accessor on the instance, so writes
+     * to it reach nothing. Use `declare` for a narrower type.
+     */
+    define: <BASE extends abstract new (...args: never[]) => object, DECLARATION extends Fields.Declaration>(Base: BASE, name: string, declaration: DECLARATION) => Fields.Model<BASE, DECLARATION>;
+    /**
+     * Whether a class's `forward` contributor currently picks a State for `host[key]`, so a saver can skip the field. Exact on every call.
+     * Fields of a declaration's `forward` section always read through a state, and aren't counted.
+     * @example
+     * ```
+     * if (!Fields.isForwarded(item, "quality")) save(item.quality);
+     * ```
+     */
+    isForwarded(host: object, key: string): boolean;
+    /**
+     * While `locked` is true, adding or removing composes only marks their class, and going false rebuilds each marked class once.
+     * Wrap bursts of compose changes, like loading or unloading mods, in it. Reads stay exact: a derived computing while
+     * locked applies the pending rebuild first, so reads in the middle of a burst cost a rebuild each. Several locks hold while
+     * any is true. Lasts until the owner is disposed.
+     */
+    lock: typeof lock;
+    /** Recomputes every derived on a host and returns the ones whose cached value was wrong. Development sweep; catches checks or mappers that miss a read. */
+    verify: typeof verify;
+    /** Makes instances of a class compare by value wherever field values are compared, such as `$x` deciding whether to notify. */
+    equality<T>(cls: abstract new (...args: never[]) => T, classEquals: (a: T, b: T) => boolean): void;
+    /** `Object.is`, then the equality registered for both values' class. */
+    equals: typeof equals;
+    /** Above zero while a derived computes. Anything that must not run inside one, like a seeded random, can throw on this. */
+    readonly computing: number;
+};
+
+type StateFields<S> = {
+    -readonly [KEY in keyof S]: S[KEY];
+} & {
+    readonly [KEY in keyof S & string as `$${KEY}`]: State<Exclude<S[KEY], undefined> | (undefined extends S[KEY] ? null : never)>;
+};
+
+type DerivedFields<D> = {
+    readonly [KEY in keyof D]: D[KEY] extends Fields.Derived<infer VALUE> ? VALUE : never;
+} & {
+    readonly [KEY in keyof D & string as `$${KEY}`]: State.Readonly<D[KEY] extends Fields.Derived<infer VALUE> ? Exclude<VALUE, undefined> | (undefined extends VALUE ? null : never) : never>;
+};
+
+type ForwardState<F> = F extends (host: never) => infer S ? S : never;
+
+type ForwardValue<F> = ForwardState<F> extends State.Readonly<infer VALUE> ? VALUE : never;
+
+type ForwardFields<F> = {
+    -readonly [KEY in keyof F as ForwardState<F[KEY]> extends State<unknown> ? KEY : never]: ForwardValue<F[KEY]>;
+} & {
+    readonly [KEY in keyof F as ForwardState<F[KEY]> extends State<unknown> ? never : KEY]: ForwardValue<F[KEY]>;
+} & {
+    readonly [KEY in keyof F & string as `$${KEY}`]: ForwardState<F[KEY]>;
+};
+
+type Section<DECLARATION, KEY extends keyof Fields.Declaration> = DECLARATION extends {
+    readonly [K in KEY]: infer SECTION;
+} ? SECTION : Record<never, never>;
+
+export namespace Fields {
+    /** One derived value of a model. */
+    interface Derived<VALUE = unknown> {
+        /** State and derived of the class or its ancestors the body reads; a write to one marks the value stale. */
+        readonly reads?: readonly string[];
+        /** Every other read, by its path from `this` (`"this.description.attack"`), to a function reading it. Compared on every read. */
+        readonly checks?: Readonly<Record<string, (host: never) => unknown>>;
+        readonly get: (host: never) => VALUE;
+        /** Runs the body on every read. */
+        readonly volatile?: boolean;
+    }
+    /** What {@link Fields.define} builds a model from. */
+    interface Declaration {
+        readonly state?: Readonly<Record<string, unknown>>;
+        readonly derived?: Readonly<Record<string, Derived>>;
+        readonly forward?: Readonly<Record<string, (host: never) => State.Readonly<unknown>>>;
+    }
+    /** The fields a declaration gives each instance, with a `$x` State for each. */
+    type Instance<DECLARATION extends Declaration> = StateFields<Section<DECLARATION, "state">> & DerivedFields<Section<DECLARATION, "derived">> & ForwardFields<Section<DECLARATION, "forward">>;
+    /**
+     * The class {@link Fields.define} returns: `Base`, plus the declared fields, a `compose` for the derived ones and a `forward` for the state ones.
+     */
+    type Model<BASE extends abstract new (...args: never[]) => object, DECLARATION extends Declaration> = Omit<BASE, "prototype"> & {
+        new (...args: ConstructorParameters<BASE>): InstanceType<BASE> & Instance<DECLARATION>;
+        readonly prototype: InstanceType<BASE> & Instance<DECLARATION>;
+        readonly compose: Compose<Instance<DECLARATION>, keyof Section<DECLARATION, "derived"> & keyof Instance<DECLARATION>>;
+        /**
+         * Makes a state field of every instance read and write through another state, chosen per host, the state-field sibling of `compose`.
+         * Contributors run in registration order; the first whose `select` returns a live State wins, and `null`, `undefined` or a disposed
+         * state pick nothing. With no pick, the field keeps its own value, which reads return again once the pick goes. A host's pick is
+         * kept until its `input` states change, the host is released, the picked state is disposed, or contributors are added or removed;
+         * `select` runs only then. An input selecting the host's own plain state fields as `$x` costs the host nothing: a write to one
+         * selects again, and a host that picks nothing keeps only a bit. Picks stay owned by whoever made them, and writing through a
+         * readonly one throws. Until the host is released or disposed, its inputs and pick hold it. Lasts until the owner is disposed.
+         *
+         * ```ts
+         * Item.forward.quality(mod, item => ({ held: item.$heldDoodad }), (item, { held }) => held?.$quality);
+         * Item.forward.quality(mod, item => item.sharedQuality);
+         * ```
+         */
+        readonly forward: Forwards<Instance<DECLARATION>, keyof Section<DECLARATION, "state"> & keyof Instance<DECLARATION>>;
+    };
+    interface Mismatch {
+        readonly key: string;
+        readonly cached: unknown;
+        readonly fresh: unknown;
+    }
+    /** What an input selects for a host: one state, a tuple of them, or a record of them by name. */
+    type Input = State.Readonly<unknown> | readonly State.Readonly<unknown>[] | {
+        readonly [name: string]: State.Readonly<unknown>;
+    };
+    /** The values a mapper receives for an input: the state's value, or a tuple or record of values, as `State.Group` gives them. */
+    type InputValue<INPUT extends Input> = INPUT extends State.Readonly<infer VALUE> ? VALUE : {
+        readonly [KEY in keyof INPUT]: INPUT[KEY] extends State.Readonly<infer VALUE> ? VALUE : never;
+    };
+    /**
+     * Maps a derived value until the owner is disposed. The value stays cached between reads.
+     *
+     * With an input, `input(host)` runs on each compute and its states are watched for that host: a change dirties the derived
+     * at once, so the next read is exact. Pass a tuple, or a record of states by name, for several: the mapper gets their values the same
+     * way, a record like `State.Group`'s value without a State per host.
+     * A host with inputs must be an Owner; it owns its watching, so its release or disposal stops it, and until then the states it
+     * watches hold it. A `$x` of the host itself is watched through its own setter, so it's exact too, and costs the host nothing: asked
+     * for while the input runs, it isn't kept.
+     *
+     * Mappers read host data through inputs or the derived body, never `host.x` directly: nothing watches that read, so its value goes
+     * stale. `verify` catches it in development.
+     *
+     * Compose is for values that are state: read by formulas, stats or UI. For a decision made from one call's arguments, like whether
+     * a creature can move in one direction, use an `Emitter`'s `first` or `reduce`.
+     * @example
+     * ```
+     * Item.compose.attack(mod, (item, attack) => attack + 2);
+     * const multiplier = State(mod, 1.5);
+     * Item.compose.attack(mod, () => multiplier, (item, attack, scale) => Math.round(attack * scale));
+     * Human.compose.defense(mod, human => human.$tactics, (human, defense, tactics) => defense + tactics);
+     * Human.compose.defense(mod, human => ({ tactics: human.$tactics, armor: human.$armor }), (human, defense, { tactics, armor }) => defense + tactics + armor);
+     * ```
+     */
+    interface Composer<HOST, VALUE> {
+        (owner: Owner, mapper: (host: HOST, value: VALUE) => VALUE): void;
+        <const INPUT extends Input>(owner: Owner, input: (host: HOST) => INPUT, mapper: (host: HOST, value: VALUE, input: InputValue<INPUT>) => VALUE): void;
+    }
+    /** The static `compose` of a class, for the named derived members. */
+    type Compose<HOST, KEYS extends keyof HOST> = {
+        readonly [KEY in KEYS]: Composer<HOST, HOST[KEY]>;
+    };
+    /**
+     * The State a forwarded field of `VALUE` reads and writes through: the same State type `$x` gives that field, so `null` stands in for `undefined`.
+     */
+    type Picked<VALUE> = State<Exclude<VALUE, undefined> | (undefined extends VALUE ? null : never)>;
+    /**
+     * Makes a state field of `HOST` read and write through the State `select` picks for each host, as a forward does. With `input`, the
+     * input states are watched per host and `select` runs again when they change. The first contributor to pick a live State wins.
+     * @example
+     * ```
+     * Item.forward.quality(mod, item => ({ held: item.$heldDoodad }), (item, { held }) => held?.$quality);
+     * ```
+     */
+    interface Forwarder<HOST, VALUE> {
+        (owner: Owner, select: (host: HOST) => Picked<VALUE> | null | undefined): void;
+        <const INPUT extends Input>(owner: Owner, input: (host: HOST) => INPUT, select: (host: HOST, input: InputValue<INPUT>) => Picked<VALUE> | null | undefined): void;
+    }
+    /** The static `forward` of a class, for the named state members. */
+    type Forwards<HOST, KEYS extends keyof HOST> = {
+        readonly [KEY in KEYS]: Forwarder<HOST, HOST[KEY]>;
+    };
+}
+
+/**
+ * Function invoked during cleanup to release resources.
+ */
+export type CleanupFunction = () => void;
+
+type IsAny<T> = 0 extends (1 & T) ? true : false;
+
+type RejectUndefined<T> = IsAny<T> extends true ? T : [undefined] extends [T] ? never : T;
+
+type WidenStateValue<T> = [T] extends [string] ? string : [T] extends [number] ? number : [T] extends [boolean] ? boolean : [T] extends [bigint] ? bigint : [T] extends [symbol] ? symbol : T;
+
+export type StateEqualityFunction<T> = (currentValue: T, nextValue: T) => boolean;
+
+type StateFixFunction<T> = (value: T) => T | void;
+
+export type StateListener<T> = (value: T, previousValue: T) => void;
+
+export type StateUpdater<T> = (currentValue: T) => T | void;
+
+export interface StateOptions<T> {
+    /**
+     * Custom equality function for comparing state values.
+     * Defaults to `Object.is` if not provided.
+     */
+    equals?: StateEqualityFunction<T>;
+    /**
+     * Adjusts candidate state values after construction, `set()`, or `update()` resolves them.
+     * Runs before equality checks, storage, and listener emission.
+     *
+     * Like a state updater, it can return a replacement value or `undefined` to keep the candidate value.
+     */
+    fix?: StateFixFunction<T>;
+}
+
+interface StateExtensions<T> {
+}
+
+interface StateStaticExtensions {
+}
+
+export namespace State {
+    /** Public readonly-looking state surface for derived or internally-owned state values. */
+    interface Readonly<T> extends StateExtensions<T> {
+        readonly disposed: boolean;
+        readonly value: T;
+        getOwner(): Owner | null;
+        isMutable(): this is State<T>;
+        subscribe(owner: Owner, listener: StateListener<T>): CleanupFunction;
+        subscribeImmediate(owner: Owner, listener: StateListener<T>): CleanupFunction;
+        subscribeUnbound(listener: StateListener<T>): CleanupFunction;
+        subscribeImmediateUnbound(listener: StateListener<T>): CleanupFunction;
+    }
+}
+
+type MutableStateConstructor = Omit<StateConstructor, "prototype"> & {
+    prototype: State<unknown>;
+};
+
+export type ExtendableStateClass = MutableStateConstructor & StateStaticExtensions;
+
+interface StateGraph {
+    /** Queued (`subscribe`) links only. */
+    pending: StateLink<unknown>[];
+    scheduled: boolean;
+    /** Runs first in every flush, before deliveries are snapshotted, for states that commit lazily, like a model's `$x`. */
+    prepare: (() => void) | null;
+}
+
+type StateInternalOptions<T> = StateOptions<T> & {
+    graph?: StateGraph;
+};
+
+function createStateGraph(): StateGraph;
+
+function flushGraph(graph: StateGraph): void;
+
+function scheduleGraphFlush(graph: StateGraph): void;
+
+abstract class CleanupLink {
+    cleanupOwner: OwnerClass | null;
+    previousCleanup: CleanupLink | null;
+    nextCleanup: CleanupLink | null;
+    /** Runs once when the owner this link is registered on disposes. */
+    abstract runCleanup(): void;
+    /** Unregisters this link from its owner without running it. */
+    releaseCleanup(): void;
+}
+
+class DisposeLink extends CleanupLink {
+    private readonly target;
+    constructor(target: OwnerClass);
+    runCleanup(): void;
+}
+
+function linkCleanup(owner: OwnerClass, link: CleanupLink): void;
+
+abstract class OwnerClass {
+    private abortController;
+    private cleanupHead;
+    private cleanupTail;
+    private ownerFlags;
+    /** @hidden */
+    constructor();
+    /**
+     * Whether this owner has been disposed.
+     * @readonly
+     */
+    get disposed(): boolean;
+    /**
+     * Whether this owner is currently executing its synchronous disposal lifecycle.
+     * This remains true through pre-disposal hooks, cleanup functions, and post-disposal hooks.
+     * @readonly
+     */
+    get disposing(): boolean;
+    /**
+     * An abort signal for work scoped to this owner's lifetime.
+     * The signal is created lazily, keeps a stable identity until it aborts, and aborts synchronously when the owner is disposed.
+     * @readonly
+     */
+    get signal(): AbortSignal;
+    /**
+     * Disposes this owner and invokes all registered cleanup functions.
+     * Once disposed, an owner cannot be used again.
+     * Subsequent calls to `dispose()` are no-ops.
+     * A throwing cleanup or disposal hook is reported as uncaught and the rest still run, so disposing never throws.
+     */
+    dispose(): void;
+    /**
+     * Releases everything bound to this owner, leaving it alive to own more, for objects that are reused after being removed.
+     *
+     * Aborts the current {@link signal}, then runs every cleanup registered so far exactly as disposal would, each once and in order,
+     * reporting each error as uncaught instead of throwing. Disposal hooks don't run and {@link disposed} stays false. A later read of
+     * `signal` gets a fresh one. Cleanups registered while this runs belong to the next release or disposal. Does nothing once disposed.
+     *
+     * Protected because kitsui's own owners, such as components and states, register cleanups on themselves that assume they run once.
+     * A subclass whose lifetime supports reuse can widen it to public.
+     */
+    protected release(): void;
+    /**
+     * Registers a cleanup function to be invoked when this owner is disposed.
+     * If the owner is already disposed, the cleanup function is invoked immediately.
+     * @param cleanupFunction Function to invoke during cleanup.
+     * @returns A function that unregisters the cleanup function. Calling it prevents the cleanup function from being invoked later.
+     */
+    onCleanup(cleanupFunction: CleanupFunction): CleanupFunction;
+    /**
+     * Registers a cleanup function to be invoked when this owner is disposed, while binding the registration to another owner.
+     * If the registration owner is disposed first, the cleanup function is unregistered without being invoked.
+     * @param owner Owner that manages the cleanup registration lifetime.
+     * @param cleanupFunction Function to invoke during cleanup.
+     * @returns A function that unregisters the cleanup function from both owners.
+     */
+    onCleanup(owner: Owner, cleanupFunction: CleanupFunction): CleanupFunction;
+    /**
+     * Hook invoked before cleanup functions run during disposal.
+     * Subclasses may override to perform custom pre-disposal logic.
+     * @protected
+     */
+    protected beforeDispose(): void;
+    /**
+     * Hook invoked after all cleanup functions have run during disposal.
+     * Subclasses may override to perform custom post-disposal logic.
+     * @protected
+     */
+    protected afterDispose(): void;
+}
+
+export type Owner = OwnerClass;
+
+type OwnerConstructor = (abstract new () => Owner) & {
+    (): Owner;
+    prototype: Owner;
+};
+
+export const Owner: OwnerConstructor;
+
+function isOwner(value: unknown): value is Owner;
+
+abstract class StateLink<T> extends CleanupLink {
+    source: StateClass<T> | null;
+    /** Where this sits in its source's link array, so detaching clears the slot instead of searching. */
+    slot: number;
+    /** Whether this hears every change during the write, rather than once per flush with the first and last value. Only `subscribe` queues. */
+    get immediate(): boolean;
+    /** Receives a change from the source state. */
+    abstract notify(value: T, previousValue: T): void;
+    /**
+     * The source's value already changed, but its listeners hear later: a lazy state was written, so `notify` waits for the flush.
+     * Lazy readers mark themselves stale here to stay exact mid-tick; everything else waits for `notify`.
+     */
+    invalidate(): void;
+    /** Whether this link only reads lazily, through `invalidate`, rather than listening; lazy links don't make their source observed. */
+    get lazy(): boolean;
+    /** Whether this is a subscriber's own listener, rather than another state following this one. */
+    get isListener(): boolean;
+    /** The source was disposed. The link is already detached from it and from its owner, and never hears from it again. */
+    sourceDisposed(): void;
+    runCleanup(): void;
+    /** Stops receiving changes and releases the owner registration. Idempotent. */
+    unsubscribe(): void;
+}
+
+function attachLink<T>(state: StateClass<T>, link: StateLink<T>): void;
+
+class StateClass<T> extends OwnerClass {
+    private owner;
+    private ownerLink;
+    private implicitOwnerDependents;
+    private currentValue;
+    private equalityFunction;
+    private readonly fixFunction;
+    private graph;
+    private immediateLinks;
+    private immediateHoles;
+    /** Immediate links that aren't lazy readers, so `linksChanged` can tell eager from lazy linking without a scan. */
+    private eagerLinks;
+    private queuedLinks;
+    private queuedHoles;
+    private pendingNotifications;
+    /** Counts commits, forced ones included, so readers can tell an in-place `update()` from no change. */
+    private changes;
+    constructor(owner: Owner | null, initialValue: T, options?: StateInternalOptions<T>, requiresOwner?: boolean);
+    /**
+     * Returns the owner that manages this state's lifecycle, or null if ownerless.
+     */
+    getOwner(): Owner | null;
+    /**
+     * The current state value. Changes to this value trigger listeners.
+     */
+    get value(): T;
+    /**
+     * Whether the public state reference can be safely treated as mutable.
+     */
+    isMutable(): this is State<T>;
+    /**
+     * Returns the internal state graph used for batching queued listeners.
+     * This is typically used internally by extensions and should not be accessed directly.
+     * @internal
+     */
+    getGraph(): StateGraph;
+    /**
+     * Updates the state to a new value.
+     * If the new value is equal to the current value (by the equality function),
+     * the value is unchanged and no listeners are invoked.
+     * Immediate listeners are invoked synchronously; queued listeners are batched and called asynchronously.
+     * @param nextValue The new value for this state.
+     * A disposed state ignores the write, reporting it as uncaught.
+     * @returns The new state value.
+     */
+    set(nextValue: T): T;
+    private commit;
+    private deliver;
+    /**
+     * Increases whenever the value may have changed, even in place. Derived states compare it to tell whether to recompute.
+     * @internal
+     */
+    get _changes(): number;
+    /**
+     * Whether the value can change with nothing notifying, like a model derived with checks: readers that cache must read it again.
+     * @internal
+     */
+    get _pushless(): boolean;
+    /**
+     * The model field this state reads and writes, as a `$x` does, or null.
+     * @internal
+     */
+    get _field(): {
+        readonly host: object;
+        readonly key: string;
+    } | null;
+    /**
+     * Checks and fixes a value the way `set` would, without storing it.
+     * @internal
+     */
+    _prepare(value: T): T;
+    /**
+     * Replaces the internal state value without checking disposal or notifying listeners.
+     * This is intended for silent state resets during disposal and cleanup flows.
+     * @param nextValue The new value for this state.
+     * @returns The stored state value.
+     */
+    clear(nextValue: T): T;
+    /**
+     * Updates the state by applying a function to the current value.
+     * Returning `undefined` keeps the current value, which is still passed through `fix()` and emitted to listeners.
+     * Unlike {@link set}, `update` always notifies listeners, even when the effective value is unchanged.
+     * @param updater Function that transforms the current value to a new value.
+     * A disposed state skips the updater, reporting the update as uncaught.
+     * @returns The stored state value after the update.
+     */
+    update(updater: StateUpdater<T>): T;
+    /**
+     * Sets a new equality function for comparing state values.
+     * This affects all subsequent calls to `set()` but does not re-evaluate existing listeners.
+     * @param equals Custom equality function.
+     * @returns This state instance for method chaining.
+     */
+    setEquality(equals: StateEqualityFunction<T>): this;
+    /**
+     * Subscribes to synchronous state changes without binding to an owner.
+     * The listener is invoked immediately (synchronously) whenever the state value changes.
+     * Use this for quick derivations and computed values. If the state is disposed, returns a no-op unsubscribe function.
+     * @param listener Function called with (newValue, previousValue) on each change.
+     * @returns Function to unsubscribe the listener.
+     */
+    subscribeImmediateUnbound(listener: StateListener<T>): CleanupFunction;
+    /**
+     * Subscribes to asynchronous state changes without binding to an owner.
+     * Listeners are batched and invoked together in microtasks, receiving only the original and final values.
+     * Multiple state changes between listener invocations are coalesced.
+     * Use this for side effects that can tolerate slight delays. If the state is disposed, returns a no-op unsubscribe function.
+     * @param listener Function called with (finalValue, originalValue) after batched changes.
+     * @returns Function to unsubscribe the listener.
+     */
+    subscribeUnbound(listener: StateListener<T>): CleanupFunction;
+    /**
+     * Subscribes to synchronous state changes with automatic cleanup via an owner.
+     * The listener is invoked immediately (synchronously) whenever the state value changes.
+     * The subscription is automatically cleaned up when the owner is disposed.
+     * @param owner The owner that will manage the subscription lifecycle.
+     * @param listener Function called with (newValue, previousValue) on each change.
+     * @returns Function to unsubscribe (also triggered automatically when owner is disposed).
+     */
+    subscribeImmediate(owner: Owner, listener: StateListener<T>): CleanupFunction;
+    /**
+     * Subscribes to asynchronous state changes with automatic cleanup via an owner.
+     * Listeners are batched and invoked together in microtasks, receiving only the original and final values.
+     * The subscription is automatically cleaned up when the owner is disposed.
+     * @param owner The owner that will manage the subscription lifecycle.
+     * @param listener Function called with (finalValue, originalValue) after batched changes.
+     * @returns Function to unsubscribe (also triggered automatically when owner is disposed).
+     */
+    subscribe(owner: Owner, listener: StateListener<T>): CleanupFunction;
+    /**
+     * Attaches a subscription link bounded by an owner, with the same ownership effects as `subscribe`.
+     * @internal
+     */
+    _link(owner: Owner, link: StateLink<any>): void;
+    /** @internal */
+    _registerImplicitOwnerDependent(dependent: State.Readonly<unknown>): CleanupFunction;
+    /** Runs after a link attaches or detaches, for states whose own links decide what they link to. */
+    protected linksChanged(): void;
+    protected beforeDispose(): void;
+    private static checkOrphan;
+    private refreshOrphanCheck;
+    /** Whether a subscriber's owner can still become, or replace, this state's owner. Once false, it stays false. */
+    private canTakeImplicitOwner;
+    private setImplicitOwnerCandidate;
+    private notifyImplicitOwnerDependents;
+    private rejectDisposed;
+}
+
+interface StateClass<T> extends State.Readonly<T>, StateExtensions<T> {
+}
+
+export type State<T> = StateClass<T>;
+
+type StateConstructor = {
+    <T>(owner: Owner, initialValue: RejectUndefined<T>, options?: StateOptions<WidenStateValue<T>>): State<WidenStateValue<T>>;
+    new <T>(owner: Owner, initialValue: RejectUndefined<T>, options?: StateOptions<WidenStateValue<T>>): State<WidenStateValue<T>>;
+    <T>(initialValue: RejectUndefined<T>, options?: StateOptions<WidenStateValue<T>>): State<WidenStateValue<T>>;
+    new <T>(initialValue: RejectUndefined<T>, options?: StateOptions<WidenStateValue<T>>): State<WidenStateValue<T>>;
+    prototype: State.Readonly<unknown>;
+    /**
+     * Returns the underlying State class for prototype extension.
+     * This allows modules to add custom methods and properties to all State instances.
+     *
+     * @returns The ExtendableStateClass constructor, whose prototype can be modified.
+     *
+     * @example
+     * ```
+     * const StateClass = State.extend<number>();
+     * StateClass.prototype.double = function() {
+     *   return this.value * 2;
+     * };
+     *
+     * const num = State(owner, 5);
+     * num.double(); // 10
+     * ```
+     */
+    extend<T = unknown>(): ExtendableStateClass;
+    /**
+     * Creates a new State instance that can never change.
+     * The returned state has a fixed value and ignores all updates.
+     * It is not associated with any owner and does not require disposal.
+     * @param value The fixed value for the readonly state.
+     * @returns A new readonly state instance with the specified value.
+     */
+    Readonly<T>(value: RejectUndefined<T>): State.Readonly<WidenStateValue<T>>;
+};
+
+export const State: StateConstructor & StateStaticExtensions;
+
+/** Verifies a target once, after the tick it was scheduled in settles. */
+type NextTickCheck<TARGET extends object> = (target: TARGET) => void;
+
+function scheduleNextTickCheck<TARGET extends object>(target: TARGET, check: NextTickCheck<TARGET>): void;
+
+function cancelNextTickCheck(target: object): void;
+
+export function flushNextTickChecks(): void;
+
+function hasPendingNextTickChecks(): boolean;
+
+function isNextTickCheckScheduled(target: object): boolean;
+
+/**
+ * Reported when a Component, Marker or State is still unmanaged after the tick it became unmanaged in.
+ * `orphan` is the offending object, for debuggers and error reporters. While {@link traceOrphans} is on,
+ * `cause` is an error whose stack shows where the orphan became unmanaged.
+ */
+export class OrphanError<ORPHAN extends object = object> extends Error {
+    readonly orphan: ORPHAN;
+    readonly name = "OrphanError";
+    constructor(orphan: ORPHAN, message: string);
+}
+
+export function traceOrphans(enabled: boolean): void;
+
+function scheduleOrphanCheck<TARGET extends object>(target: TARGET, check: (target: TARGET) => void): void;
+
+type BreakdownPartBuilder<TPart> = (state: State<TPart>) => Component;
+
+type StatelessBreakdownPartBuilder = () => Component;
+
+type BreakdownPartRegistrar = {
+    <TPart>(key: PropertyKey, value: TPart, build: BreakdownPartBuilder<TPart>): Component;
+    (key: PropertyKey, build: StatelessBreakdownPartBuilder): Component;
+};
+
+type BreakdownRenderer<TValue> = (Part: BreakdownPartRegistrar, value: TValue) => void;
+
+type ComponentBreakdownRenderer<TValue, TComponent extends Component = Component> = (component: TComponent, Part: BreakdownPartRegistrar, value: TValue) => void;
+
+type BreakdownConstructor = {
+    <TValue>(owner: Owner, state: State.Readonly<TValue>, breakdown: BreakdownRenderer<TValue>): CleanupFunction;
+};
+
+type ForwardValues<U extends readonly State.Readonly<unknown>[]> = {
+    readonly [K in keyof U]: U[K] extends State.Readonly<infer V> ? V : never;
+};
+
+type GroupedStateObject = Record<string, State.Readonly<any>>;
+
+type GroupedValue<T extends GroupedStateObject> = {
+    [K in keyof T]: T[K] extends State.Readonly<infer TValue> ? TValue : never;
+};
+
+type GroupConstructor = {
+    /**
+     * Creates a grouped state that mirrors the current values of multiple states.
+     *
+     * Reads are always exact, and only while something listens does it link the input states.
+     *
+     * @param owner The owner that manages the grouped state's lifecycle.
+     * @param states A record of source states to group.
+     * @param options Optional state configuration for the grouped state.
+     * @returns A state whose value is an object with the current value of each source state.
+     */
+    <T extends GroupedStateObject>(owner: Owner, states: T, options?: StateOptions<GroupedValue<T>>): State<GroupedValue<T>>;
+    /**
+     * Creates a grouped state that mirrors the current values of multiple states.
+     *
+     * Reads are always exact, and only while something listens does it link the input states.
+     *
+     * When called without an owner, the grouped state must gain an implicit or explicit
+     * owner before the next tick.
+     *
+     * @param states A record of source states to group.
+     * @param options Optional state configuration for the grouped state.
+     * @returns A state whose value is an object with the current value of each source state.
+     */
+    <T extends GroupedStateObject>(states: T, options?: StateOptions<GroupedValue<T>>): State<GroupedValue<T>>;
+    /**
+     * Creates a grouped state that mirrors the current values of multiple states.
+     *
+     * Reads are always exact, and only while something listens does it link the input states.
+     *
+     * @param owner The owner that manages the grouped state's lifecycle.
+     * @param states A record of source states to group.
+     * @param options Optional state configuration for the grouped state.
+     * @returns A state whose value is an object with the current value of each source state.
+     */
+    new <T extends GroupedStateObject>(owner: Owner, states: T, options?: StateOptions<GroupedValue<T>>): State<GroupedValue<T>>;
+    /**
+     * Creates a grouped state that mirrors the current values of multiple states.
+     *
+     * Reads are always exact, and only while something listens does it link the input states.
+     *
+     * When called without an owner, the grouped state must gain an implicit or explicit
+     * owner before the next tick.
+     *
+     * @param states A record of source states to group.
+     * @param options Optional state configuration for the grouped state.
+     * @returns A state whose value is an object with the current value of each source state.
+     */
+    new <T extends GroupedStateObject>(states: T, options?: StateOptions<GroupedValue<T>>): State<GroupedValue<T>>;
+    /**
+     * Creates a grouped state that mirrors the current values of multiple states and maps them into a derived value.
+     *
+     * Reads are always exact, and only while something listens does it link the input states.
+     *
+     * @param owner The owner that manages the grouped state's lifecycle.
+     * @param states A record of source states to group.
+     * @param mapper Maps each grouped snapshot and its previous grouped snapshot, or undefined during the initial call, into the derived value stored by the grouped state.
+     * @param options Optional state configuration for the grouped state.
+     * @returns A state whose value is the mapper result for the current grouped snapshot.
+     */
+    <T extends GroupedStateObject, U>(owner: Owner, states: T, mapper: Mapper<GroupedValue<T>, U>, options?: StateOptions<U>): State<U>;
+    /**
+     * Creates a grouped state that mirrors the current values of multiple states and maps them into a derived value.
+     *
+     * Reads are always exact, and only while something listens does it link the input states.
+     *
+     * When called without an owner, the grouped state must gain an implicit or explicit
+     * owner before the next tick.
+     *
+     * @param states A record of source states to group.
+     * @param mapper Maps each grouped snapshot and its previous grouped snapshot, or undefined during the initial call, into the derived value stored by the grouped state.
+     * @param options Optional state configuration for the grouped state.
+     * @returns A state whose value is the mapper result for the current grouped snapshot.
+     */
+    <T extends GroupedStateObject, U>(states: T, mapper: Mapper<GroupedValue<T>, U>, options?: StateOptions<U>): State<U>;
+    /**
+     * Creates a grouped state that mirrors the current values of multiple states and maps them into a derived value.
+     *
+     * Reads are always exact, and only while something listens does it link the input states.
+     *
+     * @param owner The owner that manages the grouped state's lifecycle.
+     * @param states A record of source states to group.
+     * @param mapper Maps each grouped snapshot and its previous grouped snapshot, or undefined during the initial call, into the derived value stored by the grouped state.
+     * @param options Optional state configuration for the grouped state.
+     * @returns A state whose value is the mapper result for the current grouped snapshot.
+     */
+    new <T extends GroupedStateObject, U>(owner: Owner, states: T, mapper: Mapper<GroupedValue<T>, U>, options?: StateOptions<U>): State<U>;
+    /**
+     * Creates a grouped state that mirrors the current values of multiple states and maps them into a derived value.
+     *
+     * Reads are always exact, and only while something listens does it link the input states.
+     *
+     * When called without an owner, the grouped state must gain an implicit or explicit
+     * owner before the next tick.
+     *
+     * @param states A record of source states to group.
+     * @param mapper Maps each grouped snapshot and its previous grouped snapshot, or undefined during the initial call, into the derived value stored by the grouped state.
+     * @param options Optional state configuration for the grouped state.
+     * @returns A state whose value is the mapper result for the current grouped snapshot.
+     */
+    new <T extends GroupedStateObject, U>(states: T, mapper: Mapper<GroupedValue<T>, U>, options?: StateOptions<U>): State<U>;
+};
+
+export interface ComponentExtensions {
+        /**
+         * Renders keyed Components from a State and owns them with this Component.
+         *
+         * The initial render runs synchronously. Later State updates are queued, batched, and coalesced through State.subscribe.
+         * Virtual parent, order, containment, connectivity, and lifecycle intent update synchronously during the handler.
+         * Only physical DOM mutation and Mount wait until the handler returns.
+         * Async handlers, await, and Part or structural calls after the handler returns are unsupported.
+         *
+         * Kitsui structural APIs update the scoped virtual tree during the pass. Raw DOM operations and non-structural manipulators remain physical and immediate.
+         * Part only builds, registers, or reuses a Component; it never places that Component.
+         * Part builders must return an ownerless, unplaced Component root.
+         * The returned root must still be active.
+         * Explicitly place every returned part during each pass to establish its destination and order.
+         *
+         * If the handler throws, recorded structural intents still commit, omission reconciliation is skipped, and there is no rollback.
+         * After a successful pass, omitted parts are disposed and stale or disposed relative references are ignored.
+         * Placement does not transfer Breakdown lifetime.
+         *
+         * Mount fires once after the transaction closes and materializes. It means managed-parent placement, not document connectivity.
+         * Mount listeners run outside the Breakdown transaction, so their structural changes are separate and immediate.
+         * Nested Breakdown calls join the outer transaction.
+         *
+         * @param state The State that supplies each render value.
+         * @param breakdown The render callback.
+         * @returns This Component for chaining.
+         * @throws If a Part builder returns a non-Component, disposed, owned, or already placed root.
+         */
+        breakdown<TValue>(this: Component, state: State.Readonly<TValue>, breakdown: ComponentBreakdownRenderer<TValue>): this;
+    }
+
+export interface ComponentStaticExtensions {
+        /**
+         * Renders keyed Components from a State and owns them with the supplied owner.
+         *
+         * The initial render runs synchronously. Later State updates are queued, batched, and coalesced through State.subscribe.
+         * Virtual parent, order, containment, connectivity, and lifecycle intent update synchronously during the handler.
+         * Only physical DOM mutation and Mount wait until the handler returns.
+         * Async handlers, await, and Part or structural calls after the handler returns are unsupported.
+         *
+         * Kitsui structural APIs update the scoped virtual tree during the pass. Raw DOM operations and non-structural manipulators remain physical and immediate.
+         * Part only builds, registers, or reuses a Component; it never places that Component.
+         * Part builders must return an ownerless, unplaced Component root.
+         * The returned root must still be active.
+         * Explicitly place every returned part during each pass to establish its destination and order.
+         *
+         * If the handler throws, recorded structural intents still commit, omission reconciliation is skipped, and there is no rollback.
+         * After a successful pass, omitted parts are disposed and stale or disposed relative references are ignored.
+         * Placement does not transfer Breakdown lifetime.
+         *
+         * Mount fires once after the transaction closes and materializes. It means managed-parent placement, not document connectivity.
+         * Mount listeners run outside the Breakdown transaction, so their structural changes are separate and immediate.
+         * Nested Breakdown calls join the outer transaction.
+         *
+         * @param owner The Owner responsible for every keyed part.
+         * @param state The State that supplies each render value.
+         * @param breakdown The render callback.
+         * @returns A cleanup function that stops future renders and disposes all parts.
+         * @throws If a Part builder returns a non-Component, disposed, owned, or already placed root.
+         */
+        Breakdown: BreakdownConstructor;
+    }
+
+export interface ComponentExtensions {
+        /**
+         * Composes this component with a builder function.
+         *
+         * The builder receives this component as its `this` context and must return the same component instance.
+         * Builders that have already been applied are skipped.
+         *
+         * @param builder The component builder function to apply.
+         * @param params Parameters forwarded to the builder.
+         * @returns This component narrowed with the builder's result type.
+         */
+        and<PARAMS extends unknown[], RESULT extends Component>(builder: ComponentBuilderFunction<PARAMS, RESULT>, ...params: PARAMS): this & RESULT;
+        /**
+         * Checks whether this component has been marked with a builder identity.
+         *
+         * @param builder The builder identity to check.
+         * @returns True when the builder has been applied to this component.
+         */
+        is<RESULT extends Component>(builder: ComponentBuilderFunction<any[], RESULT>): this is this & RESULT;
+        /**
+         * Returns this component narrowed to the builder result type when the builder has been applied.
+         *
+         * @param builder The builder identity to check.
+         * @returns This component when marked with the builder, otherwise undefined.
+         */
+        as<RESULT extends Component>(builder: ComponentBuilderFunction<any[], RESULT>): (this & RESULT) | undefined;
+    }
+
+export interface StateExtensions<T> {
+        /**
+         * Creates a state that forwards to whichever state `select` picks for this state's value: it reads that state's value, and
+         * `set` writes into it. When this state changes, `select` runs again and the forward follows the new pick, notifying once if
+         * the value it reads changed. Equality is the picked state's own.
+         *
+         * `value` is exact on every read, even mid-tick over lazy states whose listeners hear on the next flush.
+         * The forward links its source and pick only while something listens to it, so an unwatched forward keeps neither awake.
+         * For a source written in bursts that nothing reads in between, see {@link StateExtensions.lazyForward}.
+         * @param owner The owner responsible for the forward's lifecycle. Disposing this state disposes it too.
+         * @param select Picks the state to forward to. Runs only when this state's value changes, so it should return existing states.
+         * @returns A state reading and writing through the current pick.
+         * @example
+         * ```
+         * const quality = item.$heldDoodad.forward(item, doodad => doodad?.$quality ?? item.$ownQuality);
+         * quality.set(3); // writes the held doodad's quality, or the item's own when it holds none
+         * ```
+         */
+        forward<U>(owner: Owner, select: (value: T) => State<U>): State<U>;
+        /**
+         * Like {@link StateExtensions.forward} with an owner, for a forward consumed at once: it must gain an owner before the next tick,
+         * which the first owner to subscribe to it becomes, as with `map`. That owner never owns the picked states.
+         */
+        forward<U>(select: (value: T) => State<U>): State<U>;
+        /**
+         * Creates a readonly state that forwards to whichever state `select` picks for this state's value.
+         * When this state changes, `select` runs again and the forward follows the new pick, notifying once if its value changed.
+         * @param owner The owner responsible for the forward's lifecycle. Disposing this state disposes it too.
+         * @param select Picks the state to forward to. Runs only when this state's value changes, so it should return existing states.
+         * @returns A readonly state reading through the current pick.
+         */
+        forward<U>(owner: Owner, select: (value: T) => State.Readonly<U>): State.Readonly<U>;
+        /** The readonly {@link StateExtensions.forward}, without an owner: it must gain one before the next tick, as with `map`. */
+        forward<U>(select: (value: T) => State.Readonly<U>): State.Readonly<U>;
+        /**
+         * Creates a readonly state that forwards to the list of states `select` picks for this state's value, reading their values
+         * as one array. When this state changes, `select` runs again: states still picked keep their link, the rest are dropped.
+         * It notifies once when any value changed, comparing each with its own state's equality.
+         *
+         * `value` is exact on every read, and stays the same array while no picked value changed.
+         * @param owner The owner responsible for the forward's lifecycle. Disposing this state disposes it too.
+         * @param select Picks the states to forward to. Runs only when this state's value changes, so it should return existing states.
+         * @returns A readonly state of the picked states' values.
+         * @example
+         * ```
+         * const defenses = human.$equipped.forward(human, items => items.map(item => item.$defense));
+         * defenses.value; // each equipped item's defense, exact mid-tick
+         * ```
+         */
+        forward<const U extends readonly State.Readonly<unknown>[]>(owner: Owner, select: (value: T) => U): State.Readonly<ForwardValues<U>>;
+        /** The list {@link StateExtensions.forward}, without an owner: it must gain one before the next tick, as with `map`. */
+        forward<const U extends readonly State.Readonly<unknown>[]>(select: (value: T) => U): State.Readonly<ForwardValues<U>>;
+        /**
+         * Like {@link StateExtensions.forward}, but while only lazy readers (other derived states and model fields) read it, `select`
+         * waits for the next read instead of running on each change of this state. A burst of writes nothing reads in between costs no
+         * `select`, and one undone before a read costs none at all. Its readers can't know the new pick without it, so a change of this
+         * state tells them even when it keeps the pick, and they read again. With listeners it picks on each change, as `forward` does.
+         * @param owner The owner responsible for the forward's lifecycle. Disposing this state disposes it too.
+         * @param select Picks the state to forward to. Should return existing states.
+         * @example
+         * ```
+         * const around = human.$tile.lazyForward(human, tile => tile.neighbours.map(each => each.$doodad));
+         * human.tile = probe; human.tile = home; // no select ran
+         * ```
+         */
+        lazyForward<U>(owner: Owner, select: (value: T) => State<U>): State<U>;
+        /** The {@link StateExtensions.lazyForward} without an owner: it must gain one before the next tick, as with `map`. */
+        lazyForward<U>(select: (value: T) => State<U>): State<U>;
+        /** The readonly {@link StateExtensions.lazyForward}. */
+        lazyForward<U>(owner: Owner, select: (value: T) => State.Readonly<U>): State.Readonly<U>;
+        /** The readonly {@link StateExtensions.lazyForward}, without an owner. */
+        lazyForward<U>(select: (value: T) => State.Readonly<U>): State.Readonly<U>;
+        /** The list {@link StateExtensions.lazyForward}, reading the picked states' values as one array like the list `forward`. */
+        lazyForward<const U extends readonly State.Readonly<unknown>[]>(owner: Owner, select: (value: T) => U): State.Readonly<ForwardValues<U>>;
+        /** The list {@link StateExtensions.lazyForward}, without an owner. */
+        lazyForward<const U extends readonly State.Readonly<unknown>[]>(select: (value: T) => U): State.Readonly<ForwardValues<U>>;
+    }
+
+export interface StateStaticExtensions {
+        /**
+         * Creates a grouped state that mirrors the current values of multiple states.
+         *
+         * Reads are always exact. Listeners hear once per tick, and only while something listens does it link the input states.
+         * For immediate listeners that hear each member change inside its `set`, see {@link StateStaticExtensions.ImmediateGroup}.
+         * @group Group
+         */
+        Group: GroupConstructor;
+        /**
+         * Creates a grouped state like {@link StateStaticExtensions.Group}, except that its immediate listeners hear each member change
+         * at once, inside the member's `set`, like a `map`'s. Several members changed in one call chain are heard one by one, each with the
+         * snapshot of that moment; queued `subscribe` listeners still hear once per tick.
+         * @group Group
+         */
+        ImmediateGroup: GroupConstructor;
+    }
+
+export interface StateExtensions<T> {
+        /**
+         * Creates an ownerless readonly state that waits until source changes stop for the requested duration.
+         * The initial value is available synchronously and later source changes are processed after queued State batching.
+         * @param milliseconds The quiet duration in milliseconds. Must be finite and non-negative.
+         * @returns A debounced readonly derivation that follows the normal implicit-owner lifecycle.
+         */
+        debounce(milliseconds: number): State.Readonly<T>;
+        /**
+         * Creates an explicitly owned readonly state that waits until source changes stop for the requested duration.
+         * The initial value is available synchronously and later source changes are processed after queued State batching.
+         * @param owner The owner responsible for managing the debounced state's lifecycle.
+         * @param milliseconds The quiet duration in milliseconds. Must be finite and non-negative.
+         * @returns A debounced readonly derivation owned by the provided owner.
+         */
+        debounce(owner: Owner, milliseconds: number): State.Readonly<T>;
+        /**
+         * Creates an ownerless readonly state that emits the first queued change immediately and then at most once per interval.
+         * The latest value received during an interval is emitted at its trailing boundary.
+         * @param milliseconds The throttle interval in milliseconds. Must be finite and non-negative.
+         * @returns A leading-and-trailing readonly derivation that follows the normal implicit-owner lifecycle.
+         */
+        throttle(milliseconds: number): State.Readonly<T>;
+        /**
+         * Creates an explicitly owned readonly state that emits the first queued change immediately and then at most once per interval.
+         * The latest value received during an interval is emitted at its trailing boundary.
+         * @param owner The owner responsible for managing the throttled state's lifecycle.
+         * @param milliseconds The throttle interval in milliseconds. Must be finite and non-negative.
+         * @returns A leading-and-trailing readonly derivation owned by the provided owner.
+         */
+        throttle(owner: Owner, milliseconds: number): State.Readonly<T>;
+    }
+
+export interface ComponentExtensions {
+        /**
+         * Physically appends this component to the end of the target component or DOM parent.
+         * If placement crosses a ShadowRoot boundary, the nearest wrapped host owns this component's lifetime.
+         * Ordinary light-DOM placement does not add an explicit owner.
+         * This authoring call synchronously replaces any prior Kitsui placement authority for this component.
+         * A disposed component does nothing, and a disposed target component removes this component; both are reported as uncaught.
+         * @param target The target component or DOM parent.
+         * @returns This component for chaining.
+         */
+        appendTo(target: PlacementContainer): this;
+        /**
+         * Conditionally appends this component based on a boolean state.
+         * Automatically removes the component when the state becomes false.
+         * @param state The boolean state that controls visibility.
+         * @param target The target component or DOM parent.
+         * @returns This component for chaining.
+         */
+        appendToWhen(state: State.Readonly<boolean>, target: PlacementContainer): this;
+        /**
+         * Physically prepends this component to the start of the target component or DOM parent.
+         * If placement crosses a ShadowRoot boundary, the nearest wrapped host owns this component's lifetime.
+         * Ordinary light-DOM placement does not add an explicit owner.
+         * This authoring call synchronously replaces any prior Kitsui placement authority for this component.
+         * A disposed component does nothing, and a disposed target component removes this component; both are reported as uncaught.
+         * @param target The target component or DOM parent.
+         * @returns This component for chaining.
+         */
+        prependTo(target: PlacementContainer): this;
+        /**
+         * Conditionally prepends this component based on a boolean state.
+         * Automatically removes the component when the state becomes false.
+         * @param state The boolean state that controls visibility.
+         * @param target The target component or DOM parent.
+         * @returns This component for chaining.
+         */
+        prependToWhen(state: State.Readonly<boolean>, target: PlacementContainer): this;
+        /**
+         * Physically inserts this component before or after the target node, component, or place.
+         * If placement crosses a ShadowRoot boundary, the nearest wrapped host owns this component's lifetime.
+         * Ordinary light-DOM placement does not add an explicit owner.
+         * This authoring call synchronously replaces any prior Kitsui placement authority for this component.
+         * @param where \"before\" or \"after\" the target.
+         * @param target The reference node, component, place, or null.
+         * A disposed component, or a target without a parent to insert into, does nothing, reported as uncaught.
+         * @returns This component for chaining.
+         */
+        insertTo(where: InsertWhere, target: PlacementTarget): this;
+        /**
+         * Conditionally inserts this component based on a boolean state.
+         * Automatically removes the component when the state becomes false.
+         * @param state The boolean state that controls visibility.
+         * @param where \"before\" or \"after\" the target.
+         * @param target The reference node, component, place, or null.
+         * @returns This component for chaining.
+         */
+        insertToWhen(state: State.Readonly<boolean>, where: InsertWhere, target: PlacementTarget): this;
+        /**
+         * Manually controls component placement with a reactive placer function.
+         * The placer receives a Place constructor and returns State<Place | null> that controls where the component is inserted.
+         * @param owner The owner who manages the placement lifecycle.
+         * @param placer A function that produces State<Place | null> determining the component's location.
+         * A disposed component, including one its placer disposes, places nothing, reported as uncaught.
+         * @returns This component for chaining.
+         * @throws If the placer does not return a State<Place | null>.
+         */
+        place(owner: Owner, placer: PlacerFunction): this;
+    }
+
+export interface MarkerExtensions {
+        /**
+         * Appends this marker to the end of the target component or DOM parent.
+         * @param target The target component or DOM parent.
+         * @returns This marker for chaining.
+         */
+        appendTo(target: PlacementContainer): this;
+        /**
+         * Prepends this marker to the start of the target component or DOM parent.
+         * @param target The target component or DOM parent.
+         * @returns This marker for chaining.
+         */
+        prependTo(target: PlacementContainer): this;
+        /**
+         * Inserts this marker relative to another target.
+         * @param where Whether to insert before or after the target.
+         * @param target The component, marker, place, or DOM node to insert around.
+         * @returns This marker for chaining.
+         */
+        insertTo(where: InsertWhere, target: PlacementTarget): this;
+    }
+
+export interface ComponentExtensions {
+        and<T, TItem extends Component = Component, K extends PropertyKey = number>(builder: typeof Sortable, input: readonly T[] | State.Readonly<readonly T[]>, options: SortableOptions<T, TItem, K>): this & Component & SortableExtensions<T, TItem, K>;
+    }
+
+export interface StateExtensions<T> {
+        /**
+         * Creates a new ownerless state containing the mapped value of this state.
+         * Reads are always exact. While something listens it maps each source change at once; unwatched, it links nothing and maps on read.
+         * The mapped state must gain an owner before the next tick.
+         * @param mapValue Function that transforms each value from the source state.
+         * @param options Optional state configuration for the mapped state.
+         * @returns A new ownerless state with the transformed values.
+         */
+        map<TMapped>(mapValue: Mapper<T, TMapped>, options?: StateOptions<TMapped>): RecomputableState<TMapped>;
+        /**
+         * Creates a new state containing the mapped value of this state.
+         * Reads are always exact. While something listens it maps each source change at once; unwatched, it links nothing and maps on read.
+         * @param owner The owner responsible for managing the mapped state's lifecycle.
+         * @param mapValue Function that transforms each value from the source state.
+         * @param options Optional state configuration for the mapped state.
+         * @returns A new state with the transformed values.
+         */
+        map<TMapped>(owner: Owner, mapValue: Mapper<T, TMapped>, options?: StateOptions<TMapped>): RecomputableState<TMapped>;
+        /**
+         * Maps the latest coalesced source value asynchronously.
+         * Superseded operations are aborted and ignored, and the returned State is disposed with the explicit owner.
+         * @param owner The owner responsible for the asynchronous mapping lifetime.
+         * @param mapper Maps a source value with a signal that aborts on supersession or disposal.
+         * @returns A readonly asynchronous State that begins with the canonical pending value.
+         */
+        mapAsync<U, E = unknown>(owner: Owner, mapper: (value: T, signal: AbortSignal) => Promise<U>): AsyncState<U, E>;
+        /**
+         * A boolean state indicating whether the current value is truthy.
+         * The value is memoized per state instance for efficiency.
+         */
+        readonly truthy: RecomputableState<boolean>;
+        /**
+         * A boolean state indicating whether the current value is falsy.
+         * The value is memoized per state instance for efficiency.
+         */
+        readonly falsy: RecomputableState<boolean>;
+        /**
+         * Returns a state that falls back to a computed value when this state is null.
+         * Otherwise, returns the original value.
+         * @param getValue Function invoked to compute the fallback value when needed.
+         * @param options Optional state configuration for the derived state.
+         * @returns A new state with the original or fallback value.
+         */
+        or<TFallback>(getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
+        /**
+         * Returns a boolean state that is true when this state equals the provided value or state.
+         * Uses strict equality (===) for comparison.
+         * @param compareValue The value or state to compare against the current state value.
+         * @returns A new state that is true when the values are strictly equal, false otherwise.
+         */
+        equals(compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
+        /**
+         * Returns a boolean state that is true when this state does not equal the provided value or state.
+         * Uses strict inequality (!==) for comparison.
+         * @param compareValue The value or state to compare against the current state value.
+         * @returns A new state that is true when the values are not strictly equal, false otherwise.
+         */
+        notEquals(compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
+    }
+}
