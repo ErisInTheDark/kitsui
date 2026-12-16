@@ -33,7 +33,15 @@ export function toCssPropertyName (propertyName: string): string {
 	return propertyName.replace(/[A-Z]/g, (character) => `-${character.toLowerCase()}`);
 }
 
-export function compileStyleValue (styleValue: string | number): string {
+/** Replaces a plain `$name` reference with a value, or leaves it a CSS variable by returning `undefined`. */
+export type StyleReferenceResolver = (name: string) => string | undefined;
+
+/**
+ * Compiles kitsui value shorthand into CSS: `$name` and `$(name)` become `var(--name)`, `$(name: fallback)` and `${name: fallback}` add
+ * a fallback, `[expr]` becomes `calc(expr)` and `[[x]]` is a literal `[x]`.
+ * @param resolveReference Resolves plain `$name` references before they become CSS variables.
+ */
+export function compileStyleValue (styleValue: string | number, resolveReference?: StyleReferenceResolver): string {
 	if (typeof styleValue === "number") {
 		return String(styleValue);
 	}
@@ -85,14 +93,15 @@ export function compileStyleValue (styleValue: string | number): string {
 			return undefined;
 		}
 
-		if (!consumeChar("{")) {
+		const closingCharacter = consumeChar("{") ? "}" : consumeChar("(") ? ")" : undefined;
+		if (!closingCharacter) {
 			const variableName = consumeWord();
 			if (!variableName) {
 				i = restorePoint;
 				return undefined;
 			}
 
-			return `var(${toCssPropertyName(`$${variableName}`)})`;
+			return resolveReference?.(variableName) ?? `var(${toCssPropertyName(`$${variableName}`)})`;
 		}
 
 		consumeWhitespace();
@@ -103,15 +112,19 @@ export function compileStyleValue (styleValue: string | number): string {
 		}
 
 		consumeWhitespace();
+		if (closingCharacter === ")" && consumeChar(")")) {
+			return `var(${toCssPropertyName(`$${variableName}`)})`;
+		}
+
 		if (!consumeChar(":")) {
 			i = restorePoint;
 			return undefined;
 		}
 
 		consumeWhitespace();
-		const fallbackValue = consumeStyleValue("}");
+		const fallbackValue = consumeStyleValue(closingCharacter);
 		consumeWhitespace();
-		if (!consumeChar("}")) {
+		if (!consumeChar(closingCharacter)) {
 			i = restorePoint;
 			return undefined;
 		}
@@ -181,11 +194,19 @@ export function compileStyleValue (styleValue: string | number): string {
 		return "[[";
 	}
 
-	function consumeStyleValue (closingCharacter?: "]" | "}"): string {
+	function consumeStyleValue (closingCharacter?: "]" | "}" | ")"): string {
 		let result = "";
+		let parenthesisDepth = 0;
 		do {
-			if (closingCharacter && src[i] === closingCharacter) {
-				return result;
+			if (closingCharacter === ")" && src[i] === "(") {
+				parenthesisDepth++;
+			}
+			else if (closingCharacter && src[i] === closingCharacter) {
+				if (parenthesisDepth === 0) {
+					return result;
+				}
+
+				parenthesisDepth--;
 			}
 
 			result += (false

@@ -250,9 +250,7 @@ describe("build:docs pipeline", () => {
 		const ownedEventManipulatorDeclaration = declarationSlice(eventHtml, "OwnedEventManipulator");
 		expect(ownedEventManipulatorDeclaration.includes("Fluent interface exposed by"), "OwnedEventManipulator should render its JSDoc summary").toBe(true);
 		const styleAnimationDeclaration = declarationSlice(styleHtml, "StyleAnimation");
-		expect(styleAnimationDeclaration.includes("Registers a named keyframes animation and returns a marker exposing the generated animation name."), "StyleAnimation should render its JSDoc summary").toBe(true);
-		const animationMarkerDeclaration = declarationSlice(styleHtml, "AnimationMarker");
-		expect(animationMarkerDeclaration.includes("A mounted animation marker whose generated"), "AnimationMarker should render its JSDoc summary").toBe(true);
+		expect(styleAnimationDeclaration.includes("Defines a named keyframes animation to use as an"), "StyleAnimation should render its JSDoc summary").toBe(true);
 		const keyframesDeclaration = declarationSlice(styleHtml, "KeyframesDefinition");
 		expect(keyframesDeclaration.includes("Keyframe definitions keyed by percentage selectors"), "KeyframesDefinition should render its JSDoc summary").toBe(true);
 		const styleImportDeclaration = declarationSlice(styleHtml, "StyleImport");

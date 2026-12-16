@@ -2,10 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { ClassManipulator } from "../../src/component/ClassManipulator";
 import { Component } from "../../src/component/Component";
 import placeExtension from "../../src/component/extensions/placeExtension";
-import { Style } from "../../src/component/Style";
-import { State } from "../../src/state/State";
+import { Style, StyleAnimation } from "../../src/component/Style";
+import triggerExtension from "../../src/state/extensions/triggerExtension";
+import { Owner, State } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 placeExtension();
+triggerExtension();
 
 function mountedComponent<NAME extends keyof HTMLElementTagNameMap = "div">(tagName: NAME = "div" as NAME): Component<HTMLElementTagNameMap[NAME]> {
 	return Component(tagName).appendTo(document.body);
@@ -267,5 +270,217 @@ describe("ClassManipulator", () => {
 		expect(component.element.classList.contains(secondary.className)).toBe(true);
 
 		errorSpy.mockRestore();
+	});
+});
+
+/** A CSS animation as the Web Animations API reports it, running while its host element has the class that plays it. */
+class FakeAnimation {
+	playState: AnimationPlayState = "running";
+	currentTime: number | null = 120;
+	readonly play = vi.fn(() => {
+		this.playState = "running";
+	});
+	readonly effect: { readonly target: Element };
+
+	constructor (readonly animationName: string, readonly host: Element, readonly className: string, target: Element = host) {
+		this.effect = { target };
+	}
+
+	finish (): void {
+		this.playState = "finished";
+		this.effect.target.dispatchEvent(new AnimationEvent("animationend", { animationName: this.animationName, bubbles: true }));
+		if (!this.host.classList.contains(this.className)) {
+			this.playState = "running";
+			this.currentTime = 120;
+		}
+	}
+}
+
+/** happy-dom has no Web Animations API: serves `getAnimations` from fakes that run while their host has their class. */
+function fakeAnimations (element: HTMLElement, ...animations: FakeAnimation[]): void {
+	element.getAnimations = () => animations
+		.filter(animation => animation.host.classList.contains(animation.className) && animation.playState !== "finished") as unknown as Animation[];
+}
+
+function shakeStyle (name: string): { readonly style: Style.Class; readonly animation: string } {
+	const keyframes = StyleAnimation(`${name}-keyframes`, { to: { opacity: 0 } });
+	return { style: Style.Class(name, { animationName: keyframes }), animation: keyframes.name };
+}
+
+describe("ClassManipulator.animate", () => {
+	it("adds the class when a trigger fires and removes it when its animation ends", () => {
+		const component = mountedComponent();
+		const { style, animation } = shakeStyle("class-animate-basic");
+		const shake = new FakeAnimation(animation, component.element, style.className);
+		fakeAnimations(component.element, shake);
+		const health = State(component, 10);
+		const animating = component.class.animating(style);
+
+		component.class.animate(style, health.when((next, previous) => next < previous));
+		expect(component.element.classList.contains(style.className)).toBe(false);
+
+		health.set(5);
+		expect(component.element.classList.contains(style.className)).toBe(true);
+		expect(animating.value).toBe(true);
+
+		shake.finish();
+		expect(component.element.classList.contains(style.className)).toBe(false);
+		expect(animating.value).toBe(false);
+	});
+
+	it("replays a playing animation from the start without removing the class", () => {
+		const component = mountedComponent();
+		const { style, animation } = shakeStyle("class-animate-replay");
+		const shake = new FakeAnimation(animation, component.element, style.className);
+		fakeAnimations(component.element, shake);
+		const hit = State(component, 0);
+		const animatingValues: boolean[] = [];
+		component.class.animating(style).subscribeImmediate(component, value => animatingValues.push(value));
+		const remove = vi.spyOn(component.element.classList, "remove");
+
+		component.class.animate(style, hit);
+		hit.set(1);
+		hit.set(2);
+
+		expect(shake.currentTime).toBe(0);
+		expect(shake.play).toHaveBeenCalledTimes(1);
+		expect(component.element.classList.contains(style.className)).toBe(true);
+		expect(remove).not.toHaveBeenCalledWith(style.className);
+		expect(animatingValues).toEqual([true]);
+	});
+
+	it("waits for every animation of the style and ignores other animations", () => {
+		const component = mountedComponent();
+		const child = Component("span").appendTo(component);
+		const nested = Component("div").appendTo(component);
+		const first = StyleAnimation("class-animate-multi-first", { to: { opacity: 0 } });
+		const second = StyleAnimation("class-animate-multi-second", { to: { opacity: 1 } });
+		const style = Style.Class("class-animate-multi", { animationName: first, "{& > span}": { animationName: second } });
+		const own = new FakeAnimation(first.name, component.element, style.className);
+		const childRule = new FakeAnimation(second.name, component.element, style.className, child.element);
+		const unrelated = new FakeAnimation("class-animate-unrelated", component.element, style.className);
+		nested.element.classList.add(style.className);
+		const nestedInstance = new FakeAnimation(first.name, nested.element, style.className);
+		fakeAnimations(component.element, own, childRule, unrelated, nestedInstance);
+
+		component.class.animate(style);
+		own.finish();
+		nestedInstance.finish();
+		expect(component.element.classList.contains(style.className)).toBe(true);
+
+		childRule.finish();
+		expect(component.element.classList.contains(style.className)).toBe(false);
+	});
+
+	it("removes the class at once when nothing plays", () => {
+		const component = mountedComponent();
+		const { style } = shakeStyle("class-animate-nothing");
+
+		component.class.animate(style);
+
+		expect(component.element.classList.contains(style.className)).toBe(false);
+		expect(component.class.animating(style).value).toBe(false);
+	});
+
+	it("keeps its triggers when animate is called again to play now", () => {
+		const component = mountedComponent();
+		const { style, animation } = shakeStyle("class-animate-reuse");
+		const shake = new FakeAnimation(animation, component.element, style.className);
+		fakeAnimations(component.element, shake);
+		const critical = State(component, false);
+
+		component.class.animate(style, critical.whenTruthy);
+		component.class.animate(style);
+		expect(component.element.classList.contains(style.className)).toBe(true);
+		shake.finish();
+
+		critical.set(true);
+		expect(component.element.classList.contains(style.className)).toBe(true);
+	});
+
+	it("detaches its triggers when a later add replaces it", () => {
+		const component = mountedComponent();
+		const { style, animation } = shakeStyle("class-animate-replaced");
+		const shake = new FakeAnimation(animation, component.element, style.className);
+		fakeAnimations(component.element, shake);
+		const hit = State(component, 0);
+
+		component.class.animate(style, hit);
+		hit.set(1);
+		component.class.add(style);
+		hit.set(2);
+		shake.finish();
+
+		expect(shake.play).not.toHaveBeenCalled();
+		expect(component.element.classList.contains(style.className)).toBe(true);
+		expect(component.class.animating(style).value).toBe(false);
+	});
+
+	it("starts with the class off when it replaces an add or a bind", () => {
+		const component = mountedComponent();
+		const added = shakeStyle("class-animate-after-add");
+		const bound = shakeStyle("class-animate-after-bind");
+		const addedShake = new FakeAnimation(added.animation, component.element, added.style.className);
+		fakeAnimations(component.element, addedShake);
+		const hit = State(component, 0);
+
+		component.class.add(added.style);
+		component.class.bind(State(component, true), bound.style);
+		component.class.animate(added.style, hit);
+		component.class.animate(bound.style, hit);
+
+		expect(component.element.classList.contains(added.style.className)).toBe(false);
+		expect(component.element.classList.contains(bound.style.className)).toBe(false);
+
+		hit.set(1);
+		expect(addedShake.play).not.toHaveBeenCalled();
+		expect(component.class.animating(added.style).value).toBe(true);
+	});
+
+	it("stops firing once its component is removed", () => {
+		const component = mountedComponent();
+		const { style, animation } = shakeStyle("class-animate-removed");
+		fakeAnimations(component.element, new FakeAnimation(animation, component.element, style.className));
+		const hitOwner = Owner();
+		const hit = State(hitOwner, 0);
+
+		component.class.animate(style, hit);
+		component.remove();
+
+		expect(reportedBy(() => hit.set(1))).toEqual([]);
+		expect(component.element.classList.contains(style.className)).toBe(false);
+		hitOwner.dispose();
+	});
+
+	it("rejects a style without animations and reports use after removal", () => {
+		const component = mountedComponent();
+		const still = Style.Class("class-animate-still", { color: "red" });
+		const { style } = shakeStyle("class-animate-late");
+
+		expect(() => component.class.animate(still)).toThrow(TypeError);
+
+		component.remove();
+		expect(reportedBy(() => component.class.animate(style))).toHaveLength(1);
+	});
+
+	it("follows any animating style through one shared state", () => {
+		const component = mountedComponent();
+		const shake = shakeStyle("class-animate-any-shake");
+		const flash = shakeStyle("class-animate-any-flash");
+		const shakeAnimation = new FakeAnimation(shake.animation, component.element, shake.style.className);
+		const flashAnimation = new FakeAnimation(flash.animation, component.element, flash.style.className);
+		fakeAnimations(component.element, shakeAnimation, flashAnimation);
+		const any = component.class.animating();
+
+		expect(component.class.animating()).toBe(any);
+		expect(component.class.animating(shake.style)).toBe(component.class.animating(shake.style));
+
+		component.class.animate(shake.style);
+		component.class.animate(flash.style);
+		shakeAnimation.finish();
+		expect(any.value).toBe(true);
+
+		flashAnimation.finish();
+		expect(any.value).toBe(false);
 	});
 });

@@ -331,7 +331,11 @@ mapped.set(2);
 mapped.update(value => value + 1);
 state.truthy.recompute();
 state.falsy.recompute();
-state.or(() => 1).recompute();
+state.else(() => 1).recompute();
+const combined: boolean = state.and(state.truthy).value || state.or(state).value || State.every(host, state, state.falsy).value || State.some(state).value;
+void combined;
+// @ts-expect-error combined boolean states should not expose public set
+state.and(state).set(true);
 state.equals(0).recompute();
 state.notEquals(0).recompute();
 staticReadonly.value.count.toFixed();

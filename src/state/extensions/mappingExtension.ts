@@ -104,7 +104,7 @@ declare module "../State" {
 		 * @param options Optional state configuration for the derived state.
 		 * @returns A new state with the original or fallback value.
 		 */
-		or<TFallback> (getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
+		else<TFallback> (getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
 
 		/**
 		 * Returns a boolean state that is true when this state equals the provided value or state.
@@ -315,7 +315,7 @@ function createComparisonState<T> (
 /**
  * Extends the State class with synchronous and asynchronous mapping and transformation methods.
  * This extension adds the {@link StateExtensions.map}, {@link StateExtensions.mapAsync}, {@link StateExtensions.truthy},
- * {@link StateExtensions.falsy}, {@link StateExtensions.or}, {@link StateExtensions.equals},
+ * {@link StateExtensions.falsy}, {@link StateExtensions.else}, {@link StateExtensions.equals},
  * and {@link StateExtensions.notEquals} methods to all State instances.
  * Safe to call multiple times; subsequent calls are no-ops.
  */
@@ -378,7 +378,7 @@ export default function mappingExtension (): void {
 		},
 	});
 
-	prototype.or = function or<TFallback> (
+	prototype.else = function orElse<TFallback> (
 		getValue: () => TFallback,
 		options?: StateOptions<unknown | TFallback>,
 	): RecomputableState<unknown | TFallback> {

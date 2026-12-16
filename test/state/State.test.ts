@@ -1607,10 +1607,10 @@ describe("State", () => {
 		}
 	});
 
-	it("creates nullish fallback states with or", () => {
+	it("creates nullish fallback states with else", () => {
 		const source = State<string | null>(mountedOwner(), null);
 		let fallbackCalls = 0;
-		const resolved = source.or(() => {
+		const resolved = source.else(() => {
 			fallbackCalls += 1;
 			return "fallback";
 		});
@@ -1626,14 +1626,14 @@ describe("State", () => {
 		expect(fallbackCalls).toBe(2);
 	});
 
-	/** Verifies or-derived states apply fix and equality options across fallback and source updates. */
-	it("applies fix and equality options to or-derived states", async () => {
+	/** Verifies else-derived states apply fix and equality options across fallback and source updates. */
+	it("applies fix and equality options to else-derived states", async () => {
 		const owner = mountedOwner();
 		const source = State<string | null>(owner, null);
 		const getValue = vi.fn(() => " fallback ");
 		const fix = vi.fn((value: string) => value.trim());
 		const equals = vi.fn((currentValue: string, nextValue: string) => currentValue === nextValue);
-		const resolved = source.or(getValue, { fix, equals });
+		const resolved = source.else(getValue, { fix, equals });
 		const immediateListener = vi.fn();
 		const queuedListener = vi.fn();
 
@@ -1684,19 +1684,19 @@ describe("State", () => {
 		expect(mapped.disposed).toBe(true);
 	});
 
-	it("disposes or-derived states when the source is disposed", () => {
+	it("disposes else-derived states when the source is disposed", () => {
 		const owner = mountedOwner();
 		const source = State<string | null>(owner, null);
-		const resolved = source.or(() => "fallback");
+		const resolved = source.else(() => "fallback");
 
-		expect(resolved.value, "the derived or-state should start with the fallback value").toBe("fallback");
+		expect(resolved.value, "the derived else-state should start with the fallback value").toBe("fallback");
 
 		source.dispose();
 
-		expect(resolved.disposed, "disposing the source should dispose the derived or-state").toBe(true);
+		expect(resolved.disposed, "disposing the source should dispose the derived else-state").toBe(true);
 		const reported = captureReported();
 		try {
-			expect(() => (resolved as unknown as { recompute (): void }).recompute(), "a disposed or-state should ignore recompute calls").not.toThrow();
+			expect(() => (resolved as unknown as { recompute (): void }).recompute(), "a disposed else-state should ignore recompute calls").not.toThrow();
 			expect(reported.messages()).toEqual(["Disposed states cannot be modified."]);
 		} finally {
 			reported.restore();

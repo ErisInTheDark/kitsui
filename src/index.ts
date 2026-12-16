@@ -12,8 +12,10 @@ import compositionExtension from "./component/extensions/compositionExtension";
 import placeExtension from "./component/extensions/placeExtension";
 import forwardExtension from "./state/extensions/forwardExtension";
 import groupExtension from "./state/extensions/groupExtension";
+import logicExtension from "./state/extensions/logicExtension";
 import mappingExtension from "./state/extensions/mappingExtension";
 import temporalExtension from "./state/extensions/temporalExtension";
+import triggerExtension from "./state/extensions/triggerExtension";
 // Model fields' `$x` states.
 import "./state/LazyState";
 
@@ -22,8 +24,10 @@ compositionExtension();
 placeExtension();
 forwardExtension();
 groupExtension();
+logicExtension();
 mappingExtension();
 temporalExtension();
+triggerExtension();
 
 export { AriaManipulator } from "./component/AriaManipulator";
 export type {
@@ -117,7 +121,7 @@ export {
     whenOdd,
     whenOpen
 } from "./component/Style";
-export type { AnimationMarker, FontFaceDefinition, KeyframesDefinition, QueryExpression, StyleDefinition, StyleValue } from "./component/Style";
+export type { FontFaceDefinition, KeyframesDefinition, QueryExpression, StyleDefinition, StyleValue } from "./component/Style";
 export { StyleManipulator } from "./component/StyleManipulator";
 export type { StyleAttributeDefinition, StyleAttributeInput, StyleAttributeValue, StyleAttributeValueInput } from "./component/StyleManipulator";
 export { StyleTokens } from "./component/StyleTokens";
@@ -140,6 +144,7 @@ export type {
     AsyncState,
     Mapper
 } from "./state/extensions/mappingExtension";
+export type { ChangeFilter } from "./state/extensions/triggerExtension";
 export { Fields } from "./state/Fields";
 export { Owner, State } from "./state/State";
 export type {

@@ -398,8 +398,16 @@ export namespace Emitter {
 		readonly event: string;
 	}
 
-	/** What can end an {@link Emitter.until} subscription. A state ends it on any change, whatever the value. */
-	export type Trigger = EventTrigger | Owner | State.Readonly<unknown> | PromiseLike<unknown>;
+	/** A trigger firing on the changes of a state that its filter accepts, from `state.when(filter)`, `state.whenTruthy` or `state.whenFalsy`. */
+	export interface ChangeTrigger {
+		readonly state: State.Readonly<unknown>;
+	}
+
+	/**
+	 * What can end an {@link Emitter.until} subscription or play a class animation: an event, a filtered state change, a state on any change
+	 * whatever the value, an owner disposing or a promise settling.
+	 */
+	export type Trigger = EventTrigger | ChangeTrigger | Owner | State.Readonly<unknown> | PromiseLike<unknown>;
 
 	/** A subscription being limited by triggers. */
 	export interface Until<out H, out E> {

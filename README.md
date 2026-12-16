@@ -182,7 +182,7 @@ Component("p")
 	.appendTo(root)
 ```
 
-Use `State.Group(owner, states)` when one derived value needs a coherent snapshot of multiple states. Use `truthy`, `falsy`, and `or(...)` instead of writing repetitive boolean or nullish mapping by hand.
+Use `State.Group(owner, states)` when one derived value needs a coherent snapshot of multiple states. Use `truthy`, `falsy`, and `else(...)` instead of writing repetitive boolean or nullish mapping by hand. Combine states by truthiness with `a.and(b)`, `a.or(b)`, `State.every(...states)` and `State.some(...states)`.
 
 Derived states (`map`, `State.Group`, `forward` and the helpers above) read exact values every time, even mid-tick, and count in-place `update()`s of their sources. They link their sources only while something listens: an unwatched one maps on read and keeps nothing awake. A watched `map` maps each change at once; a watched group's listeners hear once per tick.
 
@@ -437,6 +437,23 @@ const layoutStyle = Style.Class("layout", {
 ```
 
 This emits literal `[content-start]` and `[content-end]` grid line names. The bracketed expressions become `calc(...)` values, and `$gap` plus `${sidebarWidth: 18rem}` become CSS variable references.
+
+Inside template literals, where `${...}` is JavaScript interpolation, write variable fallbacks as `$(name: fallback)` instead, or `$(name)` to end a reference before adjacent text:
+
+```ts
+const padded = Style.Class("padded", {
+	padding: `$(panelPadding: ${basePadding}px) $(gap)px`,
+})
+```
+
+Interpolating a `StyleAnimation` into a value makes the rule depend on it, so its keyframes stay in the stylesheet while the rule exists:
+
+```ts
+const fade = StyleAnimation("fade", { from: { opacity: 0 } })
+const toastStyle = Style.Class("toast", {
+	animation: `${fade} 200ms ease-out`,
+})
+```
 
 ## Breakdown
 

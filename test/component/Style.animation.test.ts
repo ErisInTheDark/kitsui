@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { Style, StyleAnimation, elements, mountStylesheet, unmountStylesheet, whenHover, type StyleDefinition } from "../../src/component/Style";
+import { Style, StyleAnimation, StyleSelector, elements, mountStylesheet, unmountStylesheet, whenHover, type StyleDefinition } from "../../src/component/Style";
 import placeExtension from "../../src/component/extensions/placeExtension";
 
 placeExtension();
@@ -141,12 +141,153 @@ describe("StyleAnimation", () => {
 		expect(styleTextAfterRemount).not.toContain(`@keyframes ${fade.name} {`);
 	});
 
-	it("omits raw animation and raw string animationName from StyleDefinition typing", () => {
-		// @ts-expect-error raw CSS animation shorthand should not be assignable
-		const invalidAnimation: StyleDefinition = { animation: "fade-in 1s ease" };
-		// @ts-expect-error raw string animationName should not be assignable
+	it("auto-mounts animations used in a mounted StyleSelector with a single animation", () => {
+		const fade = StyleAnimation("selector-fade", {
+			from: { opacity: 0 },
+			to: { opacity: 1 },
+		});
+
+		StyleSelector("::view-transition-new(docs-main)", {
+			animationName: fade,
+			animationDuration: "200ms",
+		}).appendTo(document.head);
+
+		const styleText = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+
+		expect(styleText).toContain(`@keyframes ${fade.name} {`);
+		expect(styleText).toContain(`animation-name: ${fade.name}`);
+	});
+
+	it("drops keyframes once the last mounted rule using them is removed", () => {
+		const fade = StyleAnimation("selector-shared-fade", { to: { opacity: 0 } });
+		const styleText = () => document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+
+		const outgoing = StyleSelector("::view-transition-old(shared)", { animationName: fade }).appendTo(document.head);
+		const incoming = StyleSelector("::view-transition-new(shared)", { animationName: fade }).appendTo(document.head);
+
+		outgoing.remove();
+		expect(styleText()).toContain(`@keyframes ${fade.name} {`);
+
+		incoming.remove();
+		expect(styleText()).not.toContain(`@keyframes ${fade.name} {`);
+	});
+
+	it("does not carry over StyleSelector rules or animation keyframes from a previous unmount cycle", () => {
+		const fadeFirst = StyleAnimation("cross-build-fade", {
+			from: { opacity: 0 },
+			to: { opacity: 1 },
+		});
+		StyleSelector("::view-transition-old(docs-main)", {
+			animationName: fadeFirst,
+		}).appendTo(document.head);
+
+		const styleTextFirst = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+		expect(styleTextFirst).toContain(`::view-transition-old(docs-main) { animation-name: ${fadeFirst.name} }`);
+		expect(styleTextFirst).toContain(`@keyframes ${fadeFirst.name} {`);
+
+		unmountStylesheet();
+		document.head.innerHTML = "";
+		mountStylesheet();
+
+		const styleTextSecond = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+		expect(styleTextSecond).not.toContain(`::view-transition-old(docs-main)`);
+		expect(styleTextSecond).not.toContain(`@keyframes ${fadeFirst.name} {`);
+	});
+
+	it("re-registers keyframes for a module-level animation reused after an unmount cycle", () => {
+		const moduleFade = StyleAnimation("module-level-fade", {
+			from: { opacity: 0 },
+			to: { opacity: 1 },
+		});
+
+		StyleSelector("::view-transition-new(docs-content)", {
+			animationName: moduleFade,
+		}).appendTo(document.head);
+		expect(document.querySelector("style[data-kitsui-styles='true']")?.textContent).toContain(`@keyframes ${moduleFade.name} {`);
+
+		unmountStylesheet();
+		document.head.innerHTML = "";
+		mountStylesheet();
+
+		StyleSelector("::view-transition-new(docs-content)", {
+			animationName: moduleFade,
+		}).appendTo(document.head);
+
+		const styleTextSecond = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+		expect(styleTextSecond).toContain(`@keyframes ${moduleFade.name} {`);
+		expect(styleTextSecond).toContain(`animation-name: ${moduleFade.name}`);
+	});
+
+	it("accepts \"none\" as animationName and rejects other raw strings", () => {
+		Style.Class("style-animation-name-none", { animationName: "none" });
+		const styleText = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+		expect(styleText).toContain(".style-animation-name-none { animation-name: none }");
+
+		const validNone: StyleDefinition = { animationName: "none" };
+		// @ts-expect-error raw string animationName other than "none" should not be assignable
 		const invalidAnimationName: StyleDefinition = { animationName: "fade-in" };
 
-		expect(Boolean(invalidAnimation) || Boolean(invalidAnimationName)).toBe(true);
+		expect(Boolean(validNone) || Boolean(invalidAnimationName)).toBe(true);
+	});
+
+	it("registers keyframes for animations interpolated into shorthand", () => {
+		const fade = StyleAnimation("shorthand-fade", { to: { opacity: 0 } });
+
+		const toast = Style.Class("style-animation-shorthand", { animation: `${fade} .1s ease-in-out` });
+
+		const styleText = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+		expect(styleText).toContain(`.style-animation-shorthand { animation: ${fade.name} .1s ease-in-out }`);
+		expect(styleText).toContain(`@keyframes ${fade.name} {`);
+		expect(toast.animationNames).toEqual(new Set([fade.name]));
+	});
+
+	it("keeps keyframes for an animation interpolated into a custom property", () => {
+		const fade = StyleAnimation("custom-property-fade", { to: { opacity: 0 } });
+
+		Style.Class("style-animation-custom-property", { $toastAnimation: `${fade}` });
+
+		const styleText = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+		expect(styleText).toContain(`--toast-animation: ${fade.name}`);
+		expect(styleText).toContain(`@keyframes ${fade.name} {`);
+	});
+
+	it("drops keyframes of an interpolated animation once its mounted rule is removed", () => {
+		const fade = StyleAnimation("selector-shorthand-fade", { to: { opacity: 0 } });
+
+		const selector = StyleSelector("::view-transition-new(shorthand)", { animation: `${fade} 200ms` }).appendTo(document.head);
+		expect(document.querySelector("style[data-kitsui-styles='true']")?.textContent).toContain(`@keyframes ${fade.name} {`);
+
+		selector.remove();
+		expect(document.querySelector("style[data-kitsui-styles='true']")?.textContent).not.toContain(`@keyframes ${fade.name} {`);
+	});
+
+	it("rejects animation shorthand that names keyframes directly", () => {
+		expect(() => Style.Class("style-animation-raw-shorthand", { animation: "fade-in 1s ease" })).toThrow(TypeError);
+
+		Style.Class("style-animation-shorthand-none", { animation: "none" });
+		Style.Class("style-animation-shorthand-variable", { animation: "$toastAnimation 1s" });
+		const styleText = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+		expect(styleText).toContain(".style-animation-shorthand-none { animation: none }");
+		expect(styleText).toContain(".style-animation-shorthand-variable { animation: var(--toast-animation) 1s }");
+	});
+
+	it("rejects animation names that cannot be interpolated", () => {
+		expect(() => StyleAnimation("fade.in", { to: { opacity: 0 } })).toThrow(TypeError);
+	});
+
+	it("lists every animation a style plays, nested definitions included", () => {
+		const pulse = StyleAnimation("style-animation-names-pulse", { to: { opacity: 0 } });
+		const glow = StyleAnimation("style-animation-names-glow", { to: { opacity: 1 } });
+		const spin = StyleAnimation("style-animation-names-spin", { to: { opacity: 0.5 } });
+
+		const animated = Style.Class("style-animation-names-class", {
+			animationName: pulse,
+			...whenHover({ animationName: [glow, pulse] }),
+			"{& > span}": { animationName: [spin] },
+		});
+		const still = Style.Class("style-animation-names-still", { color: "red", animationName: "none" });
+
+		expect(animated.animationNames).toEqual(new Set([pulse.name, glow.name, spin.name]));
+		expect(still.animationNames.size).toBe(0);
 	});
 });

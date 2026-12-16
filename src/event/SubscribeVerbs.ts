@@ -1,6 +1,7 @@
 import { isOwner, Owner, State } from "../state/State";
 import type { Emitter } from "./Emitter";
 import { cellFor, warn, type EventCell, type HandlerInput, type StoredHandler } from "./Subscriptions";
+import { ATTACH, attachTrigger, type AttachableTrigger } from "./trigger";
 
 /** Where a view keeps its target. Each verb reads it inline, so its read site only ever sees that verb's views. */
 export const TARGET = Symbol("event verb target");
@@ -168,8 +169,8 @@ export const limitVerb = defineVerb<EventScope>(cell => ({
 	},
 }));
 
-/** One event of one scope, as a value that can end an `until` subscription. */
-class EventTrigger implements Emitter.EventTrigger {
+/** One event of one scope, as a trigger: it can end an `until` subscription or play a class animation. */
+class EventTrigger implements Emitter.EventTrigger, AttachableTrigger {
 	constructor (private readonly scope: Scope, private readonly cell: EventCell) { }
 
 	/** The emitter, class or element events this event belongs to. */
@@ -181,8 +182,8 @@ class EventTrigger implements Emitter.EventTrigger {
 		return this.cell.name;
 	}
 
-	attach (lifetime: Owner, end: StoredHandler): void {
-		this.scope.subscribeCell(this.cell, lifetime, end, 0, false);
+	[ATTACH] (lifetime: Owner, fire: () => void): void {
+		this.scope.subscribeCell(this.cell, lifetime, fire as StoredHandler, 0, false);
 	}
 }
 
@@ -216,17 +217,10 @@ export class UntilSubscriber {
 	private attach (trigger: Trigger): void {
 		if (this.lifetime.disposed) {
 			warn({ event: "until", host: this.scope.eventHost, kind: "until-released" });
-		} else if (trigger instanceof EventTrigger) {
-			trigger.attach(this.lifetime, this.end as StoredHandler);
-		} else if (trigger instanceof State) {
-			trigger.subscribeImmediate(this.lifetime, this.end);
-		} else if (isThenable(trigger)) {
-			void trigger.then(this.end, this.end);
-		} else if (isOwner(trigger)) {
-			trigger.onCleanup(this.lifetime, this.end);
-		} else {
-			throw new TypeError("until requires a trigger; null never ends a subscription.");
+			return;
 		}
+
+		attachTrigger(trigger, this.lifetime, this.end);
 	}
 
 	subscribeUntil (cell: EventCell, owner: unknown, handler: HandlerInput, priority: number | undefined, once: boolean): unknown {
@@ -274,10 +268,6 @@ const untilOnceVerb = defineUntilOnVerb(true);
 /** Starts `until` subscriptions on a scope. */
 export function until (scope: EventScope, triggers: readonly Trigger[]): UntilSubscriber {
 	return new UntilSubscriber(scope as unknown as Scope).until(...triggers);
-}
-
-function isThenable (value: unknown): value is PromiseLike<unknown> {
-	return typeof (value as PromiseLike<unknown> | null | undefined)?.then === "function";
 }
 
 function signalOf (input: AbortSignal | Owner | null | undefined): AbortSignal | null {

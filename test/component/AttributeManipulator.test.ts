@@ -49,6 +49,23 @@ describe("AttributeManipulator", () => {
 		expect(component.element.hasAttribute("hidden")).toBe(false);
 	});
 
+	it("keeps driving the names a later call did not take from a binding", async () => {
+		const component = mountedComponent("button");
+		const visible = State(component, true);
+
+		component.attribute.bind(visible, "data-first", "data-second");
+		component.attribute.add("data-first");
+		visible.set(false);
+		await flushEffects();
+
+		expect(component.element.hasAttribute("data-first")).toBe(true);
+		expect(component.element.hasAttribute("data-second")).toBe(false);
+
+		visible.set(true);
+		await flushEffects();
+		expect(component.element.hasAttribute("data-second")).toBe(true);
+	});
+
 	it("ignores falsy names and supports iterable name selections", () => {
 		const component = mountedComponent("div");
 

@@ -19,7 +19,7 @@ export type StyleAttributeValueInput = StyleAttributeValue | State.Readonly<Reac
  * Supports string-valued CSSStyleDeclaration properties except `animation`
  * and `animationName`, plus custom properties prefixed with `$`.
  * String values also support the same variable and calculation shorthand used by
- * `StyleDefinition`, such as `$gap`, `${gap: 12px}`, and `[100% - $gap]`.
+ * `StyleDefinition`, such as `$gap`, `$(gap: 12px)`, `${gap: 12px}`, and `[100% - $gap]`.
  * Double square brackets escape a literal bracket group, such as `[[content]]`.
  *
  * Each property can be assigned directly or through a {@link State} source.

@@ -486,7 +486,7 @@ async function leakProbe (
 				void fallbackToken;
 				return "fallback";
 			});
-			let orState = track("or derived", source.or(fallback));
+			let elseState = track("else derived", source.else(fallback));
 
 			source.set("value");
 			await settle();
@@ -496,7 +496,7 @@ async function leakProbe (
 			source = null as never;
 			truthy = null as never;
 			falsy = null as never;
-			orState = null as never;
+			elseState = null as never;
 
 			return {
 				expected: [
@@ -506,7 +506,7 @@ async function leakProbe (
 					"falsy derived",
 					"fallback callback token",
 					"fallback callback",
-					"or derived",
+					"else derived",
 				],
 			};
 		});
@@ -569,6 +569,63 @@ async function leakProbe (
 				expected: ["binding component", "binding component element"],
 				release: () => {
 					sourceOwner.dispose();
+				},
+			};
+		});
+
+		it("replaced class binding cleanup", async ({ hold, track }) => {
+			const component = hold(Component("div").appendTo(body));
+			let visibleOwner = track("replaced binding state owner", new TestOwner());
+			let visible = track("replaced binding state", State(visibleOwner, true));
+
+			component.class.bind(visible, highlightStyle);
+			component.class.add(highlightStyle);
+
+			visibleOwner = null as never;
+			visible = null as never;
+
+			return {
+				expected: ["replaced binding state owner", "replaced binding state"],
+				release: () => {
+					component.remove();
+				},
+			};
+		});
+
+		it("replaced attribute value cleanup", async ({ hold, track }) => {
+			const component = hold(Component("div").appendTo(body));
+			let titleOwner = track("replaced attribute state owner", new TestOwner());
+			let title = track("replaced attribute state", State(titleOwner, "first"));
+
+			component.attribute.set("title", title);
+			component.attribute.set("title", "plain");
+
+			titleOwner = null as never;
+			title = null as never;
+
+			return {
+				expected: ["replaced attribute state owner", "replaced attribute state"],
+				release: () => {
+					component.remove();
+				},
+			};
+		});
+
+		it("replaced external class owner cleanup", async ({ hold, track }) => {
+			const externalOwner = hold(new TestOwner());
+			let component = track("replaced addFrom component", Component("div").appendTo(body));
+
+			track("replaced addFrom component element", component.element);
+			component.class.addFrom(externalOwner, highlightStyle);
+			component.class.add(highlightStyle);
+			component.remove();
+
+			component = null as never;
+
+			return {
+				expected: ["replaced addFrom component", "replaced addFrom component element"],
+				release: () => {
+					externalOwner.dispose();
 				},
 			};
 		});
@@ -1057,13 +1114,12 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		"--input-type=module",
 		"--import",
 		"tsx",
-		"--eval",
-		probeCode,
 	], {
 		cwd,
 		env: process.env,
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: ["pipe", "pipe", "pipe"],
 	});
+	child.stdin.end(probeCode);
 
 	let stdout = "";
 	let stderr = "";
@@ -1155,7 +1211,7 @@ function remapLeakProbeStack (
 	}
 
 	const lines = stack.split(/\r?\n/u);
-	const firstFrameIndex = lines.findIndex((line) => /\[eval1\]:\d+:\d+/u.test(line));
+	const firstFrameIndex = lines.findIndex((line) => /\[stdin\]:\d+:\d+/u.test(line));
 
 	if (firstFrameIndex < 0) {
 		return stack;

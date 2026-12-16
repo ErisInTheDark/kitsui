@@ -1,5 +1,4 @@
 import { Marker } from "../component/Marker";
-import { Owner } from "../state/State";
 import Arrays from "../utility/Arrays";
 import { compileStyleValue, toCssPropertyName } from "./styleValue";
 import { resolveStyleTokenReference, type StyleTokens } from "./StyleTokens";
@@ -13,30 +12,67 @@ export type StyleValue = string | number;
 /** A CSS query expression enclosed in parentheses. */
 export type QueryExpression = `(${string})`;
 
-/** A mounted animation marker whose generated `name` can be referenced in style definitions. */
-export interface AnimationMarker extends Marker {
-	readonly name: string;
-}
-
 /** Keyframe definitions keyed by percentage selectors such as `from`, `to`, or `50%`. */
 export type KeyframesDefinition = Record<string, StyleDefinition | null | undefined>;
+
+/** @group StyleAnimation */
+class StyleAnimationClass {
+	/** The `@keyframes` rule for this animation. */
+	readonly cssText: string;
+
+	constructor (
+		/** The generated, unique `@keyframes` name. */
+		readonly name: string,
+		keyframes: KeyframesDefinition,
+	) {
+		this.cssText = serializeKeyframesRule(name, keyframes);
+	}
+
+	/** A reference to this animation for interpolating into style values, such as `` animation: `${fade} 1s` ``. */
+	toString (): string {
+		return `$${animationReferencePrefix}${this.name}`;
+	}
+}
+
+/**
+ * A named `@keyframes` animation, used as an `animationName` value or interpolated into a value such as `` animation: `${fade} 1s` ``.
+ * Its keyframes are in the stylesheet while a style or mounted rule using it exists.
+ * @group StyleAnimation
+ */
+export type StyleAnimation = StyleAnimationClass;
+
+const animationReferencePrefix = "kitsui-animation-";
+const animationsByName = new Map<string, WeakRef<StyleAnimation>>();
+const forgetAnimation = new FinalizationRegistry<string>(name => {
+	if (animationsByName.get(name)?.deref() === undefined) {
+		animationsByName.delete(name);
+	}
+});
+const animationKeywords: ReadonlySet<string> = new Set(["none", "inherit", "initial", "unset", "revert", "revert-layer"]);
+
+function resolveAnimationReference (reference: string): StyleAnimation | undefined {
+	return reference.startsWith(animationReferencePrefix)
+		? animationsByName.get(reference.slice(animationReferencePrefix.length))?.deref()
+		: undefined;
+}
 
 /**
  * CSS style property definition. Supports:
  * - Standard CSS properties (camelCase, e.g., `backgroundColor`)
  * - Custom CSS variables (prefixed with `$`, e.g., `$cardGap` becomes `--card-gap` and `$cardGap2` becomes `--card-gap-2`)
  * - Spread {@link StyleTokens} sets, which declare their tokens' base values
- * - Variable shorthand in values (e.g., `gap: "$cardGap"` or `gap: "${varName: fallback}"`)
+ * - Variable shorthand in values (e.g., `gap: "$cardGap"`, `` gap: `$(varName: ${fallback})` `` or `gap: "${varName: fallback}"`)
+ * - Interpolated {@link StyleAnimation}s, which the rule depends on (e.g., `` animation: `${fade} 200ms ease` ``)
  * - Calculation shorthand in values (e.g., `width: "[100% - $cardGap]"`)
  * - Literal square brackets escaped by doubling them (e.g., `gridTemplateColumns: "[[content]] 1fr"`)
  * 
  * Properties with `null` or `undefined` values are filtered during serialization.
  */
 export type StyleDefinition = (
-	& { [KEY in keyof CSSStyleDeclaration as CSSStyleDeclaration[KEY] extends string ? KEY extends "animation" | "animationName" ? never : KEY : never]?: StyleValue | null | undefined }
+	& { [KEY in keyof CSSStyleDeclaration as CSSStyleDeclaration[KEY] extends string ? KEY extends "animationName" ? never : KEY : never]?: StyleValue | null | undefined }
 	& { [KEY in `$${string}`]?: StyleValue | null | undefined }
 	& { [KEY in `{${string}}`]?: StyleDefinition | null | undefined }
-	& { animationName?: readonly AnimationMarker[] | AnimationMarker | "none" | null | undefined }
+	& { animationName?: readonly StyleAnimation[] | StyleAnimation | "none" | null | undefined }
 );
 
 type StyleContainerSize = "inline-size" | "size";
@@ -115,49 +151,65 @@ interface RegisteredStyleRule {
 
 const importRules: RegisteredStyleRule[] = [];
 const fontFaceRules: RegisteredStyleRule[] = [];
-const animationRules = new Map<string, string>();
-
-interface AnimationMarkerData {
-	keyframes: KeyframesDefinition;
-	name: string;
-}
-const animationMarkerData = new WeakMap<Marker, AnimationMarkerData>();
+/** The styles and mounted rules using each animation; its keyframes render while any remain. */
+const animationUsers = new Map<StyleAnimation, Set<object>>();
 
 const resetRules: RegisteredStyleRule[] = [];
 const rootRules: RegisteredStyleRule[] = [];
 let styleElement: HTMLStyleElement | null = null;
-const animationMarkerOwner = new class StyleAnimationOwner extends Owner { }();
 
 function isNestedDefinition (key: string, value: unknown): value is StyleDefinition {
 	return typeof value === "object" && value !== null && key.startsWith("{");
 }
 
-function isAnimationMarker (value: unknown): value is AnimationMarker {
-	return value instanceof Marker && animationMarkerData.has(value);
+function isAnimations (value: unknown): value is readonly StyleAnimation[] {
+	return Array.isArray(value) && value.length > 0 && value.every(item => item instanceof StyleAnimationClass);
 }
 
-function isAnimationMarkers (value: unknown): value is readonly AnimationMarker[] {
-	return Array.isArray(value) && value.length > 0 && value.every(isAnimationMarker);
-}
-
-function toAnimationMarkersArray (value: unknown): readonly AnimationMarker[] | null {
-	if (isAnimationMarker(value)) return [value];
-	if (isAnimationMarkers(value)) return value;
+function toAnimations (value: unknown): readonly StyleAnimation[] | null {
+	if (value instanceof StyleAnimationClass) return [value];
+	if (isAnimations(value)) return value;
 	return null;
 }
 
-function serializeStylePropertyValue (propertyName: string, value: StyleValue | readonly AnimationMarker[]): string {
+/**
+ * @param dependencies Collects the animations the value uses, which its rule keeps in the stylesheet.
+ * @throws TypeError when an `animation` shorthand names keyframes directly instead of interpolating a {@link StyleAnimation}.
+ */
+function serializeStylePropertyValue (propertyName: string, value: StyleValue | readonly StyleAnimation[], dependencies?: Set<StyleAnimation>): string {
 	if (propertyName === "animationName") {
-		const markers = toAnimationMarkersArray(value);
-		if (markers) return markers.map(marker => animationMarkerData.get(marker)!.name).join(", ");
+		const animations = toAnimations(value);
+		if (animations) {
+			for (const animation of animations) {
+				dependencies?.add(animation);
+			}
+
+			return animations.map(animation => animation.name).join(", ");
+		}
 	}
 
-	return String(compileStyleValue(value as StyleValue));
+	let referencesAnimation = false;
+	const compiled = compileStyleValue(value as StyleValue, reference => {
+		const animation = resolveAnimationReference(reference);
+		if (animation === undefined) {
+			return undefined;
+		}
+
+		referencesAnimation = true;
+		dependencies?.add(animation);
+		return animation.name;
+	});
+
+	if (propertyName === "animation" && !referencesAnimation && !compiled.includes("var(") && !animationKeywords.has(compiled.trim())) {
+		throw new TypeError(`Animation shorthand '${compiled}' must interpolate a StyleAnimation, such as \`\${fade} 1s\`, so its keyframes are registered.`);
+	}
+
+	return compiled;
 }
 
 function serializeDeclarationBody (definition: StyleDefinition): string {
 	return Object.entries(definition)
-		.filter((entry): entry is [string, StyleValue | readonly AnimationMarker[]] => entry[1] !== undefined && entry[1] !== null && !isNestedDefinition(entry[0], entry[1]))
+		.filter((entry): entry is [string, StyleValue | readonly StyleAnimation[]] => entry[1] !== undefined && entry[1] !== null && !isNestedDefinition(entry[0], entry[1]))
 		.map(([propertyName, value]) => `${toCssPropertyName(propertyName)}: ${serializeStylePropertyValue(propertyName, value)}`)
 		.join("; ");
 }
@@ -171,51 +223,32 @@ function serializeKeyframesRule (name: string, definition: KeyframesDefinition):
 	return `@keyframes ${name} {\n${keyframes}\n}`;
 }
 
-function ensureAnimationMarkerMounted (marker: AnimationMarker): void {
-	if (typeof document === "undefined") {
-		return;
-	}
+/** Marks `user` as using the animations, so their keyframes render. */
+function retainAnimations (user: object, animations: Iterable<StyleAnimation>): void {
+	for (const animation of animations) {
+		let users = animationUsers.get(animation);
+		if (users === undefined) {
+			animationUsers.set(animation, users = new Set());
+		}
 
-	const data = animationMarkerData.get(marker)!;
-	// Always re-register keyframes if missing (handles post-unmount scenarios where the
-	// Marker mounted-flag prevents the build callback from re-firing).
-	if (!animationRules.has(data.name)) {
-		animationRules.set(data.name, serializeKeyframesRule(data.name, data.keyframes));
+		users.add(user);
 	}
-
-	if (marker.node.isConnected) {
-		return;
-	}
-
-	marker.appendTo(document.head ?? document.documentElement);
 }
 
-function autoMountAnimationMarkers (definition: StyleDefinition): void {
-	for (const [key, value] of Object.entries(definition)) {
-		if (value === undefined || value === null) {
-			continue;
-		}
-
-		if (isNestedDefinition(key, value)) {
-			autoMountAnimationMarkers(value);
-			continue;
-		}
-
-		if (key === "animationName") {
-			const markers = toAnimationMarkersArray(value);
-			if (markers) {
-				for (const marker of markers) {
-					ensureAnimationMarkerMounted(marker);
-				}
-			}
+/** Ends `user`'s use of the animations, dropping keyframes nothing uses anymore. */
+function releaseAnimations (user: object, animations: Iterable<StyleAnimation>): void {
+	for (const animation of animations) {
+		const users = animationUsers.get(animation);
+		if (users?.delete(user) && users.size === 0) {
+			animationUsers.delete(animation);
 		}
 	}
 }
 
-function serializeRules (selector: string, definition: StyleDefinition): string[] {
-	autoMountAnimationMarkers(definition);
+/** @param dependencies Collects the animations the rules use, nested definitions included. */
+function serializeRules (selector: string, definition: StyleDefinition, dependencies: Set<StyleAnimation>): string[] {
 	const rules: string[] = [];
-	const ownProperties: [string, StyleValue | readonly AnimationMarker[]][] = [];
+	const ownProperties: [string, StyleValue | readonly StyleAnimation[]][] = [];
 
 	for (const [key, value] of Object.entries(definition)) {
 		if (value === undefined || value === null) {
@@ -228,7 +261,7 @@ function serializeRules (selector: string, definition: StyleDefinition): string[
 				.replaceAll("&", selector)
 				.split("} {")
 				.reverse();
-			let innerRules = serializeRules(parts.shift()!, value).join("\n");
+			let innerRules = serializeRules(parts.shift()!, value, dependencies).join("\n");
 			for (const part of parts) {
 				innerRules = `${part} {\n${innerRules}\n}`;
 			}
@@ -236,21 +269,17 @@ function serializeRules (selector: string, definition: StyleDefinition): string[
 			continue;
 		}
 
-		ownProperties.push([key, value === key ? resolveStyleTokenReference(definition, key) ?? value : value as StyleValue | readonly AnimationMarker[]]);
+		ownProperties.push([key, value === key ? resolveStyleTokenReference(definition, key) ?? value : value as StyleValue | readonly StyleAnimation[]]);
 	}
 
 	if (ownProperties.length > 0) {
 		const body = ownProperties
-			.map(([propertyName, value]) => `${toCssPropertyName(propertyName)}: ${serializeStylePropertyValue(propertyName, value)}`)
+			.map(([propertyName, value]) => `${toCssPropertyName(propertyName)}: ${serializeStylePropertyValue(propertyName, value, dependencies)}`)
 			.join("; ");
 		rules.unshift(`${selector} { ${body} }`);
 	}
 
 	return rules;
-}
-
-function serializeDefinition (className: string, definition: StyleDefinition): string {
-	return serializeRules(`.${className}`, definition).join("\n");
 }
 
 function registerStyleRules (cssTexts: readonly string[]): RegisteredStyleRule[] {
@@ -290,12 +319,15 @@ class StyleClass {
 	readonly afterClassNames: readonly string[];
 	readonly definition: Readonly<StyleDefinition>;
 	readonly cssText: string;
+	/** The generated names of every `StyleAnimation` this style plays, nested definitions included. */
+	readonly animationNames: ReadonlySet<string>;
 
-	constructor (className: string, definition: StyleDefinition, cssText: string, afterClassNames: readonly string[]) {
+	constructor (className: string, definition: StyleDefinition, cssText: string, afterClassNames: readonly string[], animations: Iterable<StyleAnimation>) {
 		this.afterClassNames = [...afterClassNames];
 		this.className = className;
 		this.definition = Object.freeze({ ...definition });
 		this.cssText = cssText;
+		this.animationNames = new Set([...animations].map(animation => animation.name));
 	}
 
 	toString (): string {
@@ -321,8 +353,8 @@ function renderStyleSheet (): void {
 	if (fontFaceRules.length > 0)
 		parts.push(serializeRegisteredRules(fontFaceRules));
 
-	if (animationRules.size > 0)
-		parts.push([...animationRules.values()].join("\n"));
+	if (animationUsers.size > 0)
+		parts.push([...animationUsers.keys()].map(animation => animation.cssText).join("\n"));
 
 	if (rootRules.length > 0)
 		parts.push(serializeRegisteredRules(rootRules));
@@ -342,7 +374,7 @@ export function mountStylesheet (): void {
 }
 
 function clearStylesheetRules (): void {
-	animationRules.clear();
+	animationUsers.clear();
 	importRules.length = 0;
 	resetRules.length = 0;
 	rootRules.length = 0;
@@ -401,7 +433,8 @@ function createStyle (
 	definition: StyleDefinition,
 	afterStyles: readonly Style.Class[] = [],
 ): Style.Class {
-	const cssText = serializeDefinition(className, definition);
+	const animations = new Set<StyleAnimation>();
+	const cssText = serializeRules(`.${className}`, definition, animations).join("\n");
 	const afterClassNames = afterStyles.map((style) => style.className);
 	const existingStyle = styleRegistry.get(className);
 
@@ -413,12 +446,14 @@ function createStyle (
 			throw new Error(`Style '${className}' is already registered with different rules.`);
 		}
 
+		retainAnimations(existingStyle, animations);
 		return existingStyle;
 	}
 
-	const style = new StyleClass(className, definition, cssText, afterClassNames);
+	const style = new StyleClass(className, definition, cssText, afterClassNames, animations);
 	styleRegistry.set(className, style);
 	insertStyleInOrder(style);
+	retainAnimations(style, animations);
 	renderStyleSheet();
 	return style;
 }
@@ -515,41 +550,25 @@ export namespace Style {
 let markerIdCounter = 0;
 let animationIdCounter = 0;
 
-const styleAnimationBuilder = Marker.builder<[definition: AnimationMarkerData]>({
-	id (definition) {
-		return `kitsui:style-animation-${definition.name}`;
-	},
-	build (marker, definition) {
-		const rule = serializeKeyframesRule(definition.name, definition.keyframes);
-		animationRules.set(definition.name, rule);
-		renderStyleSheet();
-
-		return () => {
-			animationRules.delete(definition.name);
-			renderStyleSheet();
-		};
-	},
-});
-
 /**
- * Registers a named keyframes animation and returns a marker exposing the generated animation name.
- * 
- * The returned marker owns the injected keyframes rule and removes it again when disposed.
- * @param name The base name to use when generating a unique animation identifier.
- * @param keyframes The keyframe steps to register for the animation.
- * @returns A marker whose `.name` property contains the generated animation name.
+ * Defines a named keyframes animation to use as an `animationName` value, or interpolated into a value such as
+ * `` animation: `${fade} 200ms ease` ``. Needs no DOM, so it is safe at module scope anywhere.
+ * Its keyframes join the stylesheet once a style or mounted rule uses it, and leave once no mounted rule or style uses it anymore.
+ * @param name The base name to use when generating a unique animation identifier: letters, digits, `-` and `_`.
+ * @param keyframes The keyframe steps of the animation.
+ * @returns An animation whose `.name` property contains the generated animation name.
+ * @throws TypeError when `name` has other characters.
+ * @group StyleAnimation
  */
-export function StyleAnimation (name: string, keyframes: KeyframesDefinition): AnimationMarker {
-	const suffixedName = `${name}-${++animationIdCounter}`;
-	const marker = styleAnimationBuilder({ keyframes, name: suffixedName }) as AnimationMarker;
-	animationMarkerData.set(marker, { keyframes, name: suffixedName });
-	marker.owner.add(animationMarkerOwner);
-	Object.defineProperty(marker, "name", {
-		configurable: true,
-		enumerable: true,
-		get: () => suffixedName,
-	});
-	return marker;
+export function StyleAnimation (name: string, keyframes: KeyframesDefinition): StyleAnimation {
+	if (!/^[\w-]+$/u.test(name)) {
+		throw new TypeError(`StyleAnimation name '${name}' may only contain letters, digits, '-' and '_'.`);
+	}
+
+	const animation = new StyleAnimationClass(`${name}-${++animationIdCounter}`, keyframes);
+	animationsByName.set(animation.name, new WeakRef(animation));
+	forgetAnimation.register(animation, animation.name);
+	return animation;
 }
 /**
  * Registers global CSS reset rules that, when mounted, are are placed before all other styles 
@@ -577,11 +596,14 @@ export const StyleReset = Marker.builder<[definition: StyleDefinition]>({
 		return `kitsui:style-reset-${markerIdCounter++}`;
 	},
 	build (marker, definition) {
-		const rules = registerStyleRules(serializeRules("*", definition));
+		const animations = new Set<StyleAnimation>();
+		const rules = registerStyleRules(serializeRules("*", definition, animations));
 		resetRules.push(...rules);
+		retainAnimations(marker, animations);
 		renderStyleSheet();
-		return () => { 
+		return () => {
 			Arrays.spliceBy(resetRules, rules);
+			releaseAnimations(marker, animations);
 			renderStyleSheet();
 		}
 	},
@@ -605,11 +627,14 @@ export const StyleRoot = Marker.builder<[definition: StyleDefinition]>({
 		return `kitsui:style-root-${markerIdCounter++}`;
 	},
 	build (marker, definition) {
-		const rules = registerStyleRules(serializeRules(":root", definition));
+		const animations = new Set<StyleAnimation>();
+		const rules = registerStyleRules(serializeRules(":root", definition, animations));
 		rootRules.push(...rules);
+		retainAnimations(marker, animations);
 		renderStyleSheet();
-		return () => { 
+		return () => {
 			Arrays.spliceBy(rootRules, rules);
+			releaseAnimations(marker, animations);
 			renderStyleSheet();
 		}
 	},
@@ -638,11 +663,14 @@ export const StyleSelector = Marker.builder<[selector: string, definition: Style
 		return `kitsui:style-selector-${markerIdCounter++}`;
 	},
 	build (marker, selector, definition) {
-		const rules = registerStyleRules(serializeRules(selector, definition));
+		const animations = new Set<StyleAnimation>();
+		const rules = registerStyleRules(serializeRules(selector, definition, animations));
 		rootRules.push(...rules);
+		retainAnimations(marker, animations);
 		renderStyleSheet();
-		return () => { 
+		return () => {
 			Arrays.spliceBy(rootRules, rules);
+			releaseAnimations(marker, animations);
 			renderStyleSheet();
 		}
 	},

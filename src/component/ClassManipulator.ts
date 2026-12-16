@@ -1,5 +1,8 @@
+import type { Emitter } from "../event/Emitter";
 import { Owner, State, type CleanupFunction } from "../state/State";
 import { rejectDisposed } from "../utility/rejectDisposed";
+import ClassAnimation from "./ClassAnimation";
+import DeterminerMap from "./DeterminerMap";
 import { Style } from "./Style";
 
 /**
@@ -19,17 +22,11 @@ export type StyleSelection = Style.Class | Falsy | Iterable<Style.Class | Falsy>
  */
 export type StyleInput = Style.Class | Falsy | State.Readonly<StyleSelection>;
 
-interface DeterminerRecord {
-	cleanup: CleanupFunction;
-	token: symbol;
+interface ClassDeterminerData {
 	/** Set when a static add/remove decides the class: whether it is present. */
-	staticPresence?: boolean;
-}
-
-interface ReplaceDeterminerOptions {
-	logStateReplacement?: boolean;
-	onCleanup?: CleanupFunction;
-	staticPresence?: boolean;
+	readonly staticPresence?: boolean;
+	/** Set when `animate` decides the class. */
+	readonly animation?: ClassAnimation;
 }
 
 const noop: CleanupFunction = () => {
@@ -103,7 +100,10 @@ function resolveStyleSelection (selection: StyleSelection): Map<string, Style.Cl
  * component.class.add([primaryStyle, accentStyle]);
  */
 export class ClassManipulator<OWNER extends Owner> {
-	private readonly styleDeterminers = new Map<string, DeterminerRecord>();
+	private readonly determiners: DeterminerMap<boolean, ClassDeterminerData>;
+	private animatingClassNames: Set<string> | null = null;
+	private animatingStates: Map<string, State<boolean>> | null = null;
+	private anyAnimatingState: State<boolean> | null = null;
 
 	/**
 	 * @param owner The owner managing this manipulator's lifecycle.
@@ -112,7 +112,11 @@ export class ClassManipulator<OWNER extends Owner> {
 	constructor (
 		private readonly owner: OWNER,
 		private readonly element: HTMLElement,
-	) { }
+	) {
+		this.determiners = new DeterminerMap("style", (className, present) => {
+			element.classList.toggle(className, present);
+		});
+	}
 
 	/**
 	 * Adds one or more styles to the element. Each style replaces any prior determiner
@@ -196,7 +200,7 @@ export class ClassManipulator<OWNER extends Owner> {
 				continue;
 			}
 
-			this.replaceDeterminer(style, (applyIfCurrent) => {
+			this.determiners.replace(style.className, (applyIfCurrent) => {
 				applyIfCurrent(state.value);
 
 				const cleanup = state.subscribe(this.owner, (value) => {
@@ -241,7 +245,7 @@ export class ClassManipulator<OWNER extends Owner> {
 				continue;
 			}
 
-			this.replaceDeterminer(style, (applyIfCurrent) => {
+			this.determiners.replace(style.className, (applyIfCurrent) => {
 				applyIfCurrent(true);
 
 				const releaseOwner = owner.onCleanup(() => {
@@ -258,8 +262,98 @@ export class ClassManipulator<OWNER extends Owner> {
 		return this.owner;
 	}
 
+	/**
+	 * Plays a style's CSS animations each time a trigger fires, or once now when no triggers are given. The class is added to start them,
+	 * and removed once none of them still play, so their length comes from the CSS. Firing again mid-animation replays them from the start
+	 * without removing the class. When nothing plays after adding it, such as on a hidden element or under `animation: none`, the class is
+	 * removed again at once.
+	 *
+	 * Like `add`, `remove` and `bind`, this becomes the class's determiner, and a later one replaces it, detaching its triggers.
+	 * Calling `animate` again while it is the class's determiner keeps it: given triggers are added, and without triggers it plays now.
+	 *
+	 * @param style A style whose definition plays at least one {@link StyleAnimation}.
+	 * @param triggers What plays it: an event from `when`, a state change from `state.when(filter)`, `state.whenTruthy` or
+	 * `state.whenFalsy`, a state on any change, an owner disposing or a promise settling.
+	 * @returns The owner of this manipulator.
+	 * @throws TypeError when the style plays no animation or a trigger is not a trigger.
+	 *
+	 * @example
+	 * bar.class.animate(shakeStyle, health.when((next, previous) => next < previous));
+	 * bar.class.animate(shakeStyle); // play once now, keeping the trigger above
+	 */
+	animate (style: Style.Class, ...triggers: Emitter.Trigger[]): OWNER {
+		if (style.animationNames.size === 0) {
+			throw new TypeError(`Style '${style.className}' plays no StyleAnimation, so it has nothing to animate.`);
+		}
+
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
+
+		const animation = this.determiners.get(style.className)?.animation ?? this.installAnimation(style);
+		if (triggers.length === 0) {
+			animation.play();
+			return this.owner;
+		}
+
+		for (const trigger of triggers) {
+			animation.attach(trigger);
+		}
+
+		return this.owner;
+	}
+
+	/**
+	 * Whether `animate` is playing a style on this element, or any style when none is given: true from the class going on with an
+	 * animation playing until it comes off, and through replays. Classes applied by `add` or `bind` do not count.
+	 * @param style The animated style to follow, or nothing to follow every `animate` on this element.
+	 * @returns The same readonly state on every call for the same style.
+	 */
+	animating (style?: Style.Class): State.Readonly<boolean> {
+		if (style === undefined) {
+			return this.anyAnimatingState ??= State(this.owner, (this.animatingClassNames?.size ?? 0) > 0);
+		}
+
+		return this.animatingState(style.className);
+	}
+
 	private rejectDisposed (): boolean {
 		return rejectDisposed(this.owner, "Modifications are not allowed after owner disposal.");
+	}
+
+	private installAnimation (style: Style.Class): ClassAnimation {
+		const animation = new ClassAnimation(this.element, style.className, style.animationNames, this.owner, playing => this.setAnimating(style.className, playing));
+		this.determiners.replace(style.className, () => animation.dispose, { data: { animation } });
+		return animation;
+	}
+
+	private animatingState (className: string): State<boolean> {
+		const states = this.animatingStates ??= new Map();
+		let state = states.get(className);
+		if (state === undefined) {
+			state = State(this.owner, this.animatingClassNames?.has(className) ?? false);
+			states.set(className, state);
+		}
+
+		return state;
+	}
+
+	private setAnimating (className: string, playing: boolean): void {
+		const classNames = this.animatingClassNames ??= new Set();
+		if (playing) {
+			classNames.add(className);
+		} else {
+			classNames.delete(className);
+		}
+
+		const state = this.animatingStates?.get(className);
+		if (state !== undefined && !state.disposed) {
+			state.set(playing);
+		}
+
+		if (this.anyAnimatingState !== null && !this.anyAnimatingState.disposed) {
+			this.anyAnimatingState.set(classNames.size > 0);
+		}
 	}
 
 	private installAddInput (style: StyleInput): void {
@@ -279,16 +373,17 @@ export class ClassManipulator<OWNER extends Owner> {
 
 	/** Statically adds or removes a class, reusing the existing determiner when it already statically decides the same thing. */
 	private installStaticPresence (style: Style.Class, present: boolean): void {
-		const current = this.styleDeterminers.get(style.className);
-		if (current?.staticPresence === present) {
+		if (this.determiners.get(style.className)?.staticPresence === present) {
 			this.element.classList.toggle(style.className, present);
 			return;
 		}
 
-		this.replaceDeterminer(style, () => {
-			this.element.classList.toggle(style.className, present);
-			return noop;
-		}, { staticPresence: present });
+		this.determiners.replace(style.className, (applyIfCurrent) => {
+			applyIfCurrent(present);
+			return () => {
+				this.element.classList.remove(style.className);
+			};
+		}, { data: { staticPresence: present } });
 	}
 
 	private installRemoveInput (style: StyleInput): void {
@@ -357,7 +452,7 @@ export class ClassManipulator<OWNER extends Owner> {
 					cleanup: noop,
 				};
 
-				const determinerCleanup = this.replaceDeterminer(style, (applyIfCurrent) => {
+				const determinerCleanup = this.determiners.replace(style.className, (applyIfCurrent) => {
 					entry.apply = () => {
 						applyIfCurrent(getPresent());
 					};
@@ -407,46 +502,5 @@ export class ClassManipulator<OWNER extends Owner> {
 				entry.cleanup();
 			}
 		};
-	}
-
-	private replaceDeterminer (
-		style: Style.Class,
-		install: (applyIfCurrent: (present: boolean) => void) => CleanupFunction,
-		options: ReplaceDeterminerOptions = {},
-	): CleanupFunction {
-		const token = Symbol(style.className);
-		let releaseCurrentDeterminer: CleanupFunction = () => {
-			// Replaced below after installation.
-		};
-		const isCurrent = () => this.styleDeterminers.get(style.className)?.token === token;
-		const applyIfCurrent = (present: boolean) => {
-			if (!isCurrent()) {
-				return;
-			}
-
-			this.element.classList.toggle(style.className, present);
-		};
-
-		const cleanup = () => {
-			if (!isCurrent()) {
-				return;
-			}
-
-			this.styleDeterminers.delete(style.className);
-			releaseCurrentDeterminer();
-			options.onCleanup?.();
-		};
-
-		const previousDeterminer = this.styleDeterminers.get(style.className);
-
-		if (previousDeterminer && options.logStateReplacement) {
-			console.error(`State-driven style '${style.className}' replaced an existing style determiner.`);
-		}
-
-		this.styleDeterminers.set(style.className, { cleanup, token, staticPresence: options.staticPresence });
-		previousDeterminer?.cleanup();
-		releaseCurrentDeterminer = install(applyIfCurrent);
-
-		return cleanup;
 	}
 }

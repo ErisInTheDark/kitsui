@@ -29,6 +29,27 @@ describe("style value compilation", () => {
 		expect(compileStyleValue("-$offset")).toBe("calc(-1 * var(--offset))");
 	});
 
+	it("compiles parenthesised variable access, which fits inside template literals", () => {
+		const base = 4;
+		expect(compileStyleValue(`$(gap: ${base}px)`)).toBe("var(--gap, 4px)");
+		expect(compileStyleValue("$(gap)px")).toBe("var(--gap)px");
+		expect(compileStyleValue("$(brand: $(fallback: blue))")).toBe("var(--brand, var(--fallback, blue))");
+		expect(compileStyleValue("$(tint: rgba(0, 0, 0, calc(0.5 * $alpha))) 1px")).toBe("var(--tint, rgba(0, 0, 0, calc(0.5 * var(--alpha)))) 1px");
+		expect(compileStyleValue("-$(offset: 1px)")).toBe("calc(-1 * var(--offset, 1px))");
+		expect(compileStyleValue("[100% - $(gap: 1rem)]")).toBe("calc(100% - var(--gap, 1rem))");
+	});
+
+	it("leaves unterminated parenthesised access as written", () => {
+		expect(compileStyleValue("$(gap: 1px")).toBe("$(gap: 1px");
+		expect(compileStyleValue("$(gap")).toBe("$(gap");
+	});
+
+	it("resolves plain references before they become variables", () => {
+		const resolve = (name: string) => name === "known" ? "resolved" : undefined;
+		expect(compileStyleValue("$known 1s, $other", resolve)).toBe("resolved 1s, var(--other)");
+		expect(compileStyleValue("[$known]", resolve)).toBe("calc(resolved)");
+	});
+
 	it("compiles calculation shorthand with variable access", () => {
 		expect(compileStyleValue("[100% - $gap]")).toBe("calc(100% - var(--gap))");
 		expect(compileStyleValue("[100% - ${gap: 1rem}]")).toBe("calc(100% - var(--gap, 1rem))");

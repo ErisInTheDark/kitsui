@@ -1,6 +1,7 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
 import { rejectDisposed } from "../utility/rejectDisposed";
 import type { Falsy } from "./ClassManipulator";
+import DeterminerMap from "./DeterminerMap";
 import { staticPropertySource, type PropertySource } from "./GenericPropertyManipulator";
 
 /**
@@ -41,16 +42,6 @@ export type AttributeValueInput = AttributeValueSelection | State.Readonly<React
 export interface AttributeEntry {
 	name: AttributeNameInput;
 	value: AttributeValueInput;
-}
-
-interface AttributeDeterminerRecord {
-	cleanup: CleanupFunction;
-	token: symbol;
-}
-
-interface ReplaceAttributeOptions {
-	logStateReplacement?: boolean;
-	onCleanup?: CleanupFunction;
 }
 
 const noop: CleanupFunction = () => {
@@ -133,7 +124,7 @@ function toAttributeValueSource (value: AttributeValueInput): PropertySource<Rea
  * Values are kept in sync with their sources and invalid configurations are rejected.
  */
 export class AttributeManipulator<OWNER extends Owner> {
-	private readonly attributeDeterminers = new Map<string, AttributeDeterminerRecord>();
+	private readonly determiners: DeterminerMap<string | null>;
 	private staticCleanupRegistered = false;
 
 	/**
@@ -143,7 +134,16 @@ export class AttributeManipulator<OWNER extends Owner> {
 	constructor (
 		private readonly owner: OWNER,
 		private readonly element: HTMLElement,
-	) { }
+	) {
+		this.determiners = new DeterminerMap("attribute", (attributeName, value) => {
+			if (value === null) {
+				element.removeAttribute(attributeName);
+				return;
+			}
+
+			element.setAttribute(attributeName, value);
+		});
+	}
 
 	/**
 	 * Adds valueless attributes to the element. Multiple names can be passed as separate arguments or as an iterable.
@@ -294,7 +294,7 @@ export class AttributeManipulator<OWNER extends Owner> {
 	 */
 	private installStaticAttributes (names: AttributeNameSelection, value: string | null): void {
 		for (const attributeName of resolveAttributeNames(names)) {
-			this.replaceAttributeDeterminer(attributeName, (applyIfCurrent) => {
+			this.determiners.replace(attributeName, (applyIfCurrent) => {
 				applyIfCurrent(value);
 				return () => {
 					this.element.removeAttribute(attributeName);
@@ -305,9 +305,7 @@ export class AttributeManipulator<OWNER extends Owner> {
 		if (!this.staticCleanupRegistered) {
 			this.staticCleanupRegistered = true;
 			this.owner.onCleanup(() => {
-				for (const determiner of [...this.attributeDeterminers.values()]) {
-					determiner.cleanup();
-				}
+				this.determiners.clear();
 			});
 		}
 	}
@@ -427,7 +425,7 @@ export class AttributeManipulator<OWNER extends Owner> {
 					cleanup: noop,
 				};
 
-				const determinerCleanup = this.replaceAttributeDeterminer(attributeName, (applyIfCurrent) => {
+				const determinerCleanup = this.determiners.replace(attributeName, (applyIfCurrent) => {
 					entry.apply = () => {
 						applyIfCurrent(getValue());
 					};
@@ -441,6 +439,13 @@ export class AttributeManipulator<OWNER extends Owner> {
 					logStateReplacement: options.logDynamicReplacement,
 					onCleanup: () => {
 						entries.delete(attributeName);
+					},
+					// Static names can never be taken back, so a selection whose every name was replaced has nothing left to drive.
+					onReplaced: nameSource ? undefined : () => {
+						entries.delete(attributeName);
+						if (entries.size === 0) {
+							cleanup();
+						}
 					},
 				});
 
@@ -482,50 +487,6 @@ export class AttributeManipulator<OWNER extends Owner> {
 				entry.cleanup();
 			}
 		};
-
-		return cleanup;
-	}
-
-	private replaceAttributeDeterminer (
-		attributeName: string,
-		install: (applyIfCurrent: (value: string | null) => void) => CleanupFunction,
-		options: ReplaceAttributeOptions = {},
-	): CleanupFunction {
-		const token = Symbol(attributeName);
-		let releaseCurrentDeterminer: CleanupFunction = noop;
-		const isCurrent = () => this.attributeDeterminers.get(attributeName)?.token === token;
-		const applyIfCurrent = (value: string | null) => {
-			if (!isCurrent()) {
-				return;
-			}
-
-			if (value === null) {
-				this.element.removeAttribute(attributeName);
-				return;
-			}
-
-			this.element.setAttribute(attributeName, value);
-		};
-
-		const cleanup = () => {
-			if (!isCurrent()) {
-				return;
-			}
-
-			this.attributeDeterminers.delete(attributeName);
-			releaseCurrentDeterminer();
-			options.onCleanup?.();
-		};
-
-		const previousDeterminer = this.attributeDeterminers.get(attributeName);
-
-		if (previousDeterminer && options.logStateReplacement) {
-			console.error(`State-driven attribute '${attributeName}' replaced an existing attribute determiner.`);
-		}
-
-		this.attributeDeterminers.set(attributeName, { cleanup, token });
-		previousDeterminer?.cleanup();
-		releaseCurrentDeterminer = install(applyIfCurrent);
 
 		return cleanup;
 	}
