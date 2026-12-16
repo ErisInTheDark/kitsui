@@ -274,8 +274,8 @@ describe("State temporal extensions", () => {
 		const derived = source[method](10);
 		const owner = own(derived);
 
-		expect(derived.getOwner()).toBe(owner);
-		expect(source.getOwner()).toBe(owner);
+		expect(derived.owner.get()).toBe(owner);
+		expect(source.owner.get()).toBe(owner);
 		owner.dispose();
 		expect(source.disposed).toBe(true);
 		expect(derived.disposed).toBe(true);
@@ -288,8 +288,8 @@ describe("State temporal extensions", () => {
 		const source = State(sourceOwner, 0);
 		const derived = source[method](derivedOwner, 100);
 
-		expect(derived.getOwner()).toBe(derivedOwner);
-		expect(source.getOwner()).toBe(sourceOwner);
+		expect(derived.owner.get()).toBe(derivedOwner);
+		expect(source.owner.get()).toBe(sourceOwner);
 
 		source.set(1);
 		await flushEffects();

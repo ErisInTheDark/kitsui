@@ -93,7 +93,7 @@ describe("Owner", () => {
 		const owner = Owner();
 		const state = State(owner, "active");
 
-		expect(state.getOwner()).toBe(owner);
+		expect(state.owner.get()).toBe(owner);
 		expect(state.disposed).toBe(false);
 
 		owner.dispose();
@@ -1549,7 +1549,7 @@ describe("State", () => {
 			await flushEffects();
 
 			expect(equals.value, "the derived boolean state should react to comparator changes").toBe(true);
-			expect(equals.getOwner(), "the derived equality state should stay owned by the source state").toBe(source);
+			expect(equals.owner.get(), "the derived equality state should stay owned by the source state").toBe(source);
 
 			comparatorOwner.remove();
 			expect(equals.disposed, "disposing the comparator owner should not dispose the derived equality state").toBe(false);
@@ -1588,7 +1588,7 @@ describe("State", () => {
 			await flushEffects();
 
 			expect(notEquals.value, "the derived boolean state should react to comparator changes").toBe(false);
-			expect(notEquals.getOwner(), "the derived inequality state should stay owned by the source state").toBe(source);
+			expect(notEquals.owner.get(), "the derived inequality state should stay owned by the source state").toBe(source);
 
 			comparatorOwner.remove();
 			expect(notEquals.disposed, "disposing the comparator owner should not dispose the derived inequality state").toBe(false);
@@ -1956,7 +1956,7 @@ describe("State", () => {
 			state = State(5);
 
 			expect(state.value, "ownerless state should preserve its initial value").toBe(5);
-			expect(state.getOwner(), "ownerless state should report a null owner").toBeNull();
+			expect(state.owner.get(), "ownerless state should report a null owner").toBeNull();
 			expect(orphanCheckSpy.orphanCheck, "ownerless state should schedule the orphan check through Promise.then").not.toBeNull();
 		}
 		finally {
@@ -2036,7 +2036,7 @@ describe("State", () => {
 				count: 1,
 				label: "one",
 			});
-			expect(grouped.getOwner(), "ownerless State.Group should report a null owner").toBeNull();
+			expect(grouped.owner.get(), "ownerless State.Group should report a null owner").toBeNull();
 			expect(orphanCheckSpy.orphanCheck, "ownerless State.Group should schedule the orphan check through Promise.then").not.toBeNull();
 		}
 		finally {
@@ -2110,12 +2110,12 @@ describe("State", () => {
 			);
 
 			expect(grouped.value, "ownerless State.Group mapper overload should derive the grouped value").toBe("one:1");
-			expect(grouped.getOwner(), "ownerless State.Group should start without an owner").toBeNull();
+			expect(grouped.owner.get(), "ownerless State.Group should start without an owner").toBeNull();
 			expect(orphanCheckSpy.orphanCheck, "ownerless State.Group should schedule an orphan check before gaining an owner").not.toBeNull();
 
 			grouped.subscribe(owner, () => undefined);
 
-			expect(grouped.getOwner(), "a subscribing Component should become the grouped state's implicit owner").toBe(owner);
+			expect(grouped.owner.get(), "a subscribing Component should become the grouped state's implicit owner").toBe(owner);
 			expect(() => orphanCheckSpy.orphanCheck?.(), "the orphan check should not throw after an implicit owner is assigned").not.toThrow();
 			expect(orphanCheckSpy.queuedError, "the orphan check should not queue an error after ownership is assigned").toBeNull();
 		}
@@ -2136,7 +2136,7 @@ describe("State", () => {
 
 			state.subscribe(owner, () => undefined);
 
-			expect(state.getOwner(), "a subscribing Component should become the implicit owner").toBe(owner);
+			expect(state.owner.get(), "a subscribing Component should become the implicit owner").toBe(owner);
 
 			owner.remove();
 		}
@@ -2155,7 +2155,7 @@ describe("State", () => {
 
 			state.subscribeImmediate(owner, () => undefined);
 
-			expect(state.getOwner(), "subscribeImmediate should also make the subscribing Component the implicit owner").toBe(owner);
+			expect(state.owner.get(), "subscribeImmediate should also make the subscribing Component the implicit owner").toBe(owner);
 
 			owner.remove();
 		}
@@ -2174,7 +2174,7 @@ describe("State", () => {
 
 			state.subscribeImmediate(subscriber, () => undefined);
 
-			expect(state.getOwner(), "a State subscriber should not become an implicit owner").toBeNull();
+			expect(state.owner.get(), "a State subscriber should not become an implicit owner").toBeNull();
 
 			subscriber.dispose();
 			state.dispose();
@@ -2196,7 +2196,7 @@ describe("State", () => {
 			state.subscribe(firstOwner, () => undefined);
 			state.subscribe(secondOwner, () => undefined);
 
-			expect(state.getOwner(), "a conflicting Component subscription should clear the implicit owner").toBeNull();
+			expect(state.owner.get(), "a conflicting Component subscription should clear the implicit owner").toBeNull();
 
 			firstOwner.remove();
 			secondOwner.remove();
@@ -2245,7 +2245,7 @@ describe("State", () => {
 			state.subscribe(secondOwner, () => undefined);
 			state.subscribe(thirdOwner, () => undefined);
 
-			expect(state.getOwner(), "a third Component should not be able to restore implicit ownership after a conflict").toBeNull();
+			expect(state.owner.get(), "a third Component should not be able to restore implicit ownership after a conflict").toBeNull();
 			expect(orphanCheckSpy.orphanCheck, "the conflicted state should still have an orphan check scheduled").not.toBeNull();
 			expect(() => orphanCheckSpy.orphanCheck!(), "the conflicted state should defer its uncaught rethrow").not.toThrow();
 			expect(orphanCheckSpy.queuedError, "the conflicted state should queue an uncaught rethrow").toBeTypeOf("function");
@@ -2268,7 +2268,7 @@ describe("State", () => {
 
 		state.subscribe(implicitOwner, () => undefined);
 
-		expect(state.getOwner(), "an explicit owner should stay in place when a Component subscribes later").toBe(explicitOwner);
+		expect(state.owner.get(), "an explicit owner should stay in place when a Component subscribes later").toBe(explicitOwner);
 
 		implicitOwner.remove();
 		explicitOwner.remove();
@@ -2285,7 +2285,7 @@ describe("State", () => {
 			state.subscribe(owner, () => undefined);
 			state.subscribe(owner, () => undefined);
 
-			expect(state.getOwner(), "repeating the same implicit owner should not clear ownership").toBe(owner);
+			expect(state.owner.get(), "repeating the same implicit owner should not clear ownership").toBe(owner);
 
 			owner.remove();
 		}
@@ -2321,7 +2321,7 @@ describe("State", () => {
 			const mapped = State(sourceOwner, 5).map((value) => value * 2);
 
 			expect(mapped.value, "ownerless mapped state should derive the source value").toBe(10);
-			expect(mapped.getOwner(), "ownerless mapped state should not start with an owner").toBeNull();
+			expect(mapped.owner.get(), "ownerless mapped state should not start with an owner").toBeNull();
 			expect(orphanCheckSpy.orphanCheck, "ownerless mapped state should schedule an orphan check").not.toBeNull();
 
 			sourceOwner.remove();
@@ -2346,7 +2346,7 @@ describe("State", () => {
 			mapped.subscribeImmediateUnbound(immediateListener);
 
 			expect(mapped.value, "ownerless map should apply fix to the initial value").toBe("ready");
-			expect(mapped.getOwner(), "ownerless map should start without an owner").toBeNull();
+			expect(mapped.owner.get(), "ownerless map should start without an owner").toBeNull();
 			expect(orphanCheckSpy.orphanCheck, "ownerless map should schedule an orphan check before cleanup").not.toBeNull();
 			expect(fix).toHaveBeenCalledTimes(1);
 			expect(fix).toHaveBeenNthCalledWith(1, " ready ");
@@ -2391,7 +2391,7 @@ describe("State", () => {
 
 			mapped.subscribe(owner, () => undefined);
 
-			expect(mapped.getOwner(), "a subscribing Component should become the mapped state's implicit owner").toBe(owner);
+			expect(mapped.owner.get(), "a subscribing Component should become the mapped state's implicit owner").toBe(owner);
 
 			owner.remove();
 			sourceOwner.remove();
@@ -2412,8 +2412,8 @@ describe("State", () => {
 
 			mapped.subscribe(owner, () => undefined);
 
-			expect(mapped.getOwner(), "the mapped child should gain the implicit owner directly").toBe(owner);
-			expect(source.getOwner(), "the source state should inherit the mapped child's implicit owner").toBe(owner);
+			expect(mapped.owner.get(), "the mapped child should gain the implicit owner directly").toBe(owner);
+			expect(source.owner.get(), "the source state should inherit the mapped child's implicit owner").toBe(owner);
 
 			owner.remove();
 
@@ -2437,9 +2437,9 @@ describe("State", () => {
 
 			mappedAgain.subscribe(owner, () => undefined);
 
-			expect(source.getOwner(), "the root source should inherit the descendant's implicit owner").toBe(owner);
-			expect(mapped.getOwner(), "the intermediate mapped state should inherit the descendant's implicit owner").toBe(owner);
-			expect(mappedAgain.getOwner(), "the subscribed descendant should keep the implicit owner").toBe(owner);
+			expect(source.owner.get(), "the root source should inherit the descendant's implicit owner").toBe(owner);
+			expect(mapped.owner.get(), "the intermediate mapped state should inherit the descendant's implicit owner").toBe(owner);
+			expect(mappedAgain.owner.get(), "the subscribed descendant should keep the implicit owner").toBe(owner);
 
 			owner.remove();
 
@@ -2461,14 +2461,229 @@ describe("State", () => {
 			const owner = mountedOwner();
 			const mapped = source.map(owner, (value) => value * 2);
 
-			expect(mapped.getOwner(), "the mapped child should keep its explicit owner").toBe(owner);
-			expect(source.getOwner(), "explicit ownership should not propagate to the source state").toBeNull();
+			expect(mapped.owner.get(), "the mapped child should keep its explicit owner").toBe(owner);
+			expect(source.owner.get(), "explicit ownership should not propagate to the source state").toBeNull();
 
 			owner.remove();
 		}
 		finally {
 			orphanCheckSpy.restore();
 		}
+	});
+});
+
+describe("State shared owners", () => {
+	it("stays alive until its last owner disposes", () => {
+		const first = Owner();
+		const second = Owner();
+		const state = State(first, 0);
+
+		expect(state.owner.add(second)).toBe(state);
+		first.dispose();
+
+		expect(state.disposed, "one remaining owner should keep the state alive").toBe(false);
+		expect(state.owner.getAll()).toEqual([second]);
+
+		second.dispose();
+
+		expect(state.disposed, "the last owner disposing should dispose the state").toBe(true);
+		expect(state.owner.getAll()).toEqual([]);
+	});
+
+	it("counts an owner added twice once", () => {
+		const first = Owner();
+		const second = Owner();
+		const state = State(first, 0);
+
+		state.owner.add(first).owner.add(second).owner.add(second);
+
+		expect(state.owner.getAll()).toHaveLength(2);
+
+		second.dispose();
+		expect(state.disposed, "a duplicate add should not leave a second claim that disposes alone").toBe(false);
+
+		first.dispose();
+		expect(state.disposed).toBe(true);
+	});
+
+	it("releases a removed owner without disposing, and requires a new owner by the next tick", () => {
+		const orphanCheckSpy = captureOrphanCheck();
+
+		try {
+			const first = Owner();
+			const second = Owner();
+			const state = State(first, 0).owner.add(second);
+
+			state.owner.remove(first);
+			first.dispose();
+			expect(state.disposed, "a removed owner should no longer dispose the state").toBe(false);
+
+			state.owner.remove(second);
+			expect(state.disposed, "removing the last owner should not dispose the state").toBe(false);
+			expect(state.owner.get()).toBeNull();
+			expect(orphanCheckSpy.orphanError(), "a state left without owners should fail its orphan check").toBeInstanceOf(OrphanError);
+
+			second.dispose();
+			expect(state.disposed).toBe(false);
+			state.dispose();
+		}
+		finally {
+			orphanCheckSpy.restore();
+		}
+	});
+
+	it("passes the orphan check when re-owned before the next tick", () => {
+		const orphanCheckSpy = captureOrphanCheck();
+
+		try {
+			const first = Owner();
+			const next = Owner();
+			const state = State(first, 0);
+
+			state.owner.remove(first);
+			state.owner.add(next);
+
+			expect(() => orphanCheckSpy.orphanCheck?.()).not.toThrow();
+			expect(orphanCheckSpy.queuedError).toBeNull();
+
+			next.dispose();
+			expect(state.disposed).toBe(true);
+		}
+		finally {
+			orphanCheckSpy.restore();
+		}
+	});
+
+	it("reports a disposed owner, disposing only a state with no other owner", () => {
+		const orphanCheckSpy = captureOrphanCheck();
+
+		try {
+			const dead = Owner();
+			dead.dispose();
+			const alsoDead = Owner();
+			alsoDead.dispose();
+			const alone = State(0);
+			const owner = Owner();
+			const shared = State(owner, 0);
+
+			expect(reportedBy(() => alone.owner.add(dead))).toHaveLength(1);
+			expect(alone.disposed, "a state whose only owner is already disposed should dispose").toBe(true);
+
+			expect(reportedBy(() => shared.owner.add(alsoDead))).toHaveLength(1);
+			expect(shared.disposed, "a disposed extra owner should not dispose an owned state").toBe(false);
+			expect(shared.owner.getAll()).toEqual([owner]);
+
+			owner.dispose();
+		}
+		finally {
+			orphanCheckSpy.restore();
+		}
+	});
+
+	it("reports owner changes on a disposed state once and ignores them", () => {
+		const state = State(Owner(), 0);
+		state.dispose();
+		const owner = Owner();
+
+		const reported = reportedBy(() => state.owner.add(owner).owner.remove(owner).owner.add(owner));
+
+		expect(reported).toHaveLength(1);
+		expect(state.owner.getAll()).toEqual([]);
+		expect(() => owner.dispose()).not.toThrow();
+	});
+
+	it("throws when a state is added as its own owner", () => {
+		const owner = Owner();
+		const state = State(owner, 0);
+
+		expect(() => state.owner.add(state)).toThrow();
+
+		owner.dispose();
+	});
+
+	it("replaces an implicit owner with explicit ones for good", () => {
+		const orphanCheckSpy = captureOrphanCheck();
+
+		try {
+			const implicit = Owner();
+			const explicit = Owner();
+			const laterSubscriber = Owner();
+			const state = State(0);
+
+			state.subscribe(implicit, () => undefined);
+			state.owner.add(explicit);
+			state.subscribe(laterSubscriber, () => undefined);
+
+			expect(state.owner.getAll()).toEqual([explicit]);
+
+			implicit.dispose();
+			expect(state.disposed, "the replaced implicit owner should no longer dispose the state").toBe(false);
+
+			explicit.dispose();
+			expect(state.disposed).toBe(true);
+			laterSubscriber.dispose();
+		}
+		finally {
+			orphanCheckSpy.restore();
+		}
+	});
+
+	it("keeps sources borrowing the implicit owner when that owner is added explicitly", () => {
+		const orphanCheckSpy = captureOrphanCheck();
+
+		try {
+			const owner = Owner();
+			const source = State(5);
+			const mapped = source.map((value) => value * 2);
+
+			mapped.subscribe(owner, () => undefined);
+			mapped.owner.add(owner);
+
+			expect(source.owner.get()).toBe(owner);
+			expect(() => orphanCheckSpy.orphanCheck?.()).not.toThrow();
+			expect(orphanCheckSpy.queuedError).toBeNull();
+
+			owner.dispose();
+			expect(source.disposed).toBe(true);
+		}
+		finally {
+			orphanCheckSpy.restore();
+		}
+	});
+
+	it("makes sources borrowing the implicit owner find their own when another owner is added", () => {
+		const orphanCheckSpy = captureOrphanCheck();
+
+		try {
+			const implicit = Owner();
+			const explicit = Owner();
+			const source = State(5);
+			const mapped = source.map((value) => value * 2);
+
+			mapped.subscribe(implicit, () => undefined);
+			mapped.owner.add(explicit);
+
+			expect(source.owner.get(), "the source should not keep an owner the derived state dropped").toBeNull();
+			expect(orphanCheckSpy.orphanError()).toBeInstanceOf(OrphanError);
+
+			implicit.dispose();
+			explicit.dispose();
+			source.dispose();
+		}
+		finally {
+			orphanCheckSpy.restore();
+		}
+	});
+
+	it("ignores owners on constant states", () => {
+		const owner = Owner();
+		const constant = State.Readonly(1);
+
+		expect(reportedBy(() => constant.owner.add(owner))).toEqual([]);
+		expect(constant.owner.getAll()).toEqual([]);
+
+		owner.dispose();
+		expect(constant.disposed).toBe(false);
 	});
 });
 
@@ -2611,7 +2826,7 @@ describe("constant readonly states", () => {
 			first.dispose();
 
 			expect(constant.disposed).toBe(false);
-			expect(constant.getOwner()).toBeNull();
+			expect(constant.owner.get()).toBeNull();
 			expect(capture.orphanError()).toBeUndefined();
 		} finally {
 			capture.restore();

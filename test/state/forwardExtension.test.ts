@@ -341,13 +341,13 @@ describe("State.forward", () => {
 				const pick = State(pickOwner, 1);
 				const key = State(0);
 				const forward = key.forward(() => pick);
-				expect(forward.getOwner()).toBeNull();
+				expect(forward.owner.get()).toBeNull();
 
 				const subscriber = Owner();
 				forward.subscribe(subscriber, () => undefined);
-				expect(forward.getOwner()).toBe(subscriber);
-				expect(key.getOwner()).toBe(subscriber);
-				expect(pick.getOwner()).toBe(pickOwner);
+				expect(forward.owner.get()).toBe(subscriber);
+				expect(key.owner.get()).toBe(subscriber);
+				expect(pick.owner.get()).toBe(pickOwner);
 				expect(() => capture.orphanCheck?.()).not.toThrow();
 				expect(capture.queuedError).toBeNull();
 

@@ -94,12 +94,55 @@ export namespace State {
 	export interface Readonly<T> extends StateExtensions<T> {
 		readonly disposed: boolean;
 		readonly value: T;
-		getOwner (): Owner | null;
+		/** The state's owners. A state with several stays alive until the last one disposes. */
+		readonly owner: OwnerManipulator<this>;
 		isMutable (): this is State<T>;
 		subscribe (owner: Owner, listener: StateListener<T>): CleanupFunction;
 		subscribeImmediate (owner: Owner, listener: StateListener<T>): CleanupFunction;
 		subscribeUnbound (listener: StateListener<T>): CleanupFunction;
 		subscribeImmediateUnbound (listener: StateListener<T>): CleanupFunction;
+	}
+
+	/**
+	 * Manages the owners of a state. Owners overlap: the state stays alive while any of them does and disposes with the last.
+	 * Subscribing never adds an owner here; a subscriber only becomes the implicit owner of an otherwise ownerless state.
+	 * Constant states from {@link State.Readonly} have no owners and ignore these calls.
+	 *
+	 * @example One state per id, shared by every panel showing it:
+	 * ```
+	 * const counters = new Map<string, State<number>>();
+	 * function counter (id: string, panel: Owner): State<number> {
+	 *   let state = counters.get(id);
+	 *   if (!state) {
+	 *     state = State(0);
+	 *     state.onCleanup(() => counters.delete(id));
+	 *     counters.set(id, state);
+	 *   }
+	 *   return state.owner.add(panel);
+	 * }
+	 * ```
+	 * @typeParam HOST The state returned for fluent chaining.
+	 */
+	export interface OwnerManipulator<HOST> {
+		/**
+		 * Adds an owner, keeping the state alive at least as long as it. Adding a current owner again does nothing.
+		 * An implicit owner is replaced: from then on the state only takes explicit owners, and states that borrowed
+		 * the implicit owner from it lose theirs unless it is the owner added.
+		 * Owners that own each other in a cycle never dispose each other.
+		 * An already disposed owner is reported as uncaught and disposes a state left with no other owner.
+		 * @throws If the state is added as its own owner.
+		 */
+		add (owner: Owner): HOST;
+		/**
+		 * Removes an owner without disposing the state. A state left with no owner must gain one before the next tick.
+		 */
+		remove (owner: Owner): HOST;
+		/**
+		 * Returns one owner, explicit or implicit, or null when there are none. Which one, when several, is not guaranteed.
+		 */
+		get (): Owner | null;
+		/** Returns every current owner. */
+		getAll (): Owner[];
 	}
 }
 
@@ -294,6 +337,19 @@ export class DisposeLink extends CleanupLink {
 
 	runCleanup (): void {
 		this.target.dispose();
+	}
+}
+
+/** One owner of a state, on that owner's cleanup list. A state's owner links chain through `nextOwner`; the state disposes when its last one runs. */
+class OwnerLink extends CleanupLink {
+	nextOwner: OwnerLink | null = null;
+
+	constructor (private readonly state: StateClass<unknown>) {
+		super();
+	}
+
+	runCleanup (): void {
+		this.state["ownerGone"](this);
 	}
 }
 
@@ -662,7 +718,7 @@ export function isOwner (value: unknown): value is Owner {
 	return value instanceof OwnerClass;
 }
 
-const orphanedStateErrorMessage = "States must have an owner before the next tick.";
+const orphanedStateErrorMessage = "States must have an owner before the next tick. States shared by several owners need each one added with `state.owner.add(owner)`.";
 
 /**
  * A subscription of one listener-like target to a state's changes.
@@ -842,8 +898,7 @@ function detachLink<T> (state: StateClass<T>, link: StateLink<T>): void {
 
 /** @group State */
 class StateClass<T> extends OwnerClass {
-	private owner: Owner | null;
-	private ownerLink: DisposeLink | null = null;
+	private ownerLinks: OwnerLink | null = null;
 	private implicitOwnerDependents: Set<StateClass<unknown>> | null = null;
 	private currentValue: T;
 	// Members that accept T are typed `any` so State<T> stays covariant (a State<string> is usable as a State<string | null>).
@@ -863,15 +918,14 @@ class StateClass<T> extends OwnerClass {
 	constructor (owner: Owner | null, initialValue: T, options: StateInternalOptions<T> = {}, requiresOwner = true) {
 		super();
 		assertDefinedStateValue(initialValue);
-		this.owner = owner;
 		this.fixFunction = options.fix ?? ident;
 		this.currentValue = fixStateValue(this.fixFunction, initialValue);
 		this.equalityFunction = options.equals ?? Object.is;
 		this.graph = options.graph ?? null;
 
 		if (owner) {
-			this.ownerLink = new DisposeLink(this);
-			linkCleanup(owner, this.ownerLink);
+			this["ownerFlags"] |= REQUIRES_EXPLICIT_OWNER;
+			this.linkOwner(owner);
 		}
 		else if (requiresOwner) {
 			this.refreshOrphanCheck();
@@ -879,10 +933,16 @@ class StateClass<T> extends OwnerClass {
 	}
 
 	/**
-	 * Returns the owner that manages this state's lifecycle, or null if ownerless.
+	 * Lazily creates and memoizes the manipulator for this state's owners.
 	 */
-	getOwner (): Owner | null {
-		return this.owner;
+	get owner (): State.OwnerManipulator<this> {
+		let manipulator = ownerManipulators.get(this) as State.OwnerManipulator<this> | undefined;
+		if (manipulator === undefined) {
+			manipulator = new StateOwnerManipulator(this);
+			ownerManipulators.set(this, manipulator);
+		}
+
+		return manipulator;
 	}
 
 	/**
@@ -1181,8 +1241,9 @@ class StateClass<T> extends OwnerClass {
 
 		(this.implicitOwnerDependents ??= new Set()).add(dependentState);
 
-		if ((this["ownerFlags"] & IMPLICIT_OWNER) !== 0 && this.owner !== null) {
-			dependentState.setImplicitOwnerCandidate(this.owner);
+		const implicitOwner = (this["ownerFlags"] & IMPLICIT_OWNER) !== 0 ? this.ownerOf(this.ownerLinks) : null;
+		if (implicitOwner !== null) {
+			dependentState.setImplicitOwnerCandidate(implicitOwner);
 		}
 
 		return () => {
@@ -1197,8 +1258,14 @@ class StateClass<T> extends OwnerClass {
 
 	protected beforeDispose (): void {
 		cancelNextTickCheck(this);
-		this.ownerLink?.releaseCleanup();
-		this.ownerLink = null;
+		let ownerLink = this.ownerLinks;
+		this.ownerLinks = null;
+		while (ownerLink !== null) {
+			const next = ownerLink.nextOwner;
+			ownerLink.nextOwner = null;
+			ownerLink.releaseCleanup();
+			ownerLink = next;
+		}
 
 		const immediateLinks = this.immediateLinks;
 		const queuedLinks = this.queuedLinks;
@@ -1232,7 +1299,7 @@ class StateClass<T> extends OwnerClass {
 	}
 
 	private static checkOrphan (state: StateClass<unknown>): void {
-		if (state.disposed || state.owner !== null) {
+		if (state.disposed || state.ownerLinks !== null) {
 			return;
 		}
 
@@ -1240,7 +1307,7 @@ class StateClass<T> extends OwnerClass {
 	}
 
 	private refreshOrphanCheck (): void {
-		if (this.disposed || this.owner !== null) {
+		if (this.disposed || this.ownerLinks !== null) {
 			cancelNextTickCheck(this);
 			return;
 		}
@@ -1248,31 +1315,137 @@ class StateClass<T> extends OwnerClass {
 		scheduleOrphanCheck(this as StateClass<unknown>, StateClass.checkOrphan);
 	}
 
-	/** Whether a subscriber's owner can still become, or replace, this state's owner. Once false, it stays false. */
-	private canTakeImplicitOwner (): boolean {
-		const flags = this["ownerFlags"];
-		return (flags & REQUIRES_EXPLICIT_OWNER) === 0 && (this.owner === null || (flags & IMPLICIT_OWNER) !== 0);
+	/** The owner a link is registered on, or null while a release has it detached. */
+	private ownerOf (link: OwnerLink | null): Owner | null {
+		const owner = link?.cleanupOwner ?? null;
+		return owner === releasingOwner ? null : owner;
 	}
 
-	private setImplicitOwnerCandidate (candidate: Owner): void {
-		if (candidate instanceof StateClass || !this.canTakeImplicitOwner() || this.owner === candidate) {
+	private findOwnerLink (owner: Owner): OwnerLink | null {
+		for (let link = this.ownerLinks; link !== null; link = link.nextOwner) {
+			if (link.cleanupOwner === owner) {
+				return link;
+			}
+		}
+
+		return null;
+	}
+
+	private linkOwner (owner: Owner): void {
+		const link = new OwnerLink(this as StateClass<unknown>);
+		link.nextOwner = this.ownerLinks;
+		this.ownerLinks = link;
+		linkCleanup(owner, link);
+	}
+
+	/** Takes a link out of the owner chain, leaving its cleanup registration to the caller. Returns whether it was in the chain. */
+	private unlinkOwner (link: OwnerLink): boolean {
+		let previous: OwnerLink | null = null;
+		for (let current = this.ownerLinks; current !== null; previous = current, current = current.nextOwner) {
+			if (current !== link) {
+				continue;
+			}
+
+			if (previous === null) {
+				this.ownerLinks = current.nextOwner;
+			} else {
+				previous.nextOwner = current.nextOwner;
+			}
+			current.nextOwner = null;
+			return true;
+		}
+
+		return false;
+	}
+
+	/** Called by an owner link when its owner disposes or releases it. */
+	private ownerGone (link: OwnerLink): void {
+		if (this.unlinkOwner(link) && this.ownerLinks === null) {
+			this.dispose();
+		}
+	}
+
+	/** Drops the implicit owner, after which only explicit owners can own this state. */
+	private dropImplicitOwner (): void {
+		const link = this.ownerLinks;
+		if (link !== null) {
+			this.unlinkOwner(link);
+			link.releaseCleanup();
+		}
+		this["ownerFlags"] = (this["ownerFlags"] & ~IMPLICIT_OWNER) | REQUIRES_EXPLICIT_OWNER;
+	}
+
+	private addOwner (owner: Owner): void {
+		if (owner === this) {
+			throw new Error("A state cannot own itself.");
+		}
+
+		if ((this["ownerFlags"] & IMMUTABLE) !== 0 || this.rejectDisposed()) {
+			return;
+		}
+
+		if (rejectDisposed(owner, "Disposed owners cannot own a state.")) {
+			if (this.ownerLinks === null) {
+				this.dispose();
+			}
 			return;
 		}
 
 		if ((this["ownerFlags"] & IMPLICIT_OWNER) !== 0) {
-			this.ownerLink?.releaseCleanup();
-			this.ownerLink = null;
-			this.owner = null;
-			this["ownerFlags"] = (this["ownerFlags"] & ~IMPLICIT_OWNER) | REQUIRES_EXPLICIT_OWNER;
+			this.dropImplicitOwner();
+			this.linkOwner(owner);
+			this.notifyImplicitOwnerDependents(owner);
+			return;
+		}
+
+		if (this.findOwnerLink(owner) !== null) {
+			return;
+		}
+
+		this["ownerFlags"] |= REQUIRES_EXPLICIT_OWNER;
+		this.linkOwner(owner);
+		cancelNextTickCheck(this);
+	}
+
+	private removeOwner (owner: Owner): void {
+		if (this.rejectDisposed()) {
+			return;
+		}
+
+		const link = this.findOwnerLink(owner);
+		if (link === null) {
+			return;
+		}
+
+		if ((this["ownerFlags"] & IMPLICIT_OWNER) !== 0) {
+			this.dropImplicitOwner();
+		} else {
+			this.unlinkOwner(link);
+			link.releaseCleanup();
+		}
+		this.refreshOrphanCheck();
+	}
+
+	/** Whether a subscriber's owner can still become, or replace, this state's owner. Once false, it stays false. */
+	private canTakeImplicitOwner (): boolean {
+		const flags = this["ownerFlags"];
+		return (flags & REQUIRES_EXPLICIT_OWNER) === 0 && (this.ownerLinks === null || (flags & IMPLICIT_OWNER) !== 0);
+	}
+
+	private setImplicitOwnerCandidate (candidate: Owner): void {
+		if (candidate instanceof StateClass || !this.canTakeImplicitOwner() || this.ownerOf(this.ownerLinks) === candidate) {
+			return;
+		}
+
+		if ((this["ownerFlags"] & IMPLICIT_OWNER) !== 0) {
+			this.dropImplicitOwner();
 			this.refreshOrphanCheck();
 			this.notifyImplicitOwnerDependents(candidate);
 			return;
 		}
 
-		this.owner = candidate;
 		this["ownerFlags"] |= IMPLICIT_OWNER;
-		this.ownerLink = new DisposeLink(this);
-		linkCleanup(candidate, this.ownerLink);
+		this.linkOwner(candidate);
 		cancelNextTickCheck(this);
 		this.notifyImplicitOwnerDependents(candidate);
 	}
@@ -1298,6 +1471,39 @@ function fixStateValue<T> (fix: StateFixFunction<T>, value: T): T {
 
 interface StateClass<T> extends State.Readonly<T>, StateExtensions<T> { }
 
+/** Memoizes `state.owner` outside the state, so the many states never asked for it carry no slot for it. Each value's host is its key. */
+const ownerManipulators = new WeakMap<StateClass<unknown>, object>();
+
+class StateOwnerManipulator<HOST extends StateClass<unknown>> implements State.OwnerManipulator<HOST> {
+	constructor (private readonly state: HOST) { }
+
+	add (owner: Owner): HOST {
+		this.state["addOwner"](owner);
+		return this.state;
+	}
+
+	remove (owner: Owner): HOST {
+		this.state["removeOwner"](owner);
+		return this.state;
+	}
+
+	get (): Owner | null {
+		return this.getAll()[0] ?? null;
+	}
+
+	getAll (): Owner[] {
+		const owners: Owner[] = [];
+		for (let link = this.state["ownerLinks"]; link !== null; link = link.nextOwner) {
+			const owner = this.state["ownerOf"](link);
+			if (owner !== null) {
+				owners.push(owner);
+			}
+		}
+
+		return owners;
+	}
+}
+
 /** A state with a fixed value: updates are ignored, and it needs no owner, so it never takes a subscriber's as its own. */
 class ReadonlyStateClass<T> extends StateClass<T> {
 	constructor (value: T) {
@@ -1321,6 +1527,7 @@ class ReadonlyStateClass<T> extends StateClass<T> {
 /**
  * Reactive state container that notifies listeners when the value changes.
  * State instances are always owned by an {@link Owner} and are disposed when the owner is disposed.
+ * A state can have several owners through {@link State.OwnerManipulator | `state.owner`}, and then disposes with the last of them.
  *
  * @example Creating and subscribing to state:
  * ```
@@ -1391,6 +1598,7 @@ type StateConstructor = {
  * If the ownerless state is subscribed to by a non-State owner (e.g., a Component),
  * that owner becomes the implicit owner. If a different non-State owner later subscribes,
  * the implicit owner is cleared and an explicit owner is required.
+ * To share a state between owners, add each one with `state.owner.add(owner)`.
  *
  * @param owner The owner responsible for disposing the state.
  * @param initialValue The initial state value.
