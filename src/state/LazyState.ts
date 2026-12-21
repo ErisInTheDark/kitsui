@@ -16,16 +16,17 @@ const observed = new Set<LazyStateClass>();
 const polled = new Set<LazyStateClass>();
 /** Observed states whose value may have changed since the last flush. */
 let pending = new Set<LazyStateClass>();
-/** The states the last flush's polls found changed. */
-const changed: LazyStateClass[] = [];
+/** The classes and keys of the states the last flush's polls found changed, for the livelock report. Classes, so no host outlives its flush. */
+const changedClasses: Function[] = [];
+const changedKeys: string[] = [];
 
-function nameOf (host: object, key: string): string {
-	return `${host.constructor.name}.${key}`;
+function nameOf (cls: Function, key: string): string {
+	return `${cls.name}.${key}`;
 }
 
 graph.describeLoop = () => {
-	const fields = changed.map(state => nameOf(state.host, state.key));
-	const found = runtime.discoveredHost === null ? "" : ` The last change a read found: ${nameOf(runtime.discoveredHost, runtime.discoveredKey)}.`;
+	const fields = changedClasses.map((cls, index) => nameOf(cls, changedKeys[index]));
+	const found = runtime.discoveredClass === null ? "" : ` The last change a read found: ${nameOf(runtime.discoveredClass, runtime.discoveredKey)}.`;
 	return `Still changing each flush: ${fields.join(", ") || "nothing polled"}.${found} A volatile derived returning a new unequal value on every compute never settles while watched: give it reads and checks, or register Fields.equality for its value class.`;
 };
 
@@ -36,13 +37,15 @@ graph.prepare = () => {
 		states.add(state);
 	}
 
-	changed.length = 0;
+	changedClasses.length = 0;
+	changedKeys.length = 0;
 	for (const state of states) {
 		try {
 			const before = state._changes;
 			state.poll();
 			if (state._changes !== before) {
-				changed.push(state);
+				changedClasses.push(state.host.constructor);
+				changedKeys.push(state.key);
 			}
 		} catch (error) {
 			reportUncaught(error);
@@ -183,8 +186,14 @@ class LazyStateClass extends StateBase {
 	}
 
 	protected linksChanged (): void {
-		if (!this.disposed) {
-			this.setLinked(this.immediateLinks !== null || this.queuedLinks !== null);
+		if (this.disposed) {
+			return;
+		}
+
+		this.setLinked(this.immediateLinks !== null || this.queuedLinks !== null);
+		// Unobserved now, not at the next poll: no flush may ever come, and the observed sets would keep the host alive.
+		if (this.isObserved && this.queuedLinks === null && this.eagerLinks === 0) {
+			this.unobserve();
 		}
 	}
 

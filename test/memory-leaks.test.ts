@@ -25,6 +25,8 @@ async function leakProbe (
 		componentUrl: string;
 		draggableUrl: string;
 		dropTargetUrl: string;
+		fieldsUrl: string;
+		lazyStateUrl: string;
 		mappingExtensionUrl: string;
 		placeExtensionUrl: string;
 		sortableUrl: string;
@@ -36,6 +38,7 @@ async function leakProbe (
 		Component: typeof import("../src/component/Component").Component;
 		Draggable: typeof import("../src/component/Draggable").Draggable;
 		DropTarget: typeof import("../src/component/DropTarget").DropTarget;
+		Fields: typeof import("../src/state/Fields").Fields;
 		Owner: typeof import("../src/state/State").Owner;
 		Sortable: typeof import("../src/component/Sortable").Sortable;
 		State: typeof import("../src/state/State").State;
@@ -47,6 +50,7 @@ async function leakProbe (
 		Component,
 		Draggable,
 		DropTarget,
+		Fields,
 		Owner,
 		Sortable,
 		State,
@@ -509,6 +513,24 @@ async function leakProbe (
 					"else derived",
 				],
 			};
+		});
+
+		it("model host with a watched volatile derived", async ({ track }) => {
+			const Human = Fields.define(Owner, "LeakHuman", {
+				derived: { bonuses: { get: (self: { base: number }) => new Map([["strength", self.base]]), volatile: true } },
+				state: { base: 1 },
+			}) as unknown as new () => InstanceType<typeof Owner> & { base: number; $bonuses: import("../src/state/State").State.Readonly<Map<string, number>> };
+			const owner = new TestOwner();
+			let human: InstanceType<typeof Human> | null = track("model host", new Human());
+			human.$bonuses.subscribe(owner, () => undefined);
+			await settle();
+			human.base = 2;
+			await settle();
+			owner.dispose();
+			await settle();
+			human = null;
+
+			return { expected: ["model host"] };
 		});
 	});
 
@@ -1056,6 +1078,8 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		componentUrl: pathToFileURL(resolve(cwd, "src", "component", "Component.ts")).href,
 		draggableUrl: pathToFileURL(resolve(cwd, "src", "component", "Draggable.ts")).href,
 		dropTargetUrl: pathToFileURL(resolve(cwd, "src", "component", "DropTarget.ts")).href,
+		fieldsUrl: pathToFileURL(resolve(cwd, "src", "state", "Fields.ts")).href,
+		lazyStateUrl: pathToFileURL(resolve(cwd, "src", "state", "LazyState.ts")).href,
 		mappingExtensionUrl: pathToFileURL(resolve(cwd, "src", "state", "extensions", "mappingExtension.ts")).href,
 		placeExtensionUrl: pathToFileURL(resolve(cwd, "src", "component", "extensions", "placeExtension.ts")).href,
 		sortableUrl: pathToFileURL(resolve(cwd, "src", "component", "Sortable.ts")).href,
@@ -1076,6 +1100,10 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		"\tconst sortableModule = await import(args.sortableUrl);",
 		"\tconst placeExtensionModule = await import(args.placeExtensionUrl);",
 		"\tconst mappingExtensionModule = await import(args.mappingExtensionUrl);",
+		"\tconst fieldsModule = await import(args.fieldsUrl);",
+		"\tawait import(args.lazyStateUrl);",
+		"\tconst Fields = fieldsModule.Fields ?? fieldsModule.default?.Fields;",
+		"\tif (typeof Fields?.define !== \"function\") throw new Error(`Fields export was not usable: ${Object.keys(fieldsModule).join(\",\")}`);",
 		"\tconst Component = componentModule.Component ?? componentModule.default?.Component;",
 		"\tconst Draggable = draggableModule.Draggable ?? draggableModule.default?.Draggable;",
 		"\tconst DropTarget = dropTargetModule.DropTarget ?? dropTargetModule.default?.DropTarget;",
@@ -1100,7 +1128,7 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		"\tplaceExtension();",
 		"\tmappingExtension();",
 		"\ttemporalExtension();",
-		`	const report = await (${leakProbe.toString()})(args, { Component, Draggable, DropTarget, Owner, Sortable, State, Style, Window });`,
+		`	const report = await (${leakProbe.toString()})(args, { Component, Draggable, DropTarget, Fields, Owner, Sortable, State, Style, Window });`,
 		`	console.log(${JSON.stringify(reportPrefix)} + JSON.stringify(report));`,
 		"} catch (error) {",
 		"\tconsole.error(error instanceof Error ? error.stack ?? error.message : String(error));",

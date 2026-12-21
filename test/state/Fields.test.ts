@@ -1160,15 +1160,32 @@ describe("LazyState", () => {
 		owner.dispose();
 	});
 
-	it("leaves the poll at the next flush after its last listener", () => {
+	it("leaves the poll as soon as its last listener leaves, with no flush to wait for", () => {
 		const owner = Owner();
+		const other = Owner();
 		const item = new Item({ attack: 1 });
 		const before = runtime.observing;
 		item.$attack.subscribe(owner, () => { });
+		item.$attack.subscribe(other, () => { });
+		expect(runtime.observing).toBe(before + 1);
 		owner.dispose();
 		expect(runtime.observing).toBe(before + 1);
-		LazyState.flush();
+		other.dispose();
 		expect(runtime.observing).toBe(before);
+	});
+
+	it("hears a polled change again after its last listener left and a new one came", () => {
+		const item = new Item({ attack: 1 });
+		const first = Owner();
+		item.$attack.subscribe(first, () => { });
+		first.dispose();
+		const heard: number[] = [];
+		const second = Owner();
+		item.$attack.subscribe(second, (value: number) => heard.push(value));
+		item.description.attack = 4;
+		LazyState.flush();
+		second.dispose();
+		expect(heard).toEqual([4]);
 	});
 
 	it("rejects a host that isn't an Owner", () => {

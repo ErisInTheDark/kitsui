@@ -634,8 +634,8 @@ export const runtime = {
 	wake: 0,
 	/** Above zero while a derived computes. Anything that must not run inside one, like a seeded random, can throw on this. */
 	computing: 0,
-	/** The host and key of the last derived a read found changed unpushed, to name in a livelock report. */
-	discoveredHost: null as object | null,
+	/** The class and key of the last derived a read found changed unpushed, to name in a livelock report. The class, so no host outlives its work. */
+	discoveredClass: null as Function | null,
 	discoveredKey: "",
 	/** The derived whose discovered change is being passed on now, by host and key. Read by LazyState. */
 	discovering: [] as [object, string][],
@@ -683,7 +683,7 @@ export const runtime = {
 			return;
 		}
 
-		runtime.discoveredHost = host;
+		runtime.discoveredClass = host.constructor;
 		runtime.discoveredKey = key;
 		runtime.discovering.push([host, key]);
 		try {
