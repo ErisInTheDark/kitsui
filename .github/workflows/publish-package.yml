@@ -26,6 +26,8 @@ jobs:
       - name: require main
         run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@v6
+        with:
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
       - uses: pnpm/setup@v3
         with:
           cache: true
