@@ -29,7 +29,8 @@ export class HostRecord {
 
 /**
  * The host whose input selector is running, or `null`. Its own `$x` asked for then only names a field to watch, which the input
- * entry tracks through the class, so one not already made is made transient: not kept, not owned by the host.
+ * entry tracks through the class, so one not already made is made transient: not kept, not owned by the host. Anything that links
+ * it links the kept one instead.
  */
 export const selection: { host: object | null } = { host: null };
 

@@ -162,9 +162,22 @@ export interface StateGraph {
 	/** Queued (`subscribe`) links only. */
 	pending: StateLink<unknown>[];
 	scheduled: boolean;
-	/** Runs first in every flush, before deliveries are snapshotted, for states that commit lazily, like a model's `$x`. */
+	/** Runs first in every flush, before deliveries are snapshotted, for states that commit lazily, like a model's `$x`. This flush delivers what it queues. */
 	prepare: (() => void) | null;
+	/** Names what kept changing, for the report of flushes that keep scheduling each other. */
+	describeLoop: (() => string) | null;
+	flushing: boolean;
+	/** The running flush scheduled the next one. */
+	chainedNext: boolean;
+	/** How many flushes in a row were each scheduled by the one before. */
+	chain: number;
 }
+
+/** Flushes in a row, each scheduled by the last, after which nothing else can have run: a livelock worth reporting. */
+const LIVELOCK_FLUSHES = 1000;
+
+/** The graph whose flush is running `prepare`: links queued then are delivered by that flush, so they don't ask for another. */
+let preparingGraph: StateGraph | null = null;
 
 /** A state's links in attach order; a detached link leaves `null` in its slot until the array compacts. */
 type LinkSlots = Array<StateLink<any> | null>;
@@ -199,6 +212,10 @@ function assertDefinedStateValue (value: unknown): void {
 /** @internal */
 export function createStateGraph (): StateGraph {
 	return {
+		chain: 0,
+		chainedNext: false,
+		describeLoop: null,
+		flushing: false,
 		pending: [],
 		prepare: null,
 		scheduled: false,
@@ -210,11 +227,30 @@ export function createStateGraph (): StateGraph {
  * @internal
  */
 export function flushGraph (graph: StateGraph): void {
+	graph.chain = graph.chainedNext ? graph.chain + 1 : 0;
+	graph.chainedNext = false;
+	if (graph.chain === LIVELOCK_FLUSHES) {
+		reportUncaught(new Error(`kitsui: ${LIVELOCK_FLUSHES} state flushes in a row each scheduled the next, so nothing else can run. ${graph.describeLoop?.() ?? ""}`.trimEnd()));
+	}
+
+	graph.flushing = true;
+	try {
+		deliverGraph(graph);
+	} finally {
+		graph.flushing = false;
+	}
+}
+
+function deliverGraph (graph: StateGraph): void {
 	graph.scheduled = false;
+	const outer = preparingGraph;
+	preparingGraph = graph;
 	try {
 		graph.prepare?.();
 	} catch (error) {
 		reportUncaught(error);
+	} finally {
+		preparingGraph = outer;
 	}
 
 	const links = graph.pending as QueuedLink<unknown>[];
@@ -264,6 +300,9 @@ export function scheduleGraphFlush (graph: StateGraph): void {
 	}
 
 	graph.scheduled = true;
+	if (graph.flushing) {
+		graph.chainedNext = true;
+	}
 	const flush = () => flushGraph(graph);
 
 	const schedulerRef = globalThis as typeof globalThis & {
@@ -866,7 +905,11 @@ function clearSlot (links: LinkSlots, link: StateLink<any>, holes: number): Link
 	return kept;
 }
 
-function detachLink<T> (state: StateClass<T>, link: StateLink<T>): void {
+/**
+ * Detaches a link from its state without releasing its owner registration, so it can attach elsewhere.
+ * @internal
+ */
+export function detachLink<T> (state: StateClass<T>, link: StateLink<T>): void {
 	if (link.immediate) {
 		const links = state["immediateLinks"];
 		if (links !== null && links[link.slot] === link) {
@@ -1069,7 +1112,9 @@ class StateClass<T> extends OwnerClass {
 				link.pendingFinalValue = value;
 				link.equals = this.equalityFunction;
 				graph.pending.push(link as StateLink<unknown>);
-				scheduleGraphFlush(graph);
+				if (graph !== preparingGraph) {
+					scheduleGraphFlush(graph);
+				}
 				continue;
 			}
 

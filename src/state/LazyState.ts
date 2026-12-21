@@ -1,6 +1,6 @@
 import { Fields, runtime } from "./Fields";
 import { hostRecord, recordOf, selection } from "./field-host";
-import { createStateGraph, flushGraph, isOwner, scheduleGraphFlush, State, type CleanupFunction, type Owner, type StateLink, type StateOptions } from "./State";
+import { attachLink, createStateGraph, detachLink, flushGraph, isOwner, scheduleGraphFlush, State, type CleanupFunction, type Owner, type StateLink, type StateOptions } from "./State";
 import { reportUncaught } from "../utility/reportUncaught";
 
 type Host = Owner & Record<string, unknown>;
@@ -16,6 +16,18 @@ const observed = new Set<LazyStateClass>();
 const polled = new Set<LazyStateClass>();
 /** Observed states whose value may have changed since the last flush. */
 let pending = new Set<LazyStateClass>();
+/** The states the last flush's polls found changed. */
+const changed: LazyStateClass[] = [];
+
+function nameOf (host: object, key: string): string {
+	return `${host.constructor.name}.${key}`;
+}
+
+graph.describeLoop = () => {
+	const fields = changed.map(state => nameOf(state.host, state.key));
+	const found = runtime.discoveredHost === null ? "" : ` The last change a read found: ${nameOf(runtime.discoveredHost, runtime.discoveredKey)}.`;
+	return `Still changing each flush: ${fields.join(", ") || "nothing polled"}.${found} A volatile derived returning a new unequal value on every compute never settles while watched: give it reads and checks, or register Fields.equality for its value class.`;
+};
 
 graph.prepare = () => {
 	const states = pending;
@@ -24,9 +36,14 @@ graph.prepare = () => {
 		states.add(state);
 	}
 
+	changed.length = 0;
 	for (const state of states) {
 		try {
+			const before = state._changes;
 			state.poll();
+			if (state._changes !== before) {
+				changed.push(state);
+			}
 		} catch (error) {
 			reportUncaught(error);
 		}
@@ -39,6 +56,10 @@ graph.prepare = () => {
 runtime.touch = state => {
 	const lazy = state as LazyStateClass;
 	if (!lazy.isObserved) {
+		return;
+	}
+	// Polled every flush: a change a flush's own read discovered needs no flush of its own.
+	if (graph.flushing && runtime.discovering.length !== 0 && polled.has(lazy)) {
 		return;
 	}
 
@@ -105,8 +126,8 @@ class LazyStateClass extends StateBase {
 	/** Whether this has links, as counted in its host record's `live`. */
 	private linked = false;
 
-	/** A transient one has no owner and isn't kept in the host record: it only names the field to an input selecting it. */
-	constructor (readonly host: Host, readonly key: string, private readonly writable: boolean, transient: boolean) {
+	/** A transient one has no owner and isn't kept in the host record. */
+	constructor (readonly host: Host, readonly key: string, protected readonly writable: boolean, transient = false) {
 		super(transient ? null : host, toStateValue(host[key]), { equals: Fields.equals, graph } as StateOptions<unknown>, !transient);
 	}
 
@@ -167,6 +188,19 @@ class LazyStateClass extends StateBase {
 		}
 	}
 
+	/** Takes a link a transient state over the same field was given. */
+	_adopt (link: StateLink<unknown>): void {
+		if (this.disposed) {
+			link.source = null;
+			link.sourceDisposed();
+			return;
+		}
+		if (!link.lazy) {
+			this.observe();
+		}
+		attachLink(this as unknown as State<unknown>, link);
+	}
+
 	private setLinked (linked: boolean): void {
 		if (linked === this.linked) {
 			return;
@@ -180,7 +214,7 @@ class LazyStateClass extends StateBase {
 		return this.immediateLinks?.some((link: StateLink<unknown> | null) => link?.isListener === true) ?? false;
 	}
 
-	private observe (): void {
+	protected observe (): void {
 		if (this.isObserved || this.disposed) {
 			return;
 		}
@@ -235,8 +269,54 @@ class LazyStateClass extends StateBase {
 	}
 }
 
+/** The transient state handing its links over, whose detaching reenters it. */
+let handing: TransientLazyState | null = null;
+
+/**
+ * A `$x` an input selector asked for while selecting its own host: it only names the field. Anything that links it links the kept one
+ * instead, which hears the field's writes.
+ */
+class TransientLazyState extends LazyStateClass {
+	constructor (host: Host, key: string, writable: boolean) {
+		super(host, key, writable, true);
+	}
+
+	protected observe (): void {
+		// Never observed: its links move to the kept state, which observes for them.
+	}
+
+	protected linksChanged (): void {
+		if (handing === this) {
+			return;
+		}
+
+		const links: StateLink<unknown>[] = [];
+		for (const slots of [this.immediateLinks, this.queuedLinks] as (readonly (StateLink<unknown> | null)[] | null)[]) {
+			for (const link of slots ?? []) {
+				if (link !== null) {
+					links.push(link);
+				}
+			}
+		}
+		if (links.length === 0) {
+			return;
+		}
+
+		const kept = keptOf(this.host, this.key, this.writable);
+		const outer = handing;
+		handing = this;
+		try {
+			for (const link of links) {
+				detachLink(this as unknown as State<unknown>, link);
+				kept._adopt(link);
+			}
+		} finally {
+			handing = outer;
+		}
+	}
+}
+
 function of<T> (host: object, key: string, writable: boolean): State<T> {
-	const target = host as Host;
 	const known = recordOf(host)?.lazy?.get(key);
 	if (known) {
 		return known as unknown as State<T>;
@@ -246,13 +326,20 @@ function of<T> (host: object, key: string, writable: boolean): State<T> {
 		throw new TypeError(`$${key}: the host must be an Owner.`);
 	}
 	if (selection.host === host) {
-		return new LazyStateClass(target, key, writable, true) as unknown as State<T>;
+		return new TransientLazyState(host as Host, key, writable) as unknown as State<T>;
 	}
+	return keptOf(host as Host, key, writable) as unknown as State<T>;
+}
 
+/** The host's kept `$x` for key, made and kept on first ask. */
+function keptOf (host: Host, key: string, writable: boolean): LazyStateClass {
 	const states = hostRecord(host).lazy ??= new Map();
-	const state = new LazyStateClass(target, key, writable, false);
-	states.set(key, state);
-	return state as unknown as State<T>;
+	let state = states.get(key);
+	if (state === undefined) {
+		state = new LazyStateClass(host, key, writable);
+		states.set(key, state);
+	}
+	return state;
 }
 
 /** The states over model fields. Internal: models expose them as `$x`. */

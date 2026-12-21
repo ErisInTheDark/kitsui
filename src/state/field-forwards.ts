@@ -1,6 +1,7 @@
 import { hostRecord, recordOf, type HostRecord } from "./field-host";
 import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
 import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
+import { anyWriteListeners, type WriteListener, written } from "./field-writes";
 import { attachLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
 
 type ForwardSelect = (host: FieldHost, input: unknown) => unknown;
@@ -63,10 +64,12 @@ class ForwardRecord {
 class FieldForward extends StateLink<unknown> implements PullLink {
 	private running = false;
 	pulling = false;
+	/** The picked value the host's class-wide write listeners last heard, kept only while it has some. */
+	last: unknown = undefined;
 	/** The pick links of this key, while this is one: a removed contributor unlinks them. */
 	tracked: Set<FieldForward> | null = null;
 
-	constructor (private readonly forwards: FieldForwards, private readonly host: FieldHost, readonly key: string, private readonly target: DirtyTarget, private readonly record: ForwardRecord | null) {
+	constructor (private readonly forwards: FieldForwards, readonly host: FieldHost, readonly key: string, private readonly target: DirtyTarget, private readonly record: ForwardRecord | null) {
 		super();
 	}
 
@@ -93,6 +96,16 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 	}
 
 	invalidate (): void {
+		this.changed(true);
+	}
+
+	/** Sets `last` to the picked state's value, as the field reads it. */
+	sync (): unknown {
+		const value = this.source?.value;
+		return this.last = value === null ? undefined : value;
+	}
+
+	private changed (written: boolean): void {
 		// A forward selecting a state that leads back to this field would otherwise loop.
 		if (this.running) {
 			return;
@@ -103,6 +116,10 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 			this.forwards.keyChanged(this.host, this.target, this.key);
 			// The state may now pick, or stop picking, something that changes unpushed.
 			this.forwards.core.pulls.reclassify(this.host, this);
+			// A field's own forward pick, not a declared forward field, and not losing the pick: that's no write.
+			if (written && this.record !== null) {
+				this.forwards.heard(this);
+			}
 		} finally {
 			this.running = false;
 		}
@@ -124,7 +141,7 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 			this.record.stale = true;
 		}
 		if (!(this.host as unknown as Owner).disposed) {
-			this.invalidate();
+			this.changed(false);
 		}
 	}
 }
@@ -297,6 +314,40 @@ export class FieldForwards {
 			record.stale = true;
 		}
 		owner.unpicked &= ~(this.core.fieldsOf(host.constructor)?.forwardChains.get(key)?.bit ?? 0);
+	}
+
+	/** The host's class-wide write listeners for `key`, or null. */
+	private listenersOf (host: FieldHost, key: string): readonly WriteListener[] | null {
+		if (!anyWriteListeners()) {
+			return null;
+		}
+
+		const fields = this.core.fieldsOf(host.constructor);
+		const declarer = fields === undefined ? undefined : plainDeclarer(fields, key);
+		return declarer === undefined
+			? null
+			: (host as unknown as Record<string, readonly WriteListener[] | null>)[`_$${declarer.table.name}$h_${key}`] ?? null;
+	}
+
+	/** A forwarding host's picked state changed: its class-wide write listeners hear the new value, if it differs from the last they heard. */
+	heard (link: FieldForward): void {
+		const listeners = this.listenersOf(link.host, link.key);
+		if (listeners === null) {
+			return;
+		}
+
+		const previous = link.last;
+		const value = link.sync();
+		if (value !== previous) {
+			written(link.host, listeners, value, previous);
+		}
+	}
+
+	/** Listeners for `key` were added: each pick link of it starts from the value it reads now. */
+	listened (key: string): void {
+		for (const link of this.links.get(key) ?? []) {
+			link.sync();
+		}
 	}
 
 	/** `host[key]` changed: dirties its consumers, tells its `$x`, and has the forwards whose inputs select it as `$x` select again. */
@@ -479,6 +530,9 @@ export class FieldForwards {
 		this.core.pulls.add(host, link);
 		if (record !== null) {
 			this.track(key, link);
+			if (this.listenersOf(host, key) !== null) {
+				link.sync();
+			}
 		}
 		return link;
 	}

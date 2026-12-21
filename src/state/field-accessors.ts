@@ -24,6 +24,7 @@ export interface AccessorRuntime {
 	chain (chain: unknown, host: object, value: unknown): unknown;
 	of (host: object, key: string, writable: boolean): unknown;
 	onWrite (host: object, key: string): void;
+	written (host: object, listeners: unknown, value: unknown, previous: unknown): void;
 	bindForward (host: object, key: string, state: unknown): ForwardSlot;
 	forwardRead (host: object, key: string, chain: unknown, own: unknown): unknown;
 	forwardWrite (host: object, key: string, chain: unknown, value: unknown): boolean;
@@ -115,8 +116,8 @@ function generate (Base: Constructor, layout: Layout, runtime: AccessorRuntime):
 		const chain = `${p}w_${key}`;
 		const marks = Array.from({ length: words }, (_, word) => `this.${p}d${word} |= this.${p}m${word}_${key};`).join(" ");
 		members.push(`get ${key} () { const c = this.${chain}; return c === null ? this.${slot} : F.forwardRead(this, "${key}", c, this.${slot}); }`);
-		// `o_`: the forwarded keys whose inputs select this field as `$x`, or null.
-		members.push(`set ${key} (v) { const c = this.${chain}; if (c !== null && F.forwardWrite(this, "${key}", c, v)) return; if (this.${slot} !== v) { this.${slot} = v; ${marks} const t = this.${p}t_${key}; if (t !== null) F.dirty(this, t); const o = this.${p}o_${key}; if (o !== null) F.ownWrite(this, o); const k = this.${HOST_SLOT}; if (k !== null && k.live !== 0 || F.wake !== 0) F.onWrite(this, "${key}"); } }`);
+		// `o_`: the forwarded keys whose inputs select this field as `$x`, or null. `h_`: the class-wide write listeners, or null.
+		members.push(`set ${key} (v) { const c = this.${chain}; if (c !== null && F.forwardWrite(this, "${key}", c, v)) return; const w = this.${slot}; if (w !== v) { this.${slot} = v; ${marks} const t = this.${p}t_${key}; if (t !== null) F.dirty(this, t); const o = this.${p}o_${key}; if (o !== null) F.ownWrite(this, o); const k = this.${HOST_SLOT}; if (k !== null && k.live !== 0 || F.wake !== 0) F.onWrite(this, "${key}"); const h = this.${p}h_${key}; if (h !== null) F.written(this, h, v, w); } }`);
 		members.push(`get $${key} () { return F.of(this, "${key}", true); }`);
 	}
 
@@ -202,6 +203,7 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 		const targetSlot = `${p}t_${key}`;
 		const chainSlot = `${p}w_${key}`;
 		const ownSlot = `${p}o_${key}`;
+		const listenersSlot = `${p}h_${key}`;
 		Object.defineProperty(prototype, key, {
 			configurable: true,
 			get (this: Host) {
@@ -213,7 +215,8 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 				if (chain !== null && F.forwardWrite(this, key, chain, value)) {
 					return;
 				}
-				if (this[slot] === value) {
+				const previous = this[slot];
+				if (previous === value) {
 					return;
 				}
 				this[slot] = value;
@@ -231,6 +234,10 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 				const record = recordOf(this);
 				if (record !== null && record.live !== 0 || F.wake !== 0) {
 					F.onWrite(this, key);
+				}
+				const listeners = this[listenersSlot];
+				if (listeners !== null) {
+					F.written(this, listeners, value, previous);
 				}
 			},
 		});

@@ -1,5 +1,6 @@
 import { assertIdentifier, buildModel, type LayoutDerived } from "./field-accessors";
 import { type ForwardAdder, type ForwardChain, type ForwardEntry, FieldForwards } from "./field-forwards";
+import { type WriteAdder, type WriteListener, writeAdders, writeWriteSlots, written } from "./field-writes";
 import { HOST_SLOT, recordOf } from "./field-host";
 import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
 import { FieldPulls, REACH_SLOT } from "./field-pulls";
@@ -199,6 +200,9 @@ class ClassFields {
 	ownReaders: ReadonlyMap<string, readonly string[]> = new Map();
 	compose: Record<string, unknown> | undefined;
 	forward: Record<string, ForwardAdder> | undefined;
+	/** Class-wide write listeners added to this class, by key. Its subclasses' `h_` slots include them. */
+	readonly writes = new Map<string, WriteListener[]>();
+	written: Record<string, WriteAdder> | undefined;
 
 	constructor (readonly cls: Function, readonly parent: ClassFields | null, readonly table: Table) {
 		this.derivedKeys = Object.keys(table.derived);
@@ -357,6 +361,7 @@ function rebuild (fields: ClassFields): void {
 	prototype[POLLED_SLOT] = pushless;
 
 	forwards.writeSlots(fields);
+	writeWriteSlots(fields);
 
 	for (const [key, target] of fields.dirtyTargets) {
 		fillTarget(fields, key, target, false);
@@ -396,9 +401,6 @@ function maskWords (fields: ClassFields, keys: ReadonlySet<string>): number[] {
 	});
 	return words;
 }
-
-/** The derived whose discovered change is being passed on now, by host and key. */
-const discovering: [object, string][] = [];
 
 /** Set by every compute. Without one since the last bump, no instance can hold a clean bit, so a burst of composes costs one generation. */
 let generationUsed = false;
@@ -569,6 +571,12 @@ function register (cls: Function, table: Table): void {
 				return forwards.adders(fieldsOf(this)!);
 			},
 		});
+		Object.defineProperty(cls, "written", {
+			configurable: true,
+			get (this: Function) {
+				return writeAdders(fieldsOf(this)!, key => forwards.listened(key));
+			},
+		});
 	}
 	rebuild(fields);
 }
@@ -626,6 +634,11 @@ export const runtime = {
 	wake: 0,
 	/** Above zero while a derived computes. Anything that must not run inside one, like a seeded random, can throw on this. */
 	computing: 0,
+	/** The host and key of the last derived a read found changed unpushed, to name in a livelock report. */
+	discoveredHost: null as object | null,
+	discoveredKey: "",
+	/** The derived whose discovered change is being passed on now, by host and key. Read by LazyState. */
+	discovering: [] as [object, string][],
 	/** A lazy state's value may have changed: queues it for the next flush if anything eager listens. Set by LazyState. */
 	touch: (_state: unknown): void => { },
 	/** Every lazy state's value may have changed, after a compose loaded or unloaded. Set by LazyState. */
@@ -636,6 +649,10 @@ export const runtime = {
 	},
 	/** A model's state was written, on a host with a linked `$x` or while `wake` is set. Set by LazyState. */
 	onWrite: (_host: object, _key: string): void => { },
+	/** A state write changed a value on a class with class-wide write listeners. */
+	written (host: object, listeners: unknown, value: unknown, previous: unknown): void {
+		written(host, listeners as readonly WriteListener[], value, previous);
+	},
 	/** Carries a write to `host[key]` to everything lazy that reads it. */
 	propagate (host: object, key: string): void {
 		propagate(host as FieldHost, key);
@@ -662,16 +679,18 @@ export const runtime = {
 			return;
 		}
 		// A reader reading back synchronously recomputes a volatile, whose bit stays set, and may find a fresh value again.
-		if (discovering.some(([each, eachKey]) => each === host && eachKey === key)) {
+		if (runtime.discovering.some(([each, eachKey]) => each === host && eachKey === key)) {
 			return;
 		}
 
-		discovering.push([host, key]);
+		runtime.discoveredHost = host;
+		runtime.discoveredKey = key;
+		runtime.discovering.push([host, key]);
 		try {
 			dirty(host as FieldHost, discoveryTarget(host as FieldHost, key));
 			propagate(host as FieldHost, key, false);
 		} finally {
-			discovering.pop();
+			runtime.discovering.pop();
 		}
 	},
 	/** A host computes for the first time since a compose or forward change: its pull links classify again. */
@@ -924,7 +943,27 @@ export namespace Fields {
 		 * ```
 		 */
 		readonly forward: Forwards<Instance<DECLARATION>, keyof Section<DECLARATION, "state"> & keyof Instance<DECLARATION>>;
+		/**
+		 * Hears every write that changes a state field on any instance of the class or a subclass, inside the write, with the new and
+		 * previous values. Costs instances nothing. A listener on a subclass hears only that subclass's instances; listeners run concrete
+		 * class first, then up the chain, each in registration order. A field a `forward` contributor picks a state for hears every change
+		 * of that state's value, made through the field or straight to the state, once the host has read or written the field; the state's
+		 * own host hears it too. Picking another state is no write, so it fires nothing. A `null` owner lives as long as the class.
+		 *
+		 * ```ts
+		 * Item.written.durability(owner, (item, durability, previous) => finder.invalidate(item));
+		 * ```
+		 */
+		readonly written: Writes<Instance<DECLARATION>, keyof Section<DECLARATION, "state"> & keyof Instance<DECLARATION>>;
 	};
+
+	/** Adds a class-wide listener for writes to one state field. */
+	export interface Writer<HOST, VALUE> {
+		(owner: Owner | null, listener: (host: HOST, value: VALUE, previous: VALUE) => void): void;
+	}
+
+	/** The static `written` of a class, for the named state members. */
+	export type Writes<HOST, KEYS extends keyof HOST> = { readonly [KEY in KEYS]: Writer<HOST, HOST[KEY]> };
 
 	export interface Mismatch {
 		readonly key: string;

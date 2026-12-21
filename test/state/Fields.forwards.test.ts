@@ -4,10 +4,12 @@ import { accessorMode, Fields } from "../../src/state/Fields";
 import { recordOf } from "../../src/state/field-host";
 import { LazyState } from "../../src/state/LazyState";
 import forwardExtension from "../../src/state/extensions/forwardExtension";
+import mappingExtension from "../../src/state/extensions/mappingExtension";
 import { Owner, State } from "../../src/state/State";
 import { flushNextTickChecks } from "../../src/utility/nextTickCheck";
 
 forwardExtension();
+mappingExtension();
 
 const F = Fields;
 type Slots = Record<string, any>;
@@ -1189,6 +1191,98 @@ describe("Fields: own-field inputs", () => {
 		host.source = null;
 		expect(keys.map(key => host[key])).toEqual(keys.map(() => 0));
 		expect(keys.some(key => F.isForwarded(host, key))).toBe(false);
+		mod.dispose();
+	});
+});
+
+describe("Fields: picks first made inside an input selection", () => {
+	for (const closures of [false, true]) {
+		it(`a forward field read first by a compose input hears writes to the field it forwards over (closure accessors ${closures})`, () => {
+			const mod = Owner();
+			const none = State(mod, 0);
+			const Concern = F.define(Owner, `FwdConcern${serial++}`, { state: { bonus: 0 } }) as any;
+			accessorMode.closures = closures;
+			let Human: any;
+			try {
+				Human = F.define(Owner, `FwdHuman${serial++}`, {
+					derived: { strength: { get: () => 10 } },
+					forward: { bonus: (self: Slots) => self.$concern.forward(self, (concern: Slots | null) => concern?.$bonus ?? none) },
+					state: { concern: null as Slots | null },
+				});
+			} finally {
+				accessorMode.closures = false;
+			}
+			Human.compose.strength(mod, (human: Slots) => human.$bonus, (_human: Slots, strength: number, bonus: number) => strength + bonus);
+			const human = new Human();
+			expect(human.strength).toBe(10);
+
+			const raft = new Concern();
+			raft.bonus = 5;
+			human.concern = raft;
+			expect(human.strength).toBe(15);
+			raft.bonus = 7;
+			expect(human.strength).toBe(17);
+			mod.dispose();
+		});
+	}
+
+	it("a class forward contributor picked first inside an input selection hears writes to the field its pick is built over", () => {
+		const mod = Owner();
+		const none = State(mod, 0);
+		const Doodad = makeDoodad();
+		const Holder = F.define(Owner, `FwdPickedInSelection${serial++}`, {
+			derived: { total: { get: () => 0 } },
+			state: { held: null as Slots | null, quality: 0 },
+		}) as any;
+		Holder.forward.quality(mod, (holder: Slots) => holder.$held.forward(holder, (held: Slots | null) => held?.$quality ?? none));
+		Holder.compose.total(mod, (holder: Slots) => (void holder.quality, holder.$quality), (_holder: Slots, total: number, quality: number) => total + quality);
+		const holder = new Holder();
+		expect(holder.total).toBe(0);
+		// Learning the own `$quality` read recomputes every derived once, which would hide a missed write.
+		expect(holder.total).toBe(0);
+
+		const doodad = new Doodad();
+		doodad.quality = 5;
+		holder.held = doodad;
+		expect(holder.total).toBe(5);
+		mod.dispose();
+	});
+
+	it("a compose input selecting a state built over an own `$x` hears writes to that field", () => {
+		const mod = Owner();
+		const Human = F.define(Owner, `FwdBuiltInput${serial++}`, { derived: { strength: { get: () => 10 } }, state: { bonus: 0 } }) as any;
+		Human.compose.strength(mod, (human: Slots) => human.$bonus.map(human, (bonus: number) => bonus * 2), (_human: Slots, strength: number, bonus: number) => strength + bonus);
+		const human = new Human();
+		expect(human.strength).toBe(10);
+
+		human.bonus = 5;
+		expect(human.strength).toBe(20);
+		mod.dispose();
+	});
+
+	it("a state memoized while built over an own `$x` inside a selection hears writes once subscribed elsewhere", () => {
+		const mod = Owner();
+		const owner = Owner();
+		const Human = F.define(Owner, `FwdMemoInput${serial++}`, { derived: { strength: { get: () => 10 } }, state: { bonus: 0 } }) as any;
+		const doubled = new WeakMap<object, State.Readonly<number>>();
+		const doubledOf = (human: Slots) => {
+			let state = doubled.get(human);
+			if (state === undefined) {
+				doubled.set(human, state = human.$bonus.map(human, (bonus: number) => bonus * 2) as State.Readonly<number>);
+			}
+			return state;
+		};
+		Human.compose.strength(mod, doubledOf, (_human: Slots, strength: number, bonus: number) => strength + bonus);
+		const human = new Human();
+		expect(human.strength).toBe(10);
+
+		const heard: number[] = [];
+		doubledOf(human).subscribe(owner, value => heard.push(value));
+		human.bonus = 5;
+		LazyState.flush();
+		expect(heard).toEqual([10]);
+		expect(human.strength).toBe(20);
+		owner.dispose();
 		mod.dispose();
 	});
 });
