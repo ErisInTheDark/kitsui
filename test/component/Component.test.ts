@@ -2997,6 +2997,53 @@ describe("Component", () => {
 		expect(child.element.parentElement).toBeNull();
 	});
 
+	it("removes a conditionally placed wrapper and its hidden conditional children without an orphan error when its host goes in the same tick", () => {
+		const capture = captureOrphanCheck();
+		try {
+			const host = mountedComponent("div");
+			const wrapper = Component();
+			// Placed while the wrapper is unplaced, so the hidden bar's marker is checked at the next tick.
+			const bar = Component("span").appendToWhen(State(host, false), wrapper);
+			wrapper.appendToWhen(State(host, true), host);
+			host.remove();
+
+			expect(capture.orphanError()).toBeUndefined();
+			expect(wrapper.disposed).toBe(true);
+			expect(bar.disposed).toBe(true);
+		} finally {
+			capture.restore();
+		}
+	});
+
+	it("removes rows built this tick inside nested conditionally placed panels without an orphan error when the top goes in the same tick", () => {
+		const capture = captureOrphanCheck();
+		try {
+			/** Two conditionally placed panels, the second shown, each holding a slot. */
+			const tabs = (host: Component) => {
+				const details = Component("details").appendTo(host);
+				const content = Component().appendTo(details);
+				return [false, true].map(shown => {
+					const panel = Component();
+					const slot = Component().appendTo(panel);
+					panel.appendToWhen(State(details, shown), content);
+					return slot;
+				});
+			};
+			const top = mountedComponent("div");
+			const slots = tabs(top).flatMap(tabs);
+			capture.orphanError();
+
+			// Fresh rows whose own checks are still pending when the cleanup removes their panels.
+			const rows = slots.map(slot => Component().append(Component("p").append(Component("span"))).appendTo(slot));
+			top.remove();
+
+			expect(capture.orphanError()).toBeUndefined();
+			expect(rows.every(row => row.disposed)).toBe(true);
+		} finally {
+			capture.restore();
+		}
+	});
+
 	it("conditional raw-node placement without a wrapped ancestor uses a stable lifecycle owner", async () => {
 		const visibilityOwner = mountedComponent("div");
 		const leading = document.createElement("hr");

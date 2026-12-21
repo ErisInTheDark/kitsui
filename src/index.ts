@@ -9,6 +9,7 @@
 
 import breakdownExtension from "./component/extensions/breakdownExtension";
 import compositionExtension from "./component/extensions/compositionExtension";
+import lineageExtension from "./component/extensions/lineageExtension";
 import placeExtension from "./component/extensions/placeExtension";
 import forwardExtension from "./state/extensions/forwardExtension";
 import groupExtension from "./state/extensions/groupExtension";
@@ -21,6 +22,7 @@ import "./state/LazyState";
 
 breakdownExtension();
 compositionExtension();
+lineageExtension();
 placeExtension();
 forwardExtension();
 groupExtension();
@@ -58,6 +60,10 @@ export type {
 export { ClassManipulator } from "./component/ClassManipulator";
 export type { Falsy, StyleInput, StyleSelection } from "./component/ClassManipulator";
 export { Component } from "./component/Component";
+export { default as Holder } from "./component/Holder";
+export { default as Tag } from "./component/Tag";
+export type { ComponentBuilderIdentity } from "./component/extensions/compositionExtension";
+export type { DescendantsOptions } from "./component/extensions/lineageExtension";
 export type {
     ComponentBuilderFunction,
     ComponentChild,

@@ -8,34 +8,71 @@ import { reportedBy } from "../utility/captureReported";
 compositionExtension();
 placeExtension();
 
-type ButtonComponent = Component<HTMLButtonElement> & {
+interface ButtonExtensions {
 	press (): void;
-};
+}
 
-function Button (this: Component | void, label: string): ButtonComponent {
+interface ButtonComponent extends Component<HTMLButtonElement>, ButtonExtensions { }
+
+function Button (this: Component<HTMLButtonElement> | void, label: string): ButtonComponent {
 	const component = Component(this ?? "button", Button);
 
 	component.text.set(label);
 
-	return Object.assign(component, {
+	return component.extend<ButtonExtensions>(button => ({
 		press (): void {
-			component.element.toggleAttribute("data-pressed");
+			button.element.toggleAttribute("data-pressed");
 		},
-	}) as ButtonComponent;
+	}));
 }
 
-type ToggleComponent = Component & {
+interface ToggleExtensions {
 	toggle (): void;
-};
+}
+
+interface ToggleComponent extends Component, ToggleExtensions { }
 
 function Toggle (this: Component | void): ToggleComponent {
-	const component = Component(this ?? "span", Toggle);
-
-	return Object.assign(component, {
+	return Component(this ?? "span", Toggle).extend<ToggleExtensions>(toggle => ({
 		toggle (): void {
-			component.element.toggleAttribute("data-active");
+			toggle.element.toggleAttribute("data-active");
 		},
-	}) as ToggleComponent;
+	}));
+}
+
+interface RowExtensions {
+	readonly value: number;
+}
+
+interface Row extends Component, RowExtensions { }
+
+function Row (this: Component | void, value: number): Row {
+	return Component(this ?? "div", Row).extend<RowExtensions>(() => ({ value }));
+}
+
+interface BarExtensions {
+	fill (): this;
+}
+
+interface Bar extends Row, BarExtensions { }
+
+function Bar (this: Row): Bar {
+	return this.extend<BarExtensions>(bar => ({
+		fill () {
+			bar.element.dataset.fill = String(bar.value);
+			return bar;
+		},
+	}));
+}
+
+interface HeatBarExtensions {
+	readonly heat: number;
+}
+
+interface HeatBar extends Bar, HeatBarExtensions { }
+
+function HeatBar (this: Row, heat: number): HeatBar {
+	return this.and(Bar).extend<HeatBarExtensions>(() => ({ heat }));
 }
 
 describe("compositionExtension", () => {
@@ -107,6 +144,86 @@ describe("compositionExtension", () => {
 			setup.remove();
 			render.remove();
 		}
+	});
+
+	it("composes host-only builders onto their host and marks nested compositions", () => {
+		const row = Component("div").and(Row, 7);
+		const composed = row.and(HeatBar, 3);
+
+		try {
+			expect(composed).toBe(row);
+			expect(composed.fill().heat).toBe(3);
+			expect(composed.element.dataset.fill).toBe("7");
+			expect(row.is(Row)).toBe(true);
+			expect(row.is(Bar)).toBe(true);
+			expect(row.is(HeatBar)).toBe(true);
+			expect(row.as(HeatBar)?.heat).toBe(3);
+		} finally {
+			row.remove();
+		}
+	});
+
+	it("narrows plain components with host-only builder identities", () => {
+		const component: Component = Row(2);
+
+		try {
+			expect(component.as(Bar)).toBeUndefined();
+			component.as(Row)?.and(Bar);
+
+			if (!component.is(Bar)) {
+				throw new Error("expected Bar to be applied");
+			}
+
+			expect(component.fill().value).toBe(2);
+		} finally {
+			component.remove();
+		}
+	});
+
+	it("types builder params from the builder, so tuple rest params take array literals", () => {
+		type Member = readonly [name: string, count: number];
+
+		function Group (this: Row, ...members: readonly Member[]): Row {
+			this.element.dataset.members = members.map(([name, count]) => `${name}${count}`).join(",");
+			return this;
+		}
+
+		const row = Row(0).and(Group, ["a", 1], ["b", 2]);
+
+		try {
+			expect(row.element.dataset.members).toBe("a1,b2");
+			// @ts-expect-error tuple members are still checked
+			expect(() => row.and(Group, ["a", "b"])).not.toThrow();
+		} finally {
+			row.remove();
+		}
+	});
+
+	it("skips host-only builders already applied", () => {
+		const row = Row(1).and(HeatBar, 4);
+		const fill = row.fill;
+
+		try {
+			row.and(Bar).and(HeatBar, 5);
+
+			expect(row.heat).toBe(4);
+			expect(row.fill).toBe(fill);
+		} finally {
+			row.remove();
+		}
+	});
+
+	it("types host-only builders as composable only onto their host", () => {
+		const misuse = (plain: Component, row: Row): void => {
+			// @ts-expect-error a host-only builder needs its host
+			plain.and(HeatBar, 1);
+			// @ts-expect-error a host-only builder has no standalone form
+			HeatBar(1);
+			// @ts-expect-error builder params are still checked
+			row.and(HeatBar);
+		};
+
+		expect(misuse).toBeTypeOf("function");
 	});
 
 	it("skips duplicate builder applications", () => {

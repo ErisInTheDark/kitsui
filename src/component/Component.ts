@@ -1,6 +1,6 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
 import { cleanupAndRethrow, runCleanupSteps } from "../utility/cleanup";
-import { cancelNextTickCheck, scheduleNextTickCheck } from "../utility/nextTickCheck";
+import { cancelNextTickCheck, scheduleNextTickSettle } from "../utility/nextTickCheck";
 import { OrphanError, scheduleOrphanCheck } from "../utility/orphanCheck";
 import { rejectDisposed } from "../utility/rejectDisposed";
 import { reportUncaught } from "../utility/reportUncaught";
@@ -82,11 +82,17 @@ export type ComponentFromSource<SOURCE extends ComponentSource> =
 				: never;
 
 /**
- * A component builder function that can either create a standalone component or compose an existing one.
- * When called through {@link ComponentExtensions.and}, the current component is provided as `this`.
- * Standalone builder calls should mark their result with `Component(source, builder)`.
+ * A component builder function. When called through {@link ComponentExtensions.and}, the current component is provided as `this`.
+ *
+ * With the default `HOST`, a builder can also create a standalone component, and should mark its result with
+ * `Component(this ?? source, builder)`. A builder that declares a specific host, such as `this: StatRow`, composes
+ * only onto that host through `and`, which marks it.
  */
-export type ComponentBuilderFunction<PARAMS extends unknown[] = unknown[], RESULT extends Component = Component> = (this: Component | void, ...params: PARAMS) => RESULT;
+export type ComponentBuilderFunction<
+	PARAMS extends readonly unknown[] = unknown[],
+	RESULT extends Component = Component,
+	HOST extends Component | void = Component | void,
+> = (this: HOST, ...params: PARAMS) => RESULT;
 
 /**
  * Builds members to assign onto one component instance through {@link Component.extend}.
@@ -1540,7 +1546,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		}
 
 		this.clearOrphanCheck();
-		scheduleNextTickCheck(this as ComponentClass<HTMLElement>, removeComponentIfUnmanaged);
+		scheduleNextTickSettle(this as ComponentClass<HTMLElement>, removeComponentIfUnmanaged);
 	}
 
 	private isManaged (visitedComponents?: Set<ComponentClass<HTMLElement>>): boolean {

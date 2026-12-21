@@ -7,12 +7,27 @@ export type NextTickCheck<TARGET extends object> = (target: TARGET) => void;
 type AnyCheck = NextTickCheck<object>;
 
 interface Batch {
+	readonly settles: Map<object, AnyCheck>;
 	readonly checks: Map<object, AnyCheck>;
 	timer: ScheduledTimeoutHandle | null;
 }
 
 let pending: Batch | null = null;
-let running: Map<object, AnyCheck> | null = null;
+let running: Batch | null = null;
+/** The running batch is in its settle phase, which settles booked now join. */
+let settling = false;
+
+function run (checks: Map<object, AnyCheck>): void {
+	for (const [target, check] of checks) {
+		checks.delete(target);
+		try {
+			check(target);
+		} catch (error) {
+			// One failed check must neither stop the others nor go unreported.
+			reportUncaught(error);
+		}
+	}
+}
 
 function flush (batch: Batch): void {
 	if (pending !== batch) {
@@ -21,30 +36,39 @@ function flush (batch: Batch): void {
 
 	pending = null;
 	batch.timer = null;
-	const checks = batch.checks;
-	running = checks;
+	running = batch;
 
 	try {
-		for (const [target, check] of checks) {
-			checks.delete(target);
-			try {
-				check(target);
-			} catch (error) {
-				// One failed check must neither stop the others nor go unreported.
-				reportUncaught(error);
-			}
-		}
+		settling = true;
+		run(batch.settles);
+		settling = false;
+		run(batch.checks);
 	} finally {
+		settling = false;
 		running = null;
 	}
 }
 
 function startBatch (): Batch {
-	const batch: Batch = { checks: new Map(), timer: null };
+	const batch: Batch = { checks: new Map(), settles: new Map(), timer: null };
 	void new Promise<void>((resolve) => {
 		batch.timer = scheduleTimeout(resolve, 0);
 	}).then(() => flush(batch));
 	return batch;
+}
+
+function schedule (target: object, check: AnyCheck, settles: boolean): void {
+	if (isNextTickCheckScheduled(target)) {
+		return;
+	}
+
+	if (settles && settling) {
+		running!.settles.set(target, check);
+		return;
+	}
+
+	pending ??= startBatch();
+	(settles ? pending.settles : pending.checks).set(target, check);
 }
 
 /**
@@ -52,20 +76,24 @@ function startBatch (): Batch {
  * Scheduling a target that already has a pending check keeps the existing check.
  */
 export function scheduleNextTickCheck<TARGET extends object> (target: TARGET, check: NextTickCheck<TARGET>): void {
-	if (isNextTickCheckScheduled(target)) {
-		return;
-	}
+	schedule(target, check as AnyCheck, false);
+}
 
-	pending ??= startBatch();
-	pending.checks.set(target, check as AnyCheck);
+/**
+ * Like {@link scheduleNextTickCheck}, but runs before every check of its batch: a settle decides a target's fate, like removing it,
+ * which the checks of what it owns must see. Settles a settle books run in the same phase, so a cleanup cascade ends before any check.
+ */
+export function scheduleNextTickSettle<TARGET extends object> (target: TARGET, settle: NextTickCheck<TARGET>): void {
+	schedule(target, settle as AnyCheck, true);
 }
 
 /** Cancels the target's pending check; nothing runs unless it is scheduled again. */
 export function cancelNextTickCheck (target: object): void {
-	running?.delete(target);
+	running?.settles.delete(target);
+	running?.checks.delete(target);
 
 	const batch = pending;
-	if (batch === null || !batch.checks.delete(target) || batch.checks.size > 0) {
+	if (batch === null || !(batch.settles.delete(target) || batch.checks.delete(target)) || batch.settles.size + batch.checks.size > 0) {
 		return;
 	}
 
@@ -85,9 +113,13 @@ export function flushNextTickChecks (): void {
 }
 
 export function hasPendingNextTickChecks (): boolean {
-	return pending !== null && pending.checks.size > 0;
+	return pending !== null && pending.settles.size + pending.checks.size > 0;
 }
 
 export function isNextTickCheckScheduled (target: object): boolean {
-	return pending?.checks.has(target) === true || running?.has(target) === true;
+	return has(pending, target) || has(running, target);
+}
+
+function has (batch: Batch | null, target: object): boolean {
+	return batch !== null && (batch.settles.has(target) || batch.checks.has(target));
 }

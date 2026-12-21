@@ -55,6 +55,19 @@ type ParentPlan = {
 	retained: Set<Node>;
 };
 
+/** Hears every physical parent change kitsui makes. Runs no user code during `moved`; `settled` runs before placement callbacks. */
+export interface DOMTreeObserver {
+	moved (node: Node, oldParent: Node | null): void;
+	settled (): void;
+}
+
+let observer: DOMTreeObserver | null = null;
+
+/** @internal Installs the single tree observer; kitsui's lineage tracking owns it. */
+export function observeDOMTree (next: DOMTreeObserver): void {
+	observer = next;
+}
+
 export const recursiveTreeErrorMessage = "Cannot move a node into itself or one of its descendants.";
 /** Far deeper than any real document; ancestor walks stop here rather than trusting the tree to be acyclic. */
 const maximumTreeDepth = 100_000;
@@ -158,13 +171,14 @@ function physicalMove (parent: DOMParent, node: Node, beforeNode: Node | null): 
 		return false;
 	}
 
+	const oldParent = node.parentNode;
 	try {
 		if (typeof parent.moveBefore === "function" && parent.isConnected && node.isConnected) {
 			parent.moveBefore(node, beforeNode);
-			return true;
+		} else {
+			parent.insertBefore(node, beforeNode);
 		}
-
-		parent.insertBefore(node, beforeNode);
+		observer?.moved(node, oldParent);
 		return true;
 	} catch (error) {
 		if (error instanceof DOMException && error.name === "HierarchyRequestError") {
@@ -700,6 +714,7 @@ function placePhysically (nodes: readonly Node[], placement: DOMPlacement, onPla
 		}
 	}
 
+	observer?.settled();
 	for (const placementNode of placedNodes) {
 		if (physicalParentOf(placementNode.node) !== parent) {
 			continue;
@@ -714,11 +729,14 @@ function placePhysically (nodes: readonly Node[], placement: DOMPlacement, onPla
 }
 
 function removeImmediately (node: Node): void {
-	if (!node.parentNode) {
+	const oldParent = node.parentNode;
+	if (!oldParent) {
 		return;
 	}
 
-	node.parentNode.removeChild(node);
+	oldParent.removeChild(node);
+	observer?.moved(node, oldParent);
+	observer?.settled();
 }
 
 function commitOperations (operations: readonly DOMTreeOperation[], tree = createVirtualTree(operations)): void {
@@ -767,10 +785,13 @@ function commitOperations (operations: readonly DOMTreeOperation[], tree = creat
 
 		for (const node of plan.current) {
 			if (tree.operationByNode.has(node) && tree.parentOf(node) === null && node.parentNode === plan.parent) {
-				node.parentNode?.removeChild(node);
+				plan.parent.removeChild(node);
+				observer?.moved(node, plan.parent);
 			}
 		}
 	}
+
+	observer?.settled();
 
 	const effectivePlacements = [...tree.operationByNode.values()]
 		.filter((placement): placement is EffectivePlacement & { onPlaced: (node: Node) => void } => placement.onPlaced !== null)
@@ -959,6 +980,9 @@ export const DOMTree = {
 	},
 	physical: {
 		parentOf: physicalParentOf,
+		composedParentOf (node: Node): DOMParent | null {
+			return resolveComposedParent(node);
+		},
 		childrenOf (parent: DOMParent): Node[] {
 			return Array.from(parent.childNodes);
 		},

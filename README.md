@@ -110,6 +110,48 @@ if (composed.is(Button)) {
 }
 ```
 
+A builder that only makes sense on one kind of component declares it as `this` instead of `this: Component | void`. It composes only onto that host, through `and`, which marks it, so it skips the `Component(...)` call:
+
+```ts
+interface TemperatureBarExtensions {
+	readonly heat: number
+}
+
+interface TemperatureBar extends StatRow, TemperatureBarExtensions { }
+
+function TemperatureBar (this: StatRow, heat: number): TemperatureBar {
+	return this.and(StatBar)
+		.extend<TemperatureBarExtensions>(() => ({ heat }))
+}
+
+const bar = StatRow().and(TemperatureBar, 3) // StatRow & TemperatureBar
+Component("div").and(TemperatureBar, 3) // type error: not a StatRow
+```
+
+`Tag(name?)` makes a builder that only marks, and `Holder<T>(name?)` one that marks and holds a typed State, read back with `holder.of(component)`.
+
+### Lineage
+
+Builder marks double as live lineage queries. `descendants(owner, builder)` is a State of every component below that the builder marked, in tree order. `ancestor(owner, builder)` is the nearest one above, or `null`, and `ancestors(owner, builder)` all of them, nearest first. The caller's `owner` owns each State. They follow marks, appends, removals, moves of any subtree and disposal, as long as kitsui makes the moves. Detached trees count, and updates land once the DOM operation finishes, before its `Mount` callbacks. A mark on its own publishes on the next microtask.
+
+```ts
+const NestedTooltipText = Tag("NestedTooltipText")
+const LevelBand = Holder<DisplayLevel>("LevelBand")
+
+// anywhere below the tooltip, built by anyone
+span.and(NestedTooltipText)
+part.and(LevelBand, $shownAt)
+
+// the tooltip derives what it needs
+const $needsDialog = tooltip.descendants(owner, NestedTooltipText)
+	.map(owner, spans => spans.length > 0)
+const $levels = tooltip.descendants(owner, LevelBand, { until: Tooltip })
+	.forward(owner, parts => parts.map(part => LevelBand.of(part)))
+const $tooltip = span.ancestor(owner, Tooltip)
+```
+
+`until` leaves out components inside a nested one that another builder marked, such as a tooltip inside a tooltip. A list `forward` follows both the list and each picked State, so `$levels` also changes when one part's `$shownAt` does; a `map` reading `.value` would miss that. Any builder works in place of `Holder`, including one that puts several States on its component.
+
 ### Component-Specific Events
 
 Base component events are only for events available on every component, such as `Mount` and `Dispose`. Feature-specific components should expose custom events through `Component.WithEvents<Events>` instead of augmenting the shared component event map.
@@ -494,7 +536,7 @@ Use kitsui placement APIs inside the callback. If you need to inspect the physic
 - Placement extensions: `appendTo`, `prependTo`, `insertTo`, conditional variants, and `place`.
 - Manipulators: [`ClassManipulator`](./ClassManipulator.html), [`StyleManipulator`](./StyleManipulator.html), [`AttributeManipulator`](./AttributeManipulator.html), [`TextManipulator`](./TextManipulator.html), [`EventManipulator`](./EventManipulator.html), [`AriaManipulator`](./AriaManipulator.html).
 - [`Emitter`](./Emitter.html): non-DOM events with priorities, class-level subscriptions, and `emit`, `first`, `reduce`, `collect`, `async`, `parallel`, `next`, `until`.
-- [`Fields`](./Fields.html): reactive models, classes whose fields are plain slots with cached derived values and a `$x` State per field on demand, extensible through `compose`.
+- [`Fields`](./Fields.html): reactive models, classes whose fields are plain slots with cached derived values and a `$x` State per field on demand, extensible through `compose` and `forward`, with class-wide write listeners through `written`, such as `Item.written.durability(owner, (item, durability, previous) => ...)`, which also hear a forwarded field's picked state change.
 - [`State`](./State.html): `set`, `update`, equality options, subscriptions, `map`, `debounce`, `throttle`, `mapAsync`, `truthy`, `falsy`, `or`, `Group`, `extend`.
 - [`Style`](./Style.html): fragments, classes, ordered classes with `after`, variables, nested selectors, media queries, pseudo selectors, animation helpers, and sticky helpers.
 - ARIA: typed helpers for roles, labels, references, booleans, `current`, and `live`.
