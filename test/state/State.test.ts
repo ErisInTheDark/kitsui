@@ -1496,7 +1496,7 @@ describe("State", () => {
 	it("keeps equals true when comparing a state to itself", async () => {
 		const owner = mountedOwner();
 		const source = State(owner, "idle");
-		const equals = source.equals(source);
+		const equals = source.equals(owner, source);
 
 		try {
 			expect(equals.value).toBe(true);
@@ -1514,7 +1514,7 @@ describe("State", () => {
 	it("keeps notEquals false when comparing a state to itself", async () => {
 		const owner = mountedOwner();
 		const source = State(owner, "idle");
-		const notEquals = source.notEquals(source);
+		const notEquals = source.notEquals(owner, source);
 
 		try {
 			expect(notEquals.value).toBe(false);
@@ -1529,13 +1529,13 @@ describe("State", () => {
 		}
 	});
 
-	/** Verifies equals can compare against another state, react to both inputs, and keep source ownership. */
+	/** Verifies equals can compare against another state, react to both inputs, and keep its explicit owner. */
 	it("compares against a reactive state comparator", async () => {
 		const sourceOwner = mountedOwner();
 		const comparatorOwner = mountedOwner();
 		const source = State(sourceOwner, "idle");
 		const comparator = State(comparatorOwner, "idle");
-		const equals = source.equals(comparator);
+		const equals = source.equals(sourceOwner, comparator);
 
 		try {
 			expect(equals.value, "state comparators should compare their current values").toBe(true);
@@ -1549,7 +1549,7 @@ describe("State", () => {
 			await flushEffects();
 
 			expect(equals.value, "the derived boolean state should react to comparator changes").toBe(true);
-			expect(equals.owner.get(), "the derived equality state should stay owned by the source state").toBe(source);
+			expect(equals.owner.get(), "the derived equality state should stay owned by its explicit owner").toBe(sourceOwner);
 
 			comparatorOwner.remove();
 			expect(equals.disposed, "disposing the comparator owner should not dispose the derived equality state").toBe(false);
@@ -1568,13 +1568,13 @@ describe("State", () => {
 		}
 	});
 
-	/** Verifies notEquals can compare against another state, react to both inputs, and keep source ownership. */
+	/** Verifies notEquals can compare against another state, react to both inputs, and keep its explicit owner. */
 	it("compares against a reactive state comparator with notEquals", async () => {
 		const sourceOwner = mountedOwner();
 		const comparatorOwner = mountedOwner();
 		const source = State(sourceOwner, "idle");
 		const comparator = State(comparatorOwner, "idle");
-		const notEquals = source.notEquals(comparator);
+		const notEquals = source.notEquals(sourceOwner, comparator);
 
 		try {
 			expect(notEquals.value, "state comparators should compare their current values").toBe(false);
@@ -1588,7 +1588,7 @@ describe("State", () => {
 			await flushEffects();
 
 			expect(notEquals.value, "the derived boolean state should react to comparator changes").toBe(false);
-			expect(notEquals.owner.get(), "the derived inequality state should stay owned by the source state").toBe(source);
+			expect(notEquals.owner.get(), "the derived inequality state should stay owned by its explicit owner").toBe(sourceOwner);
 
 			comparatorOwner.remove();
 			expect(notEquals.disposed, "disposing the comparator owner should not dispose the derived inequality state").toBe(false);
@@ -1608,9 +1608,10 @@ describe("State", () => {
 	});
 
 	it("creates nullish fallback states with else", () => {
-		const source = State<string | null>(mountedOwner(), null);
+		const owner = mountedOwner();
+		const source = State<string | null>(owner, null);
 		let fallbackCalls = 0;
-		const resolved = source.else(() => {
+		const resolved = source.else(owner, () => {
 			fallbackCalls += 1;
 			return "fallback";
 		});
@@ -1633,7 +1634,7 @@ describe("State", () => {
 		const getValue = vi.fn(() => " fallback ");
 		const fix = vi.fn((value: string) => value.trim());
 		const equals = vi.fn((currentValue: string, nextValue: string) => currentValue === nextValue);
-		const resolved = source.else(getValue, { fix, equals });
+		const resolved = source.else(owner, getValue, { fix, equals });
 		const immediateListener = vi.fn();
 		const queuedListener = vi.fn();
 
@@ -1687,7 +1688,7 @@ describe("State", () => {
 	it("disposes else-derived states when the source is disposed", () => {
 		const owner = mountedOwner();
 		const source = State<string | null>(owner, null);
-		const resolved = source.else(() => "fallback");
+		const resolved = source.else(owner, () => "fallback");
 
 		expect(resolved.value, "the derived else-state should start with the fallback value").toBe("fallback");
 
@@ -2780,10 +2781,104 @@ describe("derived states link only while watched", () => {
 		const owner = Owner();
 		const left = State(owner, 1);
 		const right = State(owner, 2);
-		const same = left.equals(right);
+		const same = left.equals(owner, right);
 		expect(linksOf(right)).toBeNull();
 		right.set(1);
 		expect(same.value).toBe(true);
+	});
+});
+
+describe("comparison and fallback ownership", () => {
+	it("shares one source-owned comparison per primitive value", () => {
+		const owner = Owner();
+		const status = State<string | number | null>(owner, "none");
+
+		const none = status.equals("none");
+		expect(status.equals("none")).toBe(none);
+		expect(status.equals("heavy")).not.toBe(none);
+		expect(status.equals(1)).not.toBe(status.equals("1"));
+		expect(status.equals(null)).toBe(status.equals(null));
+		expect(status.notEquals("none")).not.toBe(none);
+		expect(status.notEquals("none")).toBe(status.notEquals("none"));
+		expect(State(owner, "none").equals("none")).not.toBe(none);
+		expect(none.owner.get()).toBe(status);
+
+		status.set("heavy");
+		expect([none.value, status.notEquals("none").value]).toEqual([false, true]);
+
+		owner.dispose();
+		expect(none.disposed).toBe(true);
+	});
+
+	it("owns explicit-owner comparisons by that owner, for primitives too", () => {
+		const sourceOwner = Owner();
+		const reader = Owner();
+		const status = State(sourceOwner, "none");
+		const owned = status.equals(reader, "none");
+		const ownedNot = status.notEquals(reader, "none");
+
+		expect(owned).not.toBe(status.equals("none"));
+		expect(owned.owner.get()).toBe(reader);
+		reader.dispose();
+		expect([owned.disposed, ownedNot.disposed, status.disposed]).toEqual([true, true, false]);
+		sourceOwner.dispose();
+	});
+
+	it("gives object and State comparisons to their first subscriber's owner", () => {
+		const sourceOwner = Owner();
+		const subscriber = Owner();
+		const item = { id: 1 };
+		const selected = State<{ id: number } | null>(sourceOwner, item);
+		const other = State<{ id: number } | null>(sourceOwner, null);
+		const byObject = selected.equals(item);
+		const byState = selected.notEquals(other);
+
+		expect(selected.equals(item)).not.toBe(byObject);
+		byObject.subscribe(subscriber, () => undefined);
+		byState.subscribe(subscriber, () => undefined);
+		expect([byObject.owner.get(), byState.owner.get()]).toEqual([subscriber, subscriber]);
+		expect([byObject.value, byState.value]).toEqual([true, true]);
+
+		subscriber.dispose();
+		expect([byObject.disposed, byState.disposed, selected.disposed]).toEqual([true, true, false]);
+		sourceOwner.dispose();
+	});
+
+	it("reports an object comparison nobody adopts", () => {
+		const capture = captureOrphanCheck();
+		try {
+			const owner = Owner();
+			State(owner, { id: 1 }).equals({ id: 2 });
+			expect(capture.orphanError()).toBeInstanceOf(OrphanError);
+			owner.dispose();
+		} finally {
+			capture.restore();
+		}
+	});
+
+	it("rejects a non-Owner first argument in the owner form", () => {
+		const owner = Owner();
+		const status = State(owner, "none");
+		expect(() => (status.equals as (...args: unknown[]) => unknown)("not an owner", "none")).toThrow(TypeError);
+		owner.dispose();
+	});
+
+	it("owns else by an explicit owner, or by its first subscriber", () => {
+		const sourceOwner = Owner();
+		const reader = Owner();
+		const name = State<string | null>(sourceOwner, null);
+		const owned = name.else(reader, () => "anonymous");
+		const ownerless = name.else(() => "nobody");
+		ownerless.subscribe(reader, () => undefined);
+
+		expect([owned.value, ownerless.value]).toEqual(["anonymous", "nobody"]);
+		expect([owned.owner.get(), ownerless.owner.get()]).toEqual([reader, reader]);
+		name.set("lily");
+		expect([owned.value, ownerless.value]).toEqual(["lily", "lily"]);
+
+		reader.dispose();
+		expect([owned.disposed, ownerless.disposed, name.disposed]).toEqual([true, true, false]);
+		sourceOwner.dispose();
 	});
 });
 

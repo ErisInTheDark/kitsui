@@ -7,19 +7,29 @@ declare module "../State" {
 	interface StateExtensions<T> {
 		/**
 		 * Returns a boolean state that is true while this state and every other state are truthy.
-		 * It is owned by this state, and like `map`, its immediate listeners hear each flip at once.
+		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `map`.
+		 * Like `map`, its immediate listeners hear each flip at once.
 		 * @param others The other states to combine with this one.
-		 * @returns A state that is true while every input is truthy.
 		 */
 		and (...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
+		/**
+		 * @param owner The owner that manages the combined state's lifecycle. Must not be a State.
+		 * @param others The other states to combine with this one.
+		 */
+		and (owner: Owner, ...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
 
 		/**
 		 * Returns a boolean state that is true while this state or any other state is truthy.
-		 * It is owned by this state, and like `map`, its immediate listeners hear each flip at once.
+		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `map`.
+		 * Like `map`, its immediate listeners hear each flip at once.
 		 * @param others The other states to combine with this one.
-		 * @returns A state that is true while any input is truthy.
 		 */
 		or (...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
+		/**
+		 * @param owner The owner that manages the combined state's lifecycle. Must not be a State.
+		 * @param others The other states to combine with this one.
+		 */
+		or (owner: Owner, ...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
 	}
 
 	interface StateStaticExtensions {
@@ -87,11 +97,16 @@ function createLogicState (owner: Owner | null, inputs: readonly State.Readonly<
 	return new LogicState(owner, inputs as readonly State<unknown>[], combine) as unknown as State.Readonly<boolean>;
 }
 
+/** Splits a leading owner that is not a State from the states after it. */
+function splitOwner (args: readonly (Owner | State.Readonly<unknown>)[]): [owner: Owner | null, states: State.Readonly<unknown>[]] {
+	const first = args[0];
+	const owner = isOwner(first) && !(first instanceof State) ? first : null;
+	return [owner, (owner === null ? args : args.slice(1)) as State.Readonly<unknown>[]];
+}
+
 function logicConstructor (combine: Combine): LogicConstructor {
 	return function combineStates (...args: (Owner | State.Readonly<unknown>)[]): State.Readonly<boolean> {
-		const first = args[0];
-		const owner = isOwner(first) && !(first instanceof State) ? first : null;
-		const states = (owner === null ? args : args.slice(1)) as State.Readonly<unknown>[];
+		const [owner, states] = splitOwner(args);
 		return createLogicState(owner, states, combine);
 	} as LogicConstructor;
 }
@@ -110,12 +125,14 @@ export default function logicExtension (): void {
 
 	const prototype = State.extend<unknown>().prototype;
 
-	prototype.and = function and (...others: State.Readonly<unknown>[]): State.Readonly<boolean> {
-		return createLogicState(this, [this, ...others], "every");
+	prototype.and = function and (...args: (Owner | State.Readonly<unknown>)[]): State.Readonly<boolean> {
+		const [owner, others] = splitOwner(args);
+		return createLogicState(owner, [this, ...others], "every");
 	};
 
-	prototype.or = function or (...others: State.Readonly<unknown>[]): State.Readonly<boolean> {
-		return createLogicState(this, [this, ...others], "some");
+	prototype.or = function or (...args: (Owner | State.Readonly<unknown>)[]): State.Readonly<boolean> {
+		const [owner, others] = splitOwner(args);
+		return createLogicState(owner, [this, ...others], "some");
 	};
 
 	const StateWithLogic = State as typeof State & StateStaticExtensions;

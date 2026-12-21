@@ -98,34 +98,82 @@ declare module "../State" {
 		readonly falsy: RecomputableState<boolean>;
 
 		/**
-		 * Returns a state that falls back to a computed value when this state is null.
-		 * Otherwise, returns the original value.
+		 * Returns a new ownerless state that falls back to a computed value when this state is null, and is otherwise its value.
+		 * Like an ownerless `map`, it must gain an owner before the next tick.
 		 * @param getValue Function invoked to compute the fallback value when needed.
 		 * @param options Optional state configuration for the derived state.
-		 * @returns A new state with the original or fallback value.
 		 */
 		else<TFallback> (getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
 
 		/**
-		 * Returns a boolean state that is true when this state equals the provided value or state.
-		 * Uses strict equality (===) for comparison.
-		 * @param compareValue The value or state to compare against the current state value.
-		 * @returns A new state that is true when the values are strictly equal, false otherwise.
+		 * Returns a new state that falls back to a computed value when this state is null, and is otherwise its value.
+		 * @param owner The owner responsible for the state's lifecycle.
+		 * @param getValue Function invoked to compute the fallback value when needed.
+		 * @param options Optional state configuration for the derived state.
+		 */
+		else<TFallback> (owner: Owner, getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
+
+		/**
+		 * Returns a boolean state that is true while this state's value is strictly equal (===) to `compareValue`.
+		 * A primitive `compareValue` returns one state per this state and value, owned by this state, like `truthy`.
+		 * An object or state `compareValue` returns a new ownerless state that must gain an owner before the next tick, like an ownerless `map`.
+		 * @param compareValue The value or state to compare against.
 		 */
 		equals (compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
 
 		/**
-		 * Returns a boolean state that is true when this state does not equal the provided value or state.
-		 * Uses strict inequality (!==) for comparison.
-		 * @param compareValue The value or state to compare against the current state value.
-		 * @returns A new state that is true when the values are not strictly equal, false otherwise.
+		 * Returns a new boolean state, owned by `owner`, that is true while this state's value is strictly equal (===) to `compareValue`.
+		 * @param owner The owner responsible for the state's lifecycle.
+		 * @param compareValue The value or state to compare against.
+		 */
+		equals (owner: Owner, compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
+
+		/**
+		 * Returns a boolean state that is true while this state's value is not strictly equal (!==) to `compareValue`.
+		 * Owned like {@link StateExtensions.equals}: shared per primitive value, otherwise ownerless.
+		 * @param compareValue The value or state to compare against.
 		 */
 		notEquals (compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
+
+		/**
+		 * Returns a new boolean state, owned by `owner`, that is true while this state's value is not strictly equal (!==) to `compareValue`.
+		 * @param owner The owner responsible for the state's lifecycle.
+		 * @param compareValue The value or state to compare against.
+		 */
+		notEquals (owner: Owner, compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
 	}
 }
 
+type Primitive = string | number | bigint | boolean | symbol | null | undefined;
+type Shared = MutableRecomputableState<boolean>;
+
+/** Shared states per source, keyed by the source so they go with it, then by a primitive. */
+type SharedStates = WeakMap<State<unknown>, Map<Primitive, Shared>>;
+
 const truthyStates = new WeakMap<State<unknown>, MutableRecomputableState<boolean>>();
 const falsyStates = new WeakMap<State<unknown>, MutableRecomputableState<boolean>>();
+const equalsStates: SharedStates = new WeakMap();
+const notEqualsStates: SharedStates = new WeakMap();
+
+function isPrimitive (value: unknown): value is Primitive {
+	return value === null || (typeof value !== "object" && typeof value !== "function");
+}
+
+/** One state per source and key, owned by the source, so only the source's disposal ends it. */
+function shared (states: SharedStates, source: State<unknown>, key: Primitive, create: () => Shared): Shared {
+	let byKey = states.get(source);
+	if (byKey === undefined) {
+		byKey = new Map();
+		states.set(source, byKey);
+	}
+
+	let state = byKey.get(key);
+	if (state === undefined) {
+		state = create();
+		byKey.set(key, state);
+	}
+	return state;
+}
 
 const createOwnedState = State as unknown as <T>(owner: Owner, initialValue: T, options?: StateOptions<T>) => State<T>;
 
@@ -304,13 +352,39 @@ function createAsyncMappingState<T, U, E> (
 
 function createComparisonState<T> (
 	source: State<T>,
+	owner: Owner | null,
 	compareValue: ComparableValue<T>,
 	compare: (value: T, otherValue: T) => boolean,
 ): MutableRecomputableState<boolean> {
 	const comparator = compareValue instanceof State ? compareValue : null;
 	const extra = comparator === null || comparator === source ? [] : [comparator as State<unknown>];
-	return createMappedState(source, source, (value) => compare(value, (comparator?.value ?? compareValue) as T), undefined, extra);
+	return createMappedState(source, owner, (value) => compare(value, (comparator?.value ?? compareValue) as T), undefined, extra);
 }
+
+/** `(compareValue)` or `(owner, compareValue)`: shared per primitive, owned, or ownerless. */
+function comparison (
+	name: string,
+	source: State<unknown>,
+	args: readonly unknown[],
+	states: SharedStates,
+	compare: (value: unknown, otherValue: unknown) => boolean,
+): RecomputableState<boolean> {
+	if (args.length >= 2) {
+		if (!isOwner(args[0])) {
+			throw new TypeError(`${name}: owner must be an Owner.`);
+		}
+		return createComparisonState(source, args[0], args[1] as ComparableValue<unknown>, compare);
+	}
+
+	const compareValue = args[0];
+	if (isPrimitive(compareValue)) {
+		return shared(states, source, compareValue, () => createComparisonState(source, source, compareValue, compare));
+	}
+	return createComparisonState(source, null, compareValue as ComparableValue<unknown>, compare);
+}
+
+const strictEquals = (value: unknown, otherValue: unknown): boolean => value === otherValue;
+const strictNotEquals = (value: unknown, otherValue: unknown): boolean => value !== otherValue;
 
 /**
  * Extends the State class with synchronous and asynchronous mapping and transformation methods.
@@ -379,23 +453,29 @@ export default function mappingExtension (): void {
 	});
 
 	prototype.else = function orElse<TFallback> (
-		getValue: () => TFallback,
-		options?: StateOptions<unknown | TFallback>,
+		this: State<unknown>,
+		ownerOrGetValue: Owner | (() => TFallback),
+		maybeGetValueOrOptions?: (() => TFallback) | StateOptions<unknown | TFallback>,
+		maybeOptions?: StateOptions<unknown | TFallback>,
 	): RecomputableState<unknown | TFallback> {
-		return createMappedState<unknown, unknown | TFallback>(this, this, (value) => {
+		const owned = isOwner(ownerOrGetValue);
+		const owner = owned ? ownerOrGetValue : null;
+		const getValue = (owned ? maybeGetValueOrOptions : ownerOrGetValue) as () => TFallback;
+		const options = (owned ? maybeOptions : maybeGetValueOrOptions) as StateOptions<unknown | TFallback> | undefined;
+		return createMappedState<unknown, unknown | TFallback>(this, owner, (value) => {
 			if (value === null) {
 				return getValue();
 			}
 
 			return value;
 		}, options);
+	} as never;
+
+	prototype.equals = function equals (...args: unknown[]): RecomputableState<boolean> {
+		return comparison("equals", this, args, equalsStates, strictEquals);
 	};
 
-	prototype.equals = function equals (compareValue: unknown): RecomputableState<boolean> {
-		return createComparisonState(this, compareValue as ComparableValue<unknown>, (value, otherValue) => value === otherValue);
-	};
-
-	prototype.notEquals = function notEquals (compareValue: unknown): RecomputableState<boolean> {
-		return createComparisonState(this, compareValue as ComparableValue<unknown>, (value, otherValue) => value !== otherValue);
+	prototype.notEquals = function notEquals (...args: unknown[]): RecomputableState<boolean> {
+		return comparison("notEquals", this, args, notEqualsStates, strictNotEquals);
 	};
 }

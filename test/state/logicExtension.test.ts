@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import logicExtension from "../../src/state/extensions/logicExtension";
 import { Owner, State } from "../../src/state/State";
+import { OrphanError } from "../../src/utility/orphanCheck";
+import { captureOrphanCheck } from "../utility/captureOrphanCheck";
 
 logicExtension();
 
@@ -27,7 +29,7 @@ describe("State logic combinators", () => {
 		const enabled = State<Mixed>(lifetime, "yes");
 		const ready = State<Mixed>(lifetime, {});
 		const every = State.every(lifetime, visible, enabled, ready);
-		const and = visible.and(enabled, ready);
+		const and = visible.and(lifetime, enabled, ready);
 
 		expect([every.value, and.value]).toEqual([true, true]);
 		enabled.set("");
@@ -44,7 +46,7 @@ describe("State logic combinators", () => {
 		const hovered = State(lifetime, false);
 		const focused = State(lifetime, 0);
 		const some = State.some(lifetime, hovered, focused);
-		const or = hovered.or(focused);
+		const or = hovered.or(lifetime, focused);
 
 		expect([some.value, or.value]).toEqual([false, false]);
 		focused.set(1);
@@ -81,7 +83,7 @@ describe("State logic combinators", () => {
 		const lifetime = owner();
 		const a = State(lifetime, true);
 		const b = State(lifetime, true);
-		const both = a.and(b);
+		const both = a.and(lifetime, b);
 
 		b.set(false);
 		expect(both.value).toBe(false);
@@ -89,18 +91,41 @@ describe("State logic combinators", () => {
 		expect(both.value).toBe(true);
 	});
 
-	it("disposes instance combinators with the state they were called on", () => {
+	it("disposes instance combinators with their explicit owner, not with their inputs", () => {
+		const inputs = owner();
 		const lifetime = owner();
-		const a = State(lifetime, true);
-		const b = State(lifetime, false);
-		const and = a.and(b);
-		const or = b.or(a);
+		const a = State(inputs, true);
+		const b = State(inputs, false);
+		const and = a.and(lifetime, b);
+		const or = b.or(lifetime, a);
 
-		a.dispose();
-		expect(and.disposed).toBe(true);
-		expect(or.disposed).toBe(false);
-		b.dispose();
-		expect(or.disposed).toBe(true);
+		expect(and.owner.get()).toBe(lifetime);
+		lifetime.dispose();
+		expect([and.disposed, or.disposed, a.disposed, b.disposed]).toEqual([true, true, false, false]);
+	});
+
+	it("gives ownerless instance combinators to their first subscriber's owner", () => {
+		const inputs = owner();
+		const subscriber = owner();
+		const a = State(inputs, true);
+		const b = State(inputs, false);
+		const or = a.or(b);
+		or.subscribeImmediate(subscriber, () => {});
+
+		expect(or.owner.get()).toBe(subscriber);
+		subscriber.dispose();
+		expect([or.disposed, a.disposed]).toEqual([true, false]);
+	});
+
+	it("reports an ownerless instance combinator nobody adopts", () => {
+		const capture = captureOrphanCheck();
+		try {
+			const lifetime = owner();
+			State(lifetime, true).and(State(lifetime, false));
+			expect(capture.orphanError()).toBeInstanceOf(OrphanError);
+		} finally {
+			capture.restore();
+		}
 	});
 
 	it("disposes static combinators with their explicit owner", () => {
@@ -143,8 +168,8 @@ describe("State logic combinators", () => {
 
 		expect(State.every(lifetime).value).toBe(true);
 		expect(State.some(lifetime).value).toBe(false);
-		expect(alone.and().value).toBe(false);
+		expect(alone.and(lifetime).value).toBe(false);
 		alone.set(1);
-		expect(alone.or().value).toBe(true);
+		expect(alone.or(lifetime).value).toBe(true);
 	});
 });

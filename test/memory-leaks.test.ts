@@ -486,7 +486,7 @@ async function leakProbe (
 				void fallbackToken;
 				return "fallback";
 			});
-			let elseState = track("else derived", source.else(fallback));
+			let elseState = track("else derived", source.else(owner, fallback));
 
 			source.set("value");
 			await settle();
