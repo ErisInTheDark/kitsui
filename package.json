@@ -1,6 +1,6 @@
 {
   "name": "@inthedark/kitsui",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "UI framework template built around mutable Component wrappers and explicit State transitions.",
   "license": "MIT",
   "repository": {
