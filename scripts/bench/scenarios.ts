@@ -302,6 +302,35 @@ export const scenarios: Scenario[] = [
 			};
 		},
 	},
+	{
+		name: "ancestor lineage",
+		description: `${CHURN_DIALOGS} root-tagged trees of ${TOOLTIP_ROWS} rows, each row watching its nearest root from before it is appended, built then removed`,
+		create ({ Component, Tag }) {
+			const Root = Tag("BenchLineageRoot");
+			let tooltips: KitsuiModule.Component[] = [];
+
+			return {
+				build () {
+					for (let index = 0; index < CHURN_DIALOGS; index++) {
+						const tooltip = Component("div").and(Root).appendTo(document.body);
+						for (let row = 0; row < TOOLTIP_ROWS; row++) {
+							const line = Component("div");
+							line.ancestor(line, Root);
+							const label = Component("span").appendTo(line);
+							label.ancestor(label, Root);
+							line.appendTo(Component("div").appendTo(tooltip));
+						}
+						tooltips.push(tooltip);
+					}
+				},
+				steps: {},
+				dispose () {
+					for (const tooltip of tooltips) tooltip.remove();
+					tooltips = [];
+				},
+			};
+		},
+	},
 	composeRegistration(false),
 	composeRegistration(true),
 	{

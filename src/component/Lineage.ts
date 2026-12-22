@@ -3,6 +3,7 @@ import { reportUncaught } from "../utility/reportUncaught";
 import type { Component } from "./Component";
 import { hasComponentBuilder, observeComponentMarks } from "./ComponentComposition";
 import { DOMTree, observeDOMTree } from "./DOMTree";
+import { existingRecord, recordOf } from "./NodeRecord";
 import type { ComponentBuilderIdentity } from "./extensions/compositionExtension";
 
 /** Watches which components marked by `builder` sit below `root`; raw DOM moves outside kitsui are not seen. */
@@ -20,14 +21,20 @@ interface AncestorWatcher<C extends Component = Component> {
 	readonly component: Component;
 	readonly builder: ComponentBuilderIdentity<C>;
 	readonly state: State<readonly C[]>;
+	/** The watched element, then each composed parent, as of the last publish; each listed node's record holds this watcher. */
+	readonly chain: Node[];
 }
 
 type Watcher = DescendantWatcher | AncestorWatcher;
 
-const descendantWatchers = new Set<DescendantWatcher>();
-const ancestorWatchers = new Set<AncestorWatcher>();
-const watchersByBuilder = new Map<Function, Set<Watcher>>();
+/** @internal */
+export type LineageWatcher = Watcher;
+
+let descendantWatcherCount = 0;
+const descendantsByBuilder = new Map<Function, Set<DescendantWatcher>>();
 const pending = new Set<Watcher>();
+/** Reused by `moved` to gather descendant watchers rooted above the old or new parent. */
+const candidates = new Set<DescendantWatcher>();
 let flushing = false;
 let installed = false;
 
@@ -43,6 +50,32 @@ function install (): void {
 
 function parentOf (node: Node): Node | null {
 	return DOMTree.physical.composedParentOf(node);
+}
+
+function attach (node: Node, watcher: Watcher): void {
+	(recordOf(node).lineage ??= new Set()).add(watcher);
+}
+
+function detach (node: Node, watcher: Watcher): void {
+	const record = existingRecord(node);
+	const watchers = record?.lineage;
+	if (!record || !watchers) {
+		return;
+	}
+
+	watchers.delete(watcher);
+	if (watchers.size === 0) {
+		record.lineage = null;
+	}
+}
+
+function detachChain (watcher: AncestorWatcher, from: number): void {
+	const chain = watcher.chain;
+	for (let index = from; index < chain.length; index++) {
+		detach(chain[index], watcher);
+	}
+
+	chain.length = from;
 }
 
 /** Whether `node` is `ancestor` or sits anywhere below it, across shadow hosts. */
@@ -128,66 +161,100 @@ function rebuild (watcher: DescendantWatcher): void {
 	addWithin(watcher, watcher.root.element, false);
 }
 
+/** Gathers descendant watchers rooted at `from` or any composed parent of it. */
+function collectRoots (from: Node | null): void {
+	for (let current = from; current; current = parentOf(current)) {
+		const watchers = existingRecord(current)?.lineage;
+		if (!watchers) {
+			continue;
+		}
+
+		for (const watcher of watchers) {
+			if (watcher.kind === "descendants") {
+				candidates.add(watcher);
+			}
+		}
+	}
+}
+
+/** Only watchers rooted above the old or new parent can see `node` enter or leave. */
+function movedForDescendants (node: Node, oldParent: Node | null): void {
+	collectRoots(oldParent);
+	collectRoots(parentOf(node));
+	try {
+		for (const watcher of candidates) {
+			const was = oldParent !== null && isEligible(watcher, oldParent);
+			const now = isEligible(watcher, parentOf(node));
+			if (was === now) {
+				continue;
+			}
+
+			if (was) {
+				removeWithin(watcher, node);
+			} else {
+				addWithin(watcher, node, true);
+			}
+
+			pending.add(watcher);
+		}
+	} finally {
+		candidates.clear();
+	}
+}
+
 function moved (node: Node, oldParent: Node | null): void {
-	for (const watcher of descendantWatchers) {
-		if (node === watcher.root.element) {
-			continue;
-		}
-
-		const was = oldParent !== null && isEligible(watcher, oldParent);
-		const now = isEligible(watcher, parentOf(node));
-		if (was === now) {
-			continue;
-		}
-
-		if (was) {
-			removeWithin(watcher, node);
-		} else {
-			addWithin(watcher, node, true);
-		}
-
-		pending.add(watcher);
+	if (descendantWatcherCount > 0) {
+		movedForDescendants(node, oldParent);
 	}
 
-	for (const watcher of ancestorWatchers) {
-		if (containsInclusive(node, watcher.component.element)) {
+	const watchers = existingRecord(node)?.lineage;
+	if (!watchers) {
+		return;
+	}
+
+	for (const watcher of watchers) {
+		if (watcher.kind === "ancestors") {
 			pending.add(watcher);
 		}
 	}
 }
 
 function marked (component: Component, builder: Function): void {
-	const watchers = watchersByBuilder.get(builder);
-	if (!watchers) {
-		return;
-	}
-
 	const element = component.element;
-	for (const watcher of watchers) {
-		if (watcher.kind === "ancestors") {
-			if (element !== watcher.component.element && containsInclusive(element, watcher.component.element)) {
+	const onChain = existingRecord(element)?.lineage;
+	if (onChain) {
+		for (const watcher of onChain) {
+			if (watcher.kind === "ancestors" && watcher.builder === builder && watcher.component.element !== element) {
 				pending.add(watcher);
 			}
-			continue;
 		}
+	}
 
-		if (element === watcher.root.element || !isEligible(watcher, parentOf(element))) {
-			continue;
-		}
-
-		if (watcher.until === builder) {
-			rebuild(watcher);
-			pending.add(watcher);
-		}
-
-		const member = watcher.builder === builder ? markedBy(element, watcher.builder) : undefined;
-		if (member && !watcher.members.has(member)) {
-			watcher.members.add(member);
-			pending.add(watcher);
+	const descendants = descendantsByBuilder.get(builder);
+	if (descendants) {
+		for (const watcher of descendants) {
+			markedForDescendants(watcher, element, builder);
 		}
 	}
 
 	scheduleFlush();
+}
+
+function markedForDescendants (watcher: DescendantWatcher, element: Node, builder: Function): void {
+	if (element === watcher.root.element || !isEligible(watcher, parentOf(element))) {
+		return;
+	}
+
+	if (watcher.until === builder) {
+		rebuild(watcher);
+		pending.add(watcher);
+	}
+
+	const member = watcher.builder === builder ? markedBy(element, watcher.builder) : undefined;
+	if (member && !watcher.members.has(member)) {
+		watcher.members.add(member);
+		pending.add(watcher);
+	}
 }
 
 let flushScheduled = false;
@@ -254,14 +321,31 @@ function compute<C extends Component> (watcher: DescendantWatcher<C> | AncestorW
 		return [...watcher.members].sort(compareTreeOrder);
 	}
 
+	return computeAncestors(watcher);
+}
+
+/** Walks the current chain, re-registering only from the first node that differs from the last publish. */
+function computeAncestors<C extends Component> (watcher: AncestorWatcher<C>): C[] {
+	const chain = watcher.chain;
 	const ancestors: C[] = [];
-	for (let current = parentOf(watcher.component.element); current; current = parentOf(current)) {
-		const ancestor = markedBy(current, watcher.builder);
+	let index = 0;
+	for (let current: Node | null = watcher.component.element; current; current = parentOf(current), index++) {
+		if (index < chain.length && chain[index] !== current) {
+			detachChain(watcher, index);
+		}
+
+		if (index === chain.length) {
+			chain.push(current);
+			attach(current, watcher);
+		}
+
+		const ancestor = index > 0 ? markedBy(current, watcher.builder) : undefined;
 		if (ancestor) {
 			ancestors.push(ancestor);
 		}
 	}
 
+	detachChain(watcher, index);
 	return ancestors;
 }
 
@@ -297,52 +381,70 @@ function flush (): void {
 	}
 }
 
-function index (watcher: Watcher, builder: Function): void {
-	let watchers = watchersByBuilder.get(builder);
+function index (watcher: DescendantWatcher, builder: Function): void {
+	let watchers = descendantsByBuilder.get(builder);
 	if (!watchers) {
 		watchers = new Set();
-		watchersByBuilder.set(builder, watchers);
+		descendantsByBuilder.set(builder, watchers);
 	}
 
 	watchers.add(watcher);
 }
 
-function unindex (watcher: Watcher, builder: Function): void {
-	const watchers = watchersByBuilder.get(builder);
+function unindex (watcher: DescendantWatcher, builder: Function): void {
+	const watchers = descendantsByBuilder.get(builder);
 	if (!watchers) {
 		return;
 	}
 
 	watchers.delete(watcher);
 	if (watchers.size === 0) {
-		watchersByBuilder.delete(builder);
+		descendantsByBuilder.delete(builder);
+	}
+}
+
+function start (watcher: Watcher): void {
+	if (watcher.kind === "ancestors") {
+		return;
+	}
+
+	descendantWatcherCount++;
+	attach(watcher.root.element, watcher);
+	index(watcher, watcher.builder);
+	if (watcher.until) {
+		index(watcher, watcher.until);
+	}
+}
+
+function stop (watcher: Watcher): void {
+	pending.delete(watcher);
+	if (watcher.kind === "ancestors") {
+		detachChain(watcher, 0);
+		return;
+	}
+
+	descendantWatcherCount--;
+	detach(watcher.root.element, watcher);
+	unindex(watcher, watcher.builder);
+	if (watcher.until) {
+		unindex(watcher, watcher.until);
 	}
 }
 
 /** Stops a watcher when its state's owner cleans up, and empties it when the watched component disposes first. */
-function track<C extends Component> (
-	watcher: DescendantWatcher<C> | AncestorWatcher<C>,
-	subject: Component,
-	builders: readonly Function[],
-): State<readonly C[]> {
-	if (watcher.kind === "descendants") descendantWatchers.add(watcher);
-	else ancestorWatchers.add(watcher);
-	for (const builder of builders) {
-		index(watcher, builder);
-	}
-
-	const stop = (): void => {
-		if (watcher.kind === "descendants") descendantWatchers.delete(watcher);
-		else ancestorWatchers.delete(watcher);
-		pending.delete(watcher);
-		for (const builder of builders) {
-			unindex(watcher, builder);
+function track<C extends Component> (watcher: DescendantWatcher<C> | AncestorWatcher<C>, subject: Component): State<readonly C[]> {
+	start(watcher);
+	let stopped = false;
+	const end = (): void => {
+		if (!stopped) {
+			stopped = true;
+			stop(watcher);
 		}
 	};
 
-	watcher.state.onCleanup(stop);
+	watcher.state.onCleanup(end);
 	subject.onCleanup(watcher.state, () => {
-		stop();
+		end();
 		if (!watcher.state.disposed) {
 			watcher.state.set([]);
 		}
@@ -369,7 +471,7 @@ export function watchDescendants<C extends Component> (
 
 	rebuild(watcher);
 	publish(watcher);
-	return track(watcher, root, until ? [builder, until] : [builder]);
+	return track(watcher, root);
 }
 
 /** A State of every component marked by `builder` above `component`, nearest first, owned by `owner`. */
@@ -384,8 +486,9 @@ export function watchAncestors<C extends Component> (
 		component,
 		builder,
 		state: State<readonly C[]>(owner, []),
+		chain: [],
 	};
 
 	publish(watcher);
-	return track(watcher, component, [builder]);
+	return track(watcher, component);
 }

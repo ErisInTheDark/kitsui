@@ -217,6 +217,21 @@ describe("ancestor and ancestors", () => {
 		expect($tooltip.value).toBe(right);
 	});
 
+	it("hears moves of ancestors it gained by moving", () => {
+		const left = root().and(Tooltip);
+		const right = Component("div").appendTo(root());
+		const outer = root().and(Tooltip);
+		const wrapper = Component("div").appendTo(left);
+		const span = Component("span").appendTo(wrapper);
+		const $ancestors = span.ancestors(owner(), Tooltip);
+
+		wrapper.appendTo(right);
+		expect($ancestors.value).toEqual([]);
+
+		right.appendTo(outer);
+		expect($ancestors.value).toEqual([outer]);
+	});
+
 	it("counts an ancestor marked after the query starts", async () => {
 		const host = root();
 		const span = Component("span").appendTo(host);

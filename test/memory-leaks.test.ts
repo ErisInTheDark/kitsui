@@ -23,16 +23,19 @@ const reportPrefix = "__KITSUI_LEAK_REPORT__";
 async function leakProbe (
 	_: {
 		componentUrl: string;
+		compositionExtensionUrl: string;
 		draggableUrl: string;
 		dropTargetUrl: string;
 		emitterUrl: string;
 		fieldsUrl: string;
 		lazyStateUrl: string;
+		lineageExtensionUrl: string;
 		mappingExtensionUrl: string;
 		placeExtensionUrl: string;
 		sortableUrl: string;
 		stateUrl: string;
 		styleUrl: string;
+		tagUrl: string;
 		temporalExtensionUrl: string;
 	},
 	dependencies: {
@@ -45,6 +48,7 @@ async function leakProbe (
 		Sortable: typeof import("../src/component/Sortable").Sortable;
 		State: typeof import("../src/state/State").State;
 		Style: typeof import("../src/component/Style").Style;
+		Tag: typeof import("../src/component/Tag").default;
 		Window: typeof import("happy-dom").Window;
 	},
 ): Promise<LeakProbeReport> {
@@ -58,6 +62,7 @@ async function leakProbe (
 		Sortable,
 		State,
 		Style,
+		Tag,
 		Window,
 	} = dependencies;
 
@@ -253,6 +258,21 @@ async function leakProbe (
 
 					root.remove();
 				},
+			};
+		});
+
+		it("live component after its ancestor watcher's owner disposes", async ({ track }) => {
+			const Root = Tag("LeakLineageRoot");
+			const root = Component("section").and(Root).appendTo(body);
+			let watched = track("ancestor-watched live component", Component("span").appendTo(Component("div").appendTo(root)));
+			const owner = Owner();
+			watched.ancestor(owner, Root);
+			owner.dispose();
+			watched = null as never;
+
+			return {
+				expected: ["ancestor-watched live component"],
+				release: () => root.remove(),
 			};
 		});
 
@@ -1115,16 +1135,19 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 	const trackLocations = createLeakTrackLocationMap(sourceFilePath);
 	const payload = JSON.stringify({
 		componentUrl: pathToFileURL(resolve(cwd, "src", "component", "Component.ts")).href,
+		compositionExtensionUrl: pathToFileURL(resolve(cwd, "src", "component", "extensions", "compositionExtension.ts")).href,
 		draggableUrl: pathToFileURL(resolve(cwd, "src", "component", "Draggable.ts")).href,
 		dropTargetUrl: pathToFileURL(resolve(cwd, "src", "component", "DropTarget.ts")).href,
 		emitterUrl: pathToFileURL(resolve(cwd, "src", "event", "Emitter.ts")).href,
 		fieldsUrl: pathToFileURL(resolve(cwd, "src", "state", "Fields.ts")).href,
 		lazyStateUrl: pathToFileURL(resolve(cwd, "src", "state", "LazyState.ts")).href,
+		lineageExtensionUrl: pathToFileURL(resolve(cwd, "src", "component", "extensions", "lineageExtension.ts")).href,
 		mappingExtensionUrl: pathToFileURL(resolve(cwd, "src", "state", "extensions", "mappingExtension.ts")).href,
 		placeExtensionUrl: pathToFileURL(resolve(cwd, "src", "component", "extensions", "placeExtension.ts")).href,
 		sortableUrl: pathToFileURL(resolve(cwd, "src", "component", "Sortable.ts")).href,
 		stateUrl: pathToFileURL(resolve(cwd, "src", "state", "State.ts")).href,
 		styleUrl: pathToFileURL(resolve(cwd, "src", "component", "Style.ts")).href,
+		tagUrl: pathToFileURL(resolve(cwd, "src", "component", "Tag.ts")).href,
 		temporalExtensionUrl: pathToFileURL(resolve(cwd, "src", "state", "extensions", "temporalExtension.ts")).href,
 	});
 	const probeCodeLines = [
@@ -1142,6 +1165,11 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		"\tconst mappingExtensionModule = await import(args.mappingExtensionUrl);",
 		"\tconst fieldsModule = await import(args.fieldsUrl);",
 		"\tconst emitterModule = await import(args.emitterUrl);",
+		"\tconst compositionExtensionModule = await import(args.compositionExtensionUrl);",
+		"\tconst lineageExtensionModule = await import(args.lineageExtensionUrl);",
+		"\tconst tagModule = await import(args.tagUrl);",
+		"\tconst Tag = tagModule.default?.default ?? tagModule.default;",
+		"\tif (typeof Tag !== \"function\") throw new Error(`Tag export was not callable: ${Object.keys(tagModule).join(\",\")}`);",
 		"\tconst Emitter = emitterModule.Emitter ?? emitterModule.default?.Emitter;",
 		"\tif (typeof Emitter?.of !== \"function\") throw new Error(`Emitter export was not usable: ${Object.keys(emitterModule).join(\",\")}`);",
 		"\tawait import(args.lazyStateUrl);",
@@ -1168,10 +1196,12 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		"\tif (typeof placeExtension !== \"function\") throw new Error(`placeExtension export was not callable: ${Object.keys(placeExtensionModule).join(\",\")}`);",
 		"\tif (typeof mappingExtension !== \"function\") throw new Error(`mappingExtension export was not callable: ${Object.keys(mappingExtensionModule).join(\",\")}`);",
 		"\tif (typeof temporalExtension !== \"function\") throw new Error(`temporalExtension export was not callable: ${Object.keys(temporalExtensionModule).join(\",\")}`);",
+		"\tresolveExtension(compositionExtensionModule)();",
+		"\tresolveExtension(lineageExtensionModule)();",
 		"\tplaceExtension();",
 		"\tmappingExtension();",
 		"\ttemporalExtension();",
-		`	const report = await (${leakProbe.toString()})(args, { Component, Draggable, DropTarget, Emitter, Fields, Owner, Sortable, State, Style, Window });`,
+		`	const report = await (${leakProbe.toString()})(args, { Component, Draggable, DropTarget, Emitter, Fields, Owner, Sortable, State, Style, Tag, Window });`,
 		`	console.log(${JSON.stringify(reportPrefix)} + JSON.stringify(report));`,
 		"} catch (error) {",
 		"\tconsole.error(error instanceof Error ? error.stack ?? error.message : String(error));",

@@ -1,5 +1,6 @@
 import type { Component } from "./Component";
 import type { DOMTreeNodeRegistration } from "./DOMTree";
+import type { LineageWatcher } from "./Lineage";
 import type { Marker } from "./Marker";
 import type { AuthorityRecord } from "./PlacementAuthority";
 
@@ -22,6 +23,11 @@ export interface NodeRecord {
 	authority: AuthorityRecord | null;
 	/** The placement authoring generation that last claimed this node; later authors win over earlier ones. */
 	generation: number;
+	/**
+	 * Lineage watchers this node's moves can affect: ancestor watchers whose chain runs through it, descendant watchers rooted at it.
+	 * Lineage adds each when it publishes or starts and removes it on republish or stop; null while none.
+	 */
+	lineage: Set<LineageWatcher> | null;
 }
 
 const nodeRecord = Symbol("kitsui.node");
@@ -39,6 +45,7 @@ export function recordOf (node: Node): NodeRecord {
 		authority: null,
 		component: null,
 		generation: 0,
+		lineage: null,
 		marker: null,
 		registration: null,
 	};
