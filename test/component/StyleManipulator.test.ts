@@ -358,6 +358,21 @@ describe("StyleManipulator", () => {
 		expect(component.element.style.getPropertyValue("color")).toBe("");
 	});
 
+	it("leaves static and reactive styles on a removed component's element, and stops following its states", () => {
+		const component = mountedComponent("div");
+		const external = Owner();
+		const color = State<StyleValue | null>(external, "tomato");
+
+		component.style.set({ marginLeft: "4px" });
+		component.style.set({ color });
+		component.remove();
+		color.set("teal");
+
+		expect(component.element.style.getPropertyValue("margin-left")).toBe("4px");
+		expect(component.element.style.getPropertyValue("color")).toBe("tomato");
+		external.dispose();
+	});
+
 	it("enforces the public StyleAttributeDefinition typing contract", () => {
 		// @ts-expect-error nested selector keys are only valid on stylesheet style definitions
 		const invalidNestedSelector: StyleAttributeDefinition = { "{&:hover}": { color: "rebeccapurple" } };

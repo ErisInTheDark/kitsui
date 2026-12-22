@@ -1,5 +1,6 @@
 import { runCleanupSteps } from "../utility/cleanup";
 import { reportUncaught } from "../utility/reportUncaught";
+import { existingRecord, recordOf } from "./NodeRecord";
 
 export type DOMParent = ParentNode & Node & {
 	insertBefore (node: Node, child: Node | null): Node;
@@ -45,6 +46,7 @@ type DOMTreeNodeOwner = {
 
 export type DOMTreeNodeRegistration = {
 	active: boolean;
+	/** Weak, as the node's record holds the registration and must not keep its wrapper alive. */
 	readonly owner: WeakRef<DOMTreeNodeOwner>;
 };
 
@@ -71,20 +73,23 @@ export function observeDOMTree (next: DOMTreeObserver): void {
 export const recursiveTreeErrorMessage = "Cannot move a node into itself or one of its descendants.";
 /** Far deeper than any real document; ancestor walks stop here rather than trusting the tree to be acyclic. */
 const maximumTreeDepth = 100_000;
-const registrations = new WeakMap<Node, DOMTreeNodeRegistration>();
-
-export function registerDOMTreeNode (node: Node, owner: DOMTreeNodeOwner): DOMTreeNodeRegistration {
-	const registration: DOMTreeNodeRegistration = {
+/** @returns The registration, whose weak `owner` the wrapper can share instead of making another. */
+export function registerDOMTreeNode<OWNER extends DOMTreeNodeOwner> (node: Node, owner: OWNER): DOMTreeNodeRegistration & { readonly owner: WeakRef<OWNER> } {
+	const registration = {
 		active: true,
 		owner: new WeakRef(owner),
 	};
-	registrations.set(node, registration);
+	recordOf(node).registration = registration;
 	return registration;
 }
 
 export function unregisterDOMTreeNode (registration: DOMTreeNodeRegistration): void {
 	// Keep an inactive tombstone so raw descendants still inherit disposal until a rewrap replaces this generation.
 	registration.active = false;
+}
+
+function registrationOf (node: Node): DOMTreeNodeRegistration | null {
+	return existingRecord(node)?.registration ?? null;
 }
 
 function runPlacementCallbacks (placementNode: PlacementNode, onPlaced: (node: Node) => void): void {
@@ -100,19 +105,19 @@ function isRegistrationDisposed (registration: DOMTreeNodeRegistration): boolean
 }
 
 function isDisposedNode (node: Node): boolean {
-	const registration = registrations.get(node);
+	const registration = registrationOf(node);
 	return registration ? isRegistrationDisposed(registration) : false;
 }
 
 function snapshotPlacementNode (node: Node): PlacementNode {
 	return {
 		node,
-		registration: registrations.get(node) ?? null,
+		registration: registrationOf(node),
 	};
 }
 
 function isPlacementNodeLive (placementNode: PlacementNode): boolean {
-	const currentRegistration = registrations.get(placementNode.node) ?? null;
+	const currentRegistration = registrationOf(placementNode.node);
 	if (currentRegistration !== placementNode.registration) {
 		return false;
 	}
@@ -386,7 +391,7 @@ class VirtualDOMTree {
 
 	private replayPlacement (operation: PlacementOperation, operationIndex: number): void {
 		const targetNode = placementTargetNode(operation.placement);
-		if (operation.targetRegistration && registrations.get(targetNode) !== operation.targetRegistration) {
+		if (operation.targetRegistration && registrationOf(targetNode) !== operation.targetRegistration) {
 			return;
 		}
 
@@ -571,7 +576,7 @@ function createPlacementOperation (
 		onPlaced,
 		placement,
 		reportedRecursiveNodes: new Set(),
-		targetRegistration: registrations.get(placementTargetNode(placement)) ?? null,
+		targetRegistration: registrationOf(placementTargetNode(placement)),
 		type: "place",
 	};
 }
@@ -592,7 +597,7 @@ function createVirtualTree (operations: readonly DOMTreeOperation[]): VirtualDOM
 
 			const reference = operation.placement.reference;
 			if (
-				(operation.targetRegistration !== null && registrations.get(reference) !== operation.targetRegistration)
+				(operation.targetRegistration !== null && registrationOf(reference) !== operation.targetRegistration)
 				|| isDisposedNode(reference)
 				|| tree.parentOf(reference) === null
 			) {

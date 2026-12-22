@@ -7,9 +7,9 @@
 
 - kitsui never throws into a caller for lifecycle timing or another party's callback failure. Disposed targets: `rejectDisposed` (report once, no-op). Fan-out of others' listeners/cleanups: catch each, `reportUncaught`, keep going (hot loops: one try per loop, resume past the failed index). Only argument misuse, or a callback passed into that same call failing, throws.
 
-- New *suites* of `Component` or `State` methods (not one-off core features) belong in their own extension files rather than growing the base classes.
-- New manipulators should be created just-in-time and memoized on the component instance like the existing `.class` and `.attribute` accessors.
-  - Extension getters should follow the same pattern when a manipulator is introduced outside`Component.ts`.
+- New *suites* of `Component` or `State` methods (not one-off core features) belong in their own extension files rather than growing the base classes.
+- New manipulators should be created just-in-time and memoized on the component instance: a field initialized to `undefined` for ones most components use (like `.class`), otherwise a lazy own property (like `.attribute`).
+  - Extension getters should use the lazy own property pattern when a manipulator is introduced outside `Component.ts`.
 - Component-specific custom events must use the event extension system instead of augmenting the base component event map.
   - `ComponentHTMLElementEventMap` is only for events available on every component.
   - Feature-specific events belong in their own event map and component interface using `Component.WithEvents<Events>`.

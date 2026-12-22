@@ -21,6 +21,7 @@ import {
 import type { ComponentHTMLElementEventMap } from "./EventManipulator";
 import { EventManipulator } from "./EventManipulator";
 import { Marker } from "./Marker";
+import { existingRecord, recordOf } from "./NodeRecord";
 import { OwnerManipulator } from "./OwnerManipulator";
 import {
 	createPlacementAuthorityAuthor,
@@ -221,7 +222,6 @@ const noop: CleanupFunction = () => {
 
 const orphanedComponentErrorMessage = "Components must be connected to the document or have a managed owner before the next tick.";
 const shadowPlacementOwnerClaim = "kitsui:shadow-placement";
-const elementComponents = new WeakMap<HTMLElement, WeakRef<ComponentClass<HTMLElement>>>();
 const componentOwnerResolvers = new Set<ComponentOwnerResolver>();
 
 type StatefulChildController = {
@@ -331,14 +331,7 @@ function moveKnownComponent (
 }
 
 function getLiveComponent (element: HTMLElement): ComponentClass<HTMLElement> | undefined {
-	const component = elementComponents.get(element)?.deref();
-
-	if (!component) {
-		elementComponents.delete(element);
-		return undefined;
-	}
-
-	return component;
+	return existingRecord(element)?.component?.deref();
 }
 
 function getWrappedNodeOwner (node: Node): Owner | null {
@@ -501,7 +494,7 @@ function hasOnlyTextChildren (element: HTMLElement): boolean {
 
 /** Explicit owners of a component, without creating its owner manipulator when none was ever used. */
 function explicitOwnersOf (component: ComponentClass<HTMLElement>): Owner[] {
-	return Object.prototype.hasOwnProperty.call(component, "owner") ? component.owner.getAll() : [];
+	return component.explicitOwners();
 }
 
 function ownerResolvesForComponent (
@@ -703,6 +696,9 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	private mounted = false;
 	private retainedResolverOwner: Owner | null = null;
 	private releaseRetainedResolverOwner: CleanupFunction = noop;
+	/** Fields, as most components use these; rarer manipulators memoize as lazy own properties instead. */
+	private classManipulator: ClassManipulator<this> | undefined = undefined;
+	private ownerManipulator: OwnerManipulator<this> | undefined = undefined;
 
 	constructor (tagNameOrElement: string | HTMLElement) {
 		super();
@@ -718,8 +714,9 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			throw new Error("This node already has a component. Use node.component to retrieve it.");
 		}
 
-		elementComponents.set(this.element, new WeakRef(this));
-		this.domTreeRegistration = registerDOMTreeNode(this.element, this);
+		const registration = registerDOMTreeNode<ComponentClass<HTMLElement>>(this.element, this);
+		recordOf(this.element).component = registration.owner;
+		this.domTreeRegistration = registration;
 		this.refreshOrphanCheck();
 	}
 
@@ -727,15 +724,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes a ClassManipulator for adding/removing CSS classes.
 	 */
 	get class (): ClassManipulator<this> {
-		const manipulator = new ClassManipulator(this, this.element);
-		Object.defineProperty(this, "class", {
-			configurable: true,
-			enumerable: true,
-			value: manipulator,
-			writable: false,
-		});
-
-		return manipulator;
+		return this.classManipulator ??= new ClassManipulator(this, this.element);
 	}
 
 	/**
@@ -787,17 +776,9 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	 * Lazily creates and memoizes an OwnerManipulator for managing explicit owners.
 	 */
 	get owner (): OwnerManipulator<this> {
-		const manipulator = new OwnerManipulator(this, () => {
+		return this.ownerManipulator ??= new OwnerManipulator(this, () => {
 			this.refreshOrphanCheck();
 		});
-		Object.defineProperty(this, "owner", {
-			configurable: true,
-			enumerable: true,
-			value: manipulator,
-			writable: false,
-		});
-
-		return manipulator;
 	}
 
 	/**
@@ -1439,8 +1420,9 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			]);
 		}
 		finally {
-			if (getLiveComponent(this.element) === this) {
-				elementComponents.delete(this.element);
+			const record = existingRecord(this.element);
+			if (record?.component?.deref() === this) {
+				record.component = null;
 			}
 		}
 	}
@@ -1489,9 +1471,12 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 	}
 
 	private releaseShadowPlacementOwner (): void {
-		if (Object.prototype.hasOwnProperty.call(this, "owner")) {
-			this.owner.remove(shadowPlacementOwnerClaim);
-		}
+		this.ownerManipulator?.remove(shadowPlacementOwnerClaim);
+	}
+
+	/** @internal Explicit owners, without creating an owner manipulator just to find it empty. */
+	explicitOwners (): Owner[] {
+		return this.ownerManipulator?.getAll() ?? [];
 	}
 
 	private bindRetainedResolverOwner (owner: Owner): void {
@@ -2194,7 +2179,7 @@ Component.query = function query (selector: string): Component | null {
 		return null;
 	}
 
-	return elementComponents.get(element)?.deref() ?? Component(element);
+	return getLiveComponent(element) ?? Component(element);
 };
 
 /**

@@ -10,6 +10,7 @@ import {
 	type DOMTreeNodeRegistration,
 	unregisterDOMTreeNode,
 } from "./DOMTree";
+import { existingRecord, recordOf } from "./NodeRecord";
 import { OwnerManipulator } from "./OwnerManipulator";
 import { releasePlacementAuthority } from "./PlacementAuthority";
 
@@ -73,28 +74,17 @@ const noop: CleanupFunction = () => {
 };
 
 const orphanedMarkerErrorMessage = "Markers must be connected to the document or have a managed owner before the next tick.";
-const markers = new WeakMap<Comment, WeakRef<MarkerClass>>();
 let markerAccessorInstalled = false;
 
 type OwnerWithNode = Owner & Partial<{
 	element: Node;
 	node: Node;
-	owner: {
-		get: () => Owner | null;
-		getAll: () => Owner[];
-	};
+	explicitOwners: () => Owner[];
 	isManaged: () => boolean;
 }>;
 
 function getLiveMarker (node: Comment): MarkerClass | undefined {
-	const marker = markers.get(node)?.deref();
-
-	if (!marker) {
-		markers.delete(node);
-		return undefined;
-	}
-
-	return marker;
+	return existingRecord(node)?.marker?.deref();
 }
 
 function installNodeMarkerAccessor (): void {
@@ -141,11 +131,7 @@ function getOwnerNode (owner: Owner): Node | null {
 }
 
 function getExplicitOwners (owner: Owner): Owner[] {
-	const value = owner as OwnerWithNode;
-	// Owner manipulators are memoized as own properties; reading the prototype getter would create one just to find it empty.
-	return Object.prototype.hasOwnProperty.call(value, "owner") && typeof value.owner?.getAll === "function"
-		? value.owner.getAll()
-		: [];
+	return (owner as OwnerWithNode).explicitOwners?.() ?? [];
 }
 
 function isManagedOwner (owner: Owner | null, visitedOwners: Set<Owner>): boolean {
@@ -214,6 +200,8 @@ class MarkerClass extends Owner {
 	private readonly domTreeRegistration: DOMTreeNodeRegistration;
 	private readonly useHooks = new Set<MarkerUseHook>();
 	private mounted = false;
+	/** A field, as most markers are placed and placement uses it. */
+	private ownerManipulator: OwnerManipulator<this> | undefined = undefined;
 
 	/**
 	 * Creates a new marker comment with the given identifier text.
@@ -223,8 +211,9 @@ class MarkerClass extends Owner {
 		super();
 		installNodeMarkerAccessor();
 		this.node = document.createComment(id);
-		markers.set(this.node, new WeakRef(this));
-		this.domTreeRegistration = registerDOMTreeNode(this.node, this);
+		const registration = registerDOMTreeNode<MarkerClass>(this.node, this);
+		recordOf(this.node).marker = registration.owner;
+		this.domTreeRegistration = registration;
 		this.refreshOrphanCheck();
 	}
 
@@ -243,17 +232,14 @@ class MarkerClass extends Owner {
 
 	/** Lazily creates and memoizes an OwnerManipulator for managing explicit owners. */
 	get owner (): OwnerManipulator<this> {
-		const manipulator = new OwnerManipulator(this, () => {
+		return this.ownerManipulator ??= new OwnerManipulator(this, () => {
 			this.refreshOrphanCheck();
 		});
-		Object.defineProperty(this, "owner", {
-			configurable: true,
-			enumerable: true,
-			value: manipulator,
-			writable: false,
-		});
+	}
 
-		return manipulator;
+	/** @internal Explicit owners, without creating an owner manipulator just to find it empty. */
+	explicitOwners (): Owner[] {
+		return this.ownerManipulator?.getAll() ?? [];
 	}
 
 	/** Disposes the marker and removes its comment node from the DOM. */
@@ -300,8 +286,9 @@ class MarkerClass extends Owner {
 			}),
 			() => this.clearOrphanCheck(),
 			() => {
-				if (getLiveMarker(this.node) === this) {
-					markers.delete(this.node);
+				const record = existingRecord(this.node);
+				if (record?.marker?.deref() === this) {
+					record.marker = null;
 				}
 			},
 			() => unregisterDOMTreeNode(this.domTreeRegistration),
@@ -386,9 +373,7 @@ class MarkerClass extends Owner {
 			}
 			current = DOMTree.composedParentOf(current);
 		}
-		if (Object.prototype.hasOwnProperty.call(this, "owner")) {
-			this.owner.remove("placement");
-		}
+		this.ownerManipulator?.remove("placement");
 	}
 
 	private isManaged (): boolean {

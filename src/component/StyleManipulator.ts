@@ -51,7 +51,6 @@ interface LayerRecord {
 	staticDefinition: boolean;
 	properties: Map<string, LayerPropertyRecord>;
 	releaseDefinition: CleanupFunction;
-	releaseOwner: CleanupFunction;
 	releaseSource: CleanupFunction;
 }
 
@@ -129,7 +128,6 @@ export class StyleManipulator<OWNER extends Owner> {
 			staticDefinition: !isStateSource(value),
 			properties: new Map(),
 			releaseDefinition: noop,
-			releaseOwner: noop,
 			releaseSource: noop,
 		};
 
@@ -146,11 +144,9 @@ export class StyleManipulator<OWNER extends Owner> {
 
 		applyDefinition(definitionSource.value);
 
+		// Subscriptions end with the owner; its removed element keeps its styles, so no cleanup undoes them.
 		layer.releaseSource = definitionSource.subscribe(this.owner, (nextValue) => {
 			applyDefinition(nextValue);
-		});
-		layer.releaseOwner = this.owner.onCleanup(() => {
-			this.releaseLayer(layer);
 		});
 
 		if (layer.staticDefinition) {
@@ -206,7 +202,6 @@ export class StyleManipulator<OWNER extends Owner> {
 
 			if (fullyShadowed) {
 				this.layers.splice(index, 1);
-				layer.releaseOwner();
 				// Each property re-resolves to the later layer that shadows it, so the element ends up unchanged.
 				this.releaseLayer(layer);
 			}
@@ -269,7 +264,6 @@ export class StyleManipulator<OWNER extends Owner> {
 		}
 
 		layer.active = false;
-		layer.releaseOwner = noop;
 		layer.releaseSource();
 		layer.releaseSource = noop;
 		this.releaseLayerProperties(layer);

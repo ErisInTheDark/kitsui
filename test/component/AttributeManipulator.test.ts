@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AttributeManipulator } from "../../src/component/AttributeManipulator";
 import { Component } from "../../src/component/Component";
 import placeExtension from "../../src/component/extensions/placeExtension";
-import { State } from "../../src/state/State";
+import { Owner, State } from "../../src/state/State";
 import { captureReported } from "../utility/captureReported";
 
 placeExtension();
@@ -323,6 +323,21 @@ describe("AttributeManipulator", () => {
 		} finally {
 			reported.restore();
 		}
-		expect(component.element.getAttribute("aria-label")).toBeNull();
+		expect(component.element.getAttribute("aria-label"), "a removed component's element keeps what it last showed").toBe("Save");
+	});
+
+	it("leaves static and reactive attributes on a removed component's element", () => {
+		const component = mountedComponent("button");
+		const external = Owner();
+		const label = State<string | null>(external, "Save");
+
+		component.attribute.set("type", "button");
+		component.attribute.set({ name: "aria-label", value: label });
+		component.remove();
+		label.set("Submit");
+
+		expect(component.element.getAttribute("type")).toBe("button");
+		expect(component.element.getAttribute("aria-label")).toBe("Save");
+		external.dispose();
 	});
 });

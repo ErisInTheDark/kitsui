@@ -125,7 +125,6 @@ function toAttributeValueSource (value: AttributeValueInput): PropertySource<Rea
  */
 export class AttributeManipulator<OWNER extends Owner> {
 	private readonly determiners: DeterminerMap<string | null>;
-	private staticCleanupRegistered = false;
 
 	/**
 	 * @param owner The owner managing this manipulator's cleanup.
@@ -288,10 +287,7 @@ export class AttributeManipulator<OWNER extends Owner> {
 		return argumentsList as AttributeEntry[];
 	}
 
-	/**
-	 * Applies attributes whose names and value never change. Skips the reactive selection machinery entirely;
-	 * one owner cleanup per manipulator removes them when the owner disposes, as reactive determiners do.
-	 */
+	/** Applies attributes whose names and value never change. Skips the reactive selection machinery entirely. */
 	private installStaticAttributes (names: AttributeNameSelection, value: string | null): void {
 		for (const attributeName of resolveAttributeNames(names)) {
 			this.determiners.replace(attributeName, (applyIfCurrent) => {
@@ -299,13 +295,6 @@ export class AttributeManipulator<OWNER extends Owner> {
 				return () => {
 					this.element.removeAttribute(attributeName);
 				};
-			});
-		}
-
-		if (!this.staticCleanupRegistered) {
-			this.staticCleanupRegistered = true;
-			this.owner.onCleanup(() => {
-				this.determiners.clear();
 			});
 		}
 	}
@@ -382,7 +371,6 @@ export class AttributeManipulator<OWNER extends Owner> {
 		} = {},
 	): CleanupFunction {
 		let active = true;
-		let releaseOwner: CleanupFunction = noop;
 		const entries = new Map<string, {
 			apply: CleanupFunction;
 			cleanup: CleanupFunction;
@@ -468,10 +456,8 @@ export class AttributeManipulator<OWNER extends Owner> {
 			}
 		}) ?? noop;
 
+		// Subscriptions end with the owner; its removed element keeps its attributes, so no owner cleanup undoes them.
 		syncSelection(nameSource ? nameSource.value : nameInput as AttributeNameSelection);
-		releaseOwner = this.owner.onCleanup(() => {
-			cleanup();
-		});
 
 		const cleanup = () => {
 			if (!active) {
@@ -479,7 +465,6 @@ export class AttributeManipulator<OWNER extends Owner> {
 			}
 
 			active = false;
-			releaseOwner();
 			valueCleanup();
 			selectionCleanup();
 

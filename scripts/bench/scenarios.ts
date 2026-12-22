@@ -47,6 +47,7 @@ const WHERE_SUBS = 10;
 const SPARSE_HOSTS = 5000;
 const SPARSE_HANDLED_TYPES = 3;
 const SPARSE_TICKS = 10;
+const TOOLTIP_ROWS = 12;
 const CHURN_WRITER_STRIDE = 20;
 
 type Slots = Record<string, unknown>;
@@ -266,6 +267,38 @@ export const scenarios: Scenario[] = [
 				},
 				steps: {},
 				dispose () { },
+			};
+		},
+	},
+	{
+		name: "small component churn",
+		description: `${CHURN_DIALOGS} tooltip-sized trees of ${TOOLTIP_ROWS} rows (class, inline style, attribute and mapped text each) built, then removed`,
+		create ({ Component, State, Style }) {
+			const rowStyle = Style.Class("bench-tooltip-row", { display: "flex", gap: 4 });
+			let tooltips: KitsuiModule.Component[] = [];
+
+			return {
+				build () {
+					for (let index = 0; index < CHURN_DIALOGS; index++) {
+						const tooltip = Component("div").class.add(rowStyle).appendTo(document.body);
+						const level = State(tooltip, index);
+						for (let row = 0; row < TOOLTIP_ROWS; row++) {
+							const line = Component("div")
+								.class.add(rowStyle)
+								.style.set({ marginLeft: `${row * 2}px`, $indent: row })
+								.attribute.set("data-row", String(row))
+								.appendTo(tooltip);
+							Component("span").text.set(level.map(line, value => `Value ${value + row}`)).appendTo(line);
+							Component("span").class.add(rowStyle).text.set("label").appendTo(line);
+						}
+						tooltips.push(tooltip);
+					}
+				},
+				steps: {},
+				dispose () {
+					for (const tooltip of tooltips) tooltip.remove();
+					tooltips = [];
+				},
 			};
 		},
 	},

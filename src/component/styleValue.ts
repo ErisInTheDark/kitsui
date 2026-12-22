@@ -19,7 +19,28 @@ function isWhitespaceCharacter (character: string): boolean {
 	);
 }
 
+/** How many converted names stay cached; the least recently used fall out first. */
+const cssPropertyNameCacheSize = 1000;
+/** Least recently used first, as Map iteration follows insertion and a hit reinserts its name. */
+const cssPropertyNames = new Map<string, string>();
+
 export function toCssPropertyName (propertyName: string): string {
+	let cssPropertyName = cssPropertyNames.get(propertyName);
+	if (cssPropertyName === undefined) {
+		cssPropertyName = convertCssPropertyName(propertyName);
+		if (cssPropertyNames.size === cssPropertyNameCacheSize) {
+			cssPropertyNames.delete(cssPropertyNames.keys().next().value!);
+		}
+	}
+	else {
+		cssPropertyNames.delete(propertyName);
+	}
+
+	cssPropertyNames.set(propertyName, cssPropertyName);
+	return cssPropertyName;
+}
+
+function convertCssPropertyName (propertyName: string): string {
 	if (propertyName.startsWith("--")) {
 		return propertyName;
 	}
