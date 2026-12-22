@@ -272,11 +272,14 @@ export function findInstanceList<LIST extends InstanceSubscriptionList> (lists: 
 	return undefined;
 }
 
-export class InstanceSubscriptionList extends SubscriptionList {
+export class InstanceSubscriptionList extends SubscriptionList implements TableCache {
 	private sortedRecords: readonly Subscription[] | null = null;
 	private merged: readonly Subscription[] | null = null;
 	/** The class handlers `merged` was made from. */
 	private mergedFrom: readonly Subscription[] | null = null;
+	/** The table this is registered with, which clears `merged` when it's dropped. */
+	private retained: ClassTable | null = null;
+	private weak: WeakRef<TableCache> | null = null;
 
 	protected changed (): void {
 		this.sortedRecords = null;
@@ -288,26 +291,81 @@ export class InstanceSubscriptionList extends SubscriptionList {
 		return this.sortedRecords ??= this.records.slice().sort(byPriorityDescending);
 	}
 
-	/** `handlers` merged with these, kept while neither changes. */
-	mergedWith (handlers: readonly Subscription[]): readonly Subscription[] {
+	/** `handlers`, from `table`, merged with these, kept while neither changes. */
+	mergedWith (table: ClassTable, handlers: readonly Subscription[]): readonly Subscription[] {
 		if (this.merged === null || this.mergedFrom !== handlers) {
 			this.merged = mergeByPriority(handlers, this.sorted);
 			this.mergedFrom = handlers;
+			if (handlers.length !== 0 && this.retained !== table) {
+				this.retained = table;
+				table.retainedBy(this.weak ??= new WeakRef(this));
+			}
 		}
 
 		return this.merged;
 	}
+
+	tableDropped (): void {
+		this.merged = null;
+		this.mergedFrom = null;
+		this.retained = null;
+	}
 }
 
-/** The resolved class-level handlers of one event for one concrete class. Immutable once built, so a running emit can hold it. */
-export interface ClassTable {
-	/** The class chain's subscriptions, by descending priority. */
-	readonly handlers: readonly Subscription[];
-	/** Picks the handlers each host passes, when any of them has a where. */
-	readonly where: WhereSelection | null;
-	/** Where each host keeps its selection of this event, dense per class and kept across rebuilds; `-1` without a where. */
-	readonly slot: number;
+/** A host's cache of arrays built from a class table's handlers. */
+export interface TableCache {
+	/** The table was replaced: let go of everything built from it, so its removed subscriptions and their hosts can be collected. */
+	tableDropped (): void;
 }
+
+/** How many caches a table registers before it first sweeps out collected ones. */
+const FIRST_CACHE_SWEEP = 16;
+
+/** The resolved class-level handlers of one event for one concrete class. Immutable once built, so a running emit can hold it. */
+export class ClassTable {
+	/** Host caches built from this table, held weakly so a dropped host isn't kept. */
+	private caches: Array<WeakRef<TableCache>> | null = null;
+	private sweepAt = FIRST_CACHE_SWEEP;
+
+	constructor (
+		/** The class chain's subscriptions, by descending priority. */
+		readonly handlers: readonly Subscription[],
+		/** Picks the handlers each host passes, when any of them has a where. */
+		readonly where: WhereSelection | null,
+		/** Where each host keeps its selection of this event, dense per class and kept across rebuilds; `-1` without a where. */
+		readonly slot: number,
+	) { }
+
+	/** `cache` holds arrays of these handlers; it's told when this table is dropped. */
+	retainedBy (cache: WeakRef<TableCache>): void {
+		const caches = this.caches ??= [];
+		if (caches.length === this.sweepAt) {
+			let live = 0;
+			for (const ref of caches) {
+				if (ref.deref() !== undefined) {
+					caches[live++] = ref;
+				}
+			}
+			caches.length = live;
+			this.sweepAt = Math.max(FIRST_CACHE_SWEEP, live * 2);
+		}
+
+		caches.push(cache);
+	}
+
+	/** This class's subscriptions changed: nothing may keep this table's handlers but emits already running. */
+	drop (): void {
+		// The next emit builds a new table; the old one's keyed wheres stop following their shared states now, not then.
+		this.where?.release();
+		const caches = this.caches;
+		this.caches = null;
+		for (const ref of caches ?? NO_CACHES) {
+			ref.deref()?.tableDropped();
+		}
+	}
+}
+
+const NO_CACHES: ReadonlyArray<WeakRef<TableCache>> = [];
 
 const classInfos = new WeakMap<object, ClassInfo>();
 
@@ -343,8 +401,7 @@ export class ClassInfo {
 	/** This class's subscriptions of `cell` changed: its table, and its subclasses', are stale. */
 	invalidate (cell: EventCell): void {
 		whereTablesChanged();
-		// The next emit builds a new table; the old one's keyed wheres stop following their shared states now, not then.
-		this.tables[cell.index]?.where?.release();
+		this.tables[cell.index]?.drop();
 		this.tables[cell.index] = undefined;
 		let live = 0;
 		for (const child of this.children) {
@@ -376,7 +433,7 @@ export class ClassInfo {
 		const handlers = mergeByPriority(observers, behaviour);
 		const where = WhereSelection.of(handlers);
 		const slot = where === null ? -1 : this.whereSlots[cell.index] ??= this.nextWhereSlot++;
-		const table: ClassTable = { handlers, slot, where };
+		const table = new ClassTable(handlers, where, slot);
 		this.tables[cell.index] = table;
 		return table;
 	}
@@ -413,6 +470,6 @@ export function classInfoForHost (host: object | null): ClassInfo {
 
 /** The class table's handlers of `cell` merged with one scope's subscriptions. */
 export function resolveListHandlers (info: ClassInfo, list: InstanceSubscriptionList | undefined, cell: EventCell): readonly Subscription[] {
-	const handlers = info.table(cell).handlers;
-	return list === undefined ? handlers : list.mergedWith(handlers);
+	const table = info.table(cell);
+	return list === undefined ? table.handlers : list.mergedWith(table, table.handlers);
 }

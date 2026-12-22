@@ -237,11 +237,11 @@ export class Emitter<out H, out E> {
 		const list = findInstanceList(this.instanceLists, cell);
 		const where = table.where;
 		if (where === null) {
-			return list === undefined ? table.handlers : list.mergedWith(table.handlers);
+			return list === undefined ? table.handlers : list.mergedWith(table, table.handlers);
 		}
 
 		const picked = (this.wheres ??= new HostWheres()).handlers(this.eventHost, table, where);
-		return list === undefined ? picked : list.mergedWith(picked);
+		return list === undefined ? picked : list.mergedWith(table, picked);
 	}
 
 	private eventsClosed (): boolean {

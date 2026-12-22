@@ -25,6 +25,7 @@ async function leakProbe (
 		componentUrl: string;
 		draggableUrl: string;
 		dropTargetUrl: string;
+		emitterUrl: string;
 		fieldsUrl: string;
 		lazyStateUrl: string;
 		mappingExtensionUrl: string;
@@ -38,6 +39,7 @@ async function leakProbe (
 		Component: typeof import("../src/component/Component").Component;
 		Draggable: typeof import("../src/component/Draggable").Draggable;
 		DropTarget: typeof import("../src/component/DropTarget").DropTarget;
+		Emitter: typeof import("../src/event/Emitter").Emitter;
 		Fields: typeof import("../src/state/Fields").Fields;
 		Owner: typeof import("../src/state/State").Owner;
 		Sortable: typeof import("../src/component/Sortable").Sortable;
@@ -50,6 +52,7 @@ async function leakProbe (
 		Component,
 		Draggable,
 		DropTarget,
+		Emitter,
 		Fields,
 		Owner,
 		Sortable,
@@ -697,6 +700,42 @@ async function leakProbe (
 				},
 			};
 		});
+
+		interface DialogEvents {
+			Ping (): void;
+		}
+
+		class Dialog extends Owner {
+			readonly event = new Emitter<Dialog, DialogEvents>(this);
+			readonly $open = State(this, true);
+
+			handlePing (): void {
+				// Intentionally empty.
+			}
+		}
+
+		it("class subscription's owner after another instance with its own subscription emitted", async ({ hold, track }) => {
+			const idle = hold(new Dialog());
+			idle.event.on.Ping(idle, () => undefined);
+			let closed: Dialog | null = track("closed dialog", new Dialog());
+			Emitter.of(Dialog).on.Ping(closed, closed.handlePing.bind(closed));
+			idle.event.emit.Ping();
+			closed.dispose();
+			closed = null;
+
+			return { expected: ["closed dialog"], release: () => idle.dispose() };
+		});
+
+		it("where class subscription's owner after another instance emitted", async ({ hold, track }) => {
+			const idle = hold(new Dialog());
+			let closed: Dialog | null = track("closed dialog", new Dialog());
+			Emitter.of(Dialog).where(dialog => dialog.$open).on.Ping(closed, closed.handlePing.bind(closed));
+			idle.event.emit.Ping();
+			closed.dispose();
+			closed = null;
+
+			return { expected: ["closed dialog"], release: () => idle.dispose() };
+		});
 	});
 
 	describe("drag and sort", () => {
@@ -1078,6 +1117,7 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		componentUrl: pathToFileURL(resolve(cwd, "src", "component", "Component.ts")).href,
 		draggableUrl: pathToFileURL(resolve(cwd, "src", "component", "Draggable.ts")).href,
 		dropTargetUrl: pathToFileURL(resolve(cwd, "src", "component", "DropTarget.ts")).href,
+		emitterUrl: pathToFileURL(resolve(cwd, "src", "event", "Emitter.ts")).href,
 		fieldsUrl: pathToFileURL(resolve(cwd, "src", "state", "Fields.ts")).href,
 		lazyStateUrl: pathToFileURL(resolve(cwd, "src", "state", "LazyState.ts")).href,
 		mappingExtensionUrl: pathToFileURL(resolve(cwd, "src", "state", "extensions", "mappingExtension.ts")).href,
@@ -1101,6 +1141,9 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		"\tconst placeExtensionModule = await import(args.placeExtensionUrl);",
 		"\tconst mappingExtensionModule = await import(args.mappingExtensionUrl);",
 		"\tconst fieldsModule = await import(args.fieldsUrl);",
+		"\tconst emitterModule = await import(args.emitterUrl);",
+		"\tconst Emitter = emitterModule.Emitter ?? emitterModule.default?.Emitter;",
+		"\tif (typeof Emitter?.of !== \"function\") throw new Error(`Emitter export was not usable: ${Object.keys(emitterModule).join(\",\")}`);",
 		"\tawait import(args.lazyStateUrl);",
 		"\tconst Fields = fieldsModule.Fields ?? fieldsModule.default?.Fields;",
 		"\tif (typeof Fields?.define !== \"function\") throw new Error(`Fields export was not usable: ${Object.keys(fieldsModule).join(\",\")}`);",
@@ -1128,7 +1171,7 @@ async function runLeakProbe (): Promise<LeakProbeReport> {
 		"\tplaceExtension();",
 		"\tmappingExtension();",
 		"\ttemporalExtension();",
-		`	const report = await (${leakProbe.toString()})(args, { Component, Draggable, DropTarget, Fields, Owner, Sortable, State, Style, Window });`,
+		`	const report = await (${leakProbe.toString()})(args, { Component, Draggable, DropTarget, Emitter, Fields, Owner, Sortable, State, Style, Window });`,
 		`	console.log(${JSON.stringify(reportPrefix)} + JSON.stringify(report));`,
 		"} catch (error) {",
 		"\tconsole.error(error instanceof Error ? error.stack ?? error.message : String(error));",

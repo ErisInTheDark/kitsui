@@ -1,5 +1,5 @@
 import { attachLink, State, StateLink } from "../state/State";
-import type { ClassTable, Subscription } from "./Subscriptions";
+import type { ClassTable, Subscription, TableCache } from "./Subscriptions";
 
 const NONE: readonly never[] = [];
 
@@ -170,6 +170,11 @@ export class HostWheres {
 		return picks[table.slot] ??= (this.selections[table.slot] ??= new HostSelection(this)).handlers(host, table, where);
 	}
 
+	/** The table of `slot` was dropped: forget its picked handlers. */
+	dropPicks (slot: number): void {
+		this.picks[slot] = undefined;
+	}
+
 	/** A followed state changed: this host picks again, and no other. */
 	changed (): void {
 		this.changes++;
@@ -228,8 +233,9 @@ export class HostWheres {
  * One host's handlers for one event that has where-subscriptions. It asks the wheres once per class table, has its {@link HostWheres} follow
  * the states they returned, and picks again, from their values alone, only after a followed state or a key's shared state changes.
  */
-export class HostSelection {
+export class HostSelection implements TableCache {
 	private table: ClassTable | null = null;
+	private weak: WeakRef<TableCache> | null = null;
 	private states: ReadonlyArray<State<unknown>> = NONE;
 	private picked: readonly Subscription[] = NONE;
 	/** The where selection's version at the last pick. */
@@ -248,6 +254,7 @@ export class HostSelection {
 			wheres.unfollow(this.states);
 			this.states = asked;
 			this.table = table;
+			table.retainedBy(this.weak ??= new WeakRef(this));
 			this.seen = -1;
 		}
 
@@ -259,6 +266,15 @@ export class HostSelection {
 		}
 
 		return this.picked;
+	}
+
+	/** Keeps the asked states, which are the host's own, so the next table's ask can still unfollow them. */
+	tableDropped (): void {
+		if (this.table !== null) {
+			this.wheres.dropPicks(this.table.slot);
+		}
+		this.table = null;
+		this.picked = NONE;
 	}
 }
 
