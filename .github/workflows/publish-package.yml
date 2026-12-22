@@ -93,7 +93,7 @@ jobs:
   docs:
     needs: publish
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -107,10 +107,10 @@ jobs:
       - name: deploy pages branch
         working-directory: docs
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.event.client_payload.version }}
         run: |
+          ssh_command="$(git -C .. config core.sshCommand)"
           git init -q -b pages
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "docs @inthedark/kitsui $VERSION ($GITHUB_SHA)"
-          git push --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" pages
+          git -c core.sshCommand="$ssh_command" push --force "git@github.com:$GITHUB_REPOSITORY.git" pages
