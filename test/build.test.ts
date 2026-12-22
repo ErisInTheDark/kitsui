@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { buildProject, type BuildOutput } from "../scripts/build";
-import { heldTree, withAppended, withReplaced } from "./utility/heldTree";
+import { describe, expect, inject, it } from "vitest";
+import type { BuildOutput } from "../scripts/build";
+import { unwrap } from "./utility/settled";
 
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(testDirectory, "..");
@@ -16,13 +16,8 @@ function text (output: BuildOutput, file: string): string {
 }
 
 describe("build output", () => {
-	it("bundles and declares the arc view's held files instead of disk", async () => {
-		const tree = heldTree({
-			"src/index.ts": await withAppended("src/index.ts", "export const arcViewMarker = \"held-by-another-thread\";"),
-			"src/component/TextManipulator.ts": await withReplaced("src/component/TextManipulator.ts", "override set (value: TextInput): OWNER {", "override set (value: TextInput, heldParameter?: boolean): OWNER {"),
-		});
-
-		const output = await buildProject({ tree, write: false });
+	it("bundles and declares the arc view's held files instead of disk", () => {
+		const output = unwrap(inject("buildOfHeldFiles"));
 
 		expect(text(output, "kitsui.esm.js")).toContain("held-by-another-thread");
 		expect(text(output, "kitsui.umd.js")).toContain("held-by-another-thread");
@@ -31,8 +26,8 @@ describe("build output", () => {
 		expect(text(output, "kitsui.d.ts")).toContain("heldParameter?: boolean");
 	});
 
-	it("fails to build when the arc view lacks a source file", async () => {
-		await expect(buildProject({ tree: heldTree({ "src/utility/reportUncaught.ts": null }), write: false })).rejects.toThrow();
+	it("fails to build when the arc view lacks a source file", () => {
+		expect(() => unwrap(inject("buildWithoutSourceFile"))).toThrow();
 	});
 
 	it("emits declarations and exposes them through package.json", async () => {
@@ -52,7 +47,7 @@ describe("build output", () => {
 			types: "./dist/kitsui.d.ts"
 		});
 
-		const output = await buildProject({ write: false });
+		const output = unwrap(inject("buildOfProject"));
 
 		const umdBundleContents = text(output, "kitsui.umd.js");
 		const esmBundleContents = text(output, "kitsui.esm.js");

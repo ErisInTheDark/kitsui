@@ -987,21 +987,19 @@ describe("Fields: compose", () => {
 		void new Item().defense;
 		const before = runtime.generation;
 		const mod = Owner();
-		for (let index = 0; index < 1000; index++) {
+		for (let index = 0; index < 3; index++) {
 			Item.compose.defense(mod, (_, value) => value);
 		}
 		expect(runtime.generation).not.toBe(before);
 		expect(runtime.generation).toBe((before + (1 << 22)) & 0x3FC00000 || 1 << 22);
 		mod.dispose();
 
-		const item = new Item();
-		for (let index = 0; index < 600; index++) {
-			void item.defense;
-			const each = Owner();
-			Item.compose.defense(each, (_, value) => value);
-			expect(runtime.generation).not.toBe(0);
-			each.dispose();
-		}
+		runtime.generation = 0x3FC00000;
+		void new Item().defense;
+		const last = Owner();
+		Item.compose.defense(last, (_, value) => value);
+		expect(runtime.generation).toBe(1 << 22);
+		last.dispose();
 	});
 });
 

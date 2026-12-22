@@ -1,9 +1,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { runTypecheck } from "../scripts/typecheck";
-import { heldTree, withAppended } from "./utility/heldTree";
+import { describe, expect, inject, it } from "vitest";
+import { unwrap } from "./utility/settled";
 
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(testDirectory, "..");
@@ -16,30 +15,18 @@ describe("typecheck", () => {
 		expect(docsClientTsconfig).toMatch(/"@inthedark\/kitsui"\s*:\s*\["\.\.\/\.\.\/\.\.\/src\/index\.ts"\]/u);
 	});
 
-	it("reports errors in files the arc view holds, not their disk versions", async () => {
-		const tree = heldTree({
-			"src/utility/reportUncaught.ts": "export function reportUncaught (error: unknown): number {\n\treturn error;\n}\n",
-		});
+	it("reports errors in files the arc view holds, not their disk versions", () => {
+		const root = unwrap(inject("typecheckOfHeldSource"));
 
-		const [root] = await runTypecheck({ tree, only: ["root"] });
-
-		expect(root.diagnostics.length).toBeGreaterThan(0);
+		expect(root.diagnosticCount).toBeGreaterThan(0);
 		expect(root.output).toContain("reportUncaught.ts");
-	}, 60_000);
+	});
 
-	it("checks the consumer probe against the published declaration bundle", async () => {
-		const tree = heldTree({
-			"scripts/typecheck/kitsui-dts-check.ts": await withAppended("scripts/typecheck/kitsui-dts-check.ts", "const notAState: number = State(Owner(), \"text\");"),
-		});
+	it("checks the consumer probe against the published declaration bundle", () => {
+		expect(unwrap(inject("typecheckOfBrokenConsumerProbe")).output).toContain("kitsui-dts-check.ts");
+	});
 
-		const [bundled] = await runTypecheck({ tree, only: ["bundled declarations"] });
-
-		expect(bundled.output).toContain("kitsui-dts-check.ts");
-	}, 60_000);
-
-	it("passes the bundled declaration project for the current sources", async () => {
-		const [bundled] = await runTypecheck({ tree: heldTree({}), only: ["bundled declarations"] });
-
-		expect(bundled.output).toBe("");
-	}, 60_000);
+	it("passes the bundled declaration project for the current sources", () => {
+		expect(unwrap(inject("typecheckOfBundledDeclarations")).output).toBe("");
+	});
 });

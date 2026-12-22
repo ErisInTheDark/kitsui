@@ -2,14 +2,14 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ReflectionKind, TypeScript } from "typedoc";
-import { beforeAll, describe, expect, it } from "vitest";
-import { buildDocsSite, type DocsOutput } from "../scripts/docs";
+import { describe, expect, inject, it } from "vitest";
 import { createSectionAnchorId } from "../scripts/docs/components/ApiModulePage";
+import type { DocsOutput } from "../scripts/docs";
+import { unwrap } from "./utility/settled";
 
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(testDirectory, "..");
 const docsPublicDirectory = path.join(projectRoot, "scripts", "docs", "public");
-let site: DocsOutput = new Map();
 
 interface DocsDeclaration {
 	children?: DocsDeclaration[];
@@ -126,17 +126,16 @@ function readonlyConsumerQuickInfoDocumentation (declarationPath: string, declar
 	}
 }
 
-beforeAll(async () => {
-	// Built in memory: nothing touches the shared docs/ or dist/, which other projects may be reading.
-	site = await buildDocsSite({ write: false });
-}, 30_000);
+function docsSite (): DocsOutput {
+	return unwrap(inject("docsSite"));
+}
 
 function hasDocsFile (relativePath: string): boolean {
-	return site.has(relativePath.replaceAll("\\", "/"));
+	return docsSite().has(relativePath.replaceAll("\\", "/"));
 }
 
 function readDocsFile (relativePath: string): string {
-	const contents = site.get(relativePath.replaceAll("\\", "/"));
+	const contents = docsSite().get(relativePath.replaceAll("\\", "/"));
 	expect(contents, `Missing docs/${relativePath}`).toBeDefined();
 	return typeof contents === "string" ? contents : Buffer.from(contents!).toString("utf8");
 }
