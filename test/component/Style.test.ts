@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Marker } from "../../src/component/Marker";
-import { Style, StyleAnimation, StyleFontFace, StyleImport, StyleReset, StyleRoot, StyleSelector, darkScheme, elements, lightScheme, mediaQuery, pseudoAfter, pseudoBefore, resetStyles, whenAfterSelf, whenDisabled, whenFirst, whenHover, type QueryExpression } from "../../src/component/Style";
+import { Style, StyleFontFace, StyleImport, StyleReset, StyleRoot, StyleSelector, darkScheme, elements, lightScheme, mediaQuery, pseudoAfter, pseudoBefore, whenAfterSelf, whenDisabled, whenFirst, whenHover, type QueryExpression } from "../../src/component/Style";
 import placeExtension from "../../src/component/extensions/placeExtension";
+import { Owner } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 placeExtension();
+
+function stylesheetText (): string {
+	return document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+}
 
 describe("Style", () => {
 	beforeEach(() => {
@@ -105,59 +111,158 @@ describe("Style", () => {
 		}).toThrow(/already registered/i);
 	});
 
-	it("resets every stylesheet registration for hot reload", () => {
-		StyleImport("https://fonts.example.com/hot-reload.css").appendTo(document.head);
-		StyleReset({ boxSizing: "border-box" }).appendTo(document.head);
-		StyleFontFace({ fontFamily: "'HotReload'", src: "url(hot-reload.woff2)" }).appendTo(document.head);
-		StyleRoot({ colorScheme: "dark" }).appendTo(document.head);
-		StyleSelector("::view-transition-new(root)", { opacity: 0 }).appendTo(document.head);
-		const animation = StyleAnimation("hot-reload", {
-			from: { opacity: 0 },
-			to: { opacity: 1 },
-		});
-		Style.Class("style-hot-reload", {
-			animationName: animation,
-			color: "red",
-		});
+	it("keeps a marker's identical rule when another marker with the same rule is removed", () => {
+		const firstImport = StyleImport("https://fonts.example.com/shared.css").appendTo(document.head);
+		const secondImport = StyleImport("https://fonts.example.com/shared.css").appendTo(document.head);
+		firstImport.remove();
 
-		const oldStyleText = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
-		expect(oldStyleText).toContain("hot-reload.css");
-		expect(oldStyleText).toContain("* { box-sizing: border-box }");
-		expect(oldStyleText).toContain("@font-face { font-family: 'HotReload'; src: url(hot-reload.woff2) }");
-		expect(oldStyleText).toContain(":root { color-scheme: dark }");
-		expect(oldStyleText).toContain("::view-transition-new(root) { opacity: 0 }");
-		expect(oldStyleText).toContain(`@keyframes ${animation.name}`);
-		expect(oldStyleText).toContain(".style-hot-reload");
+		expect(stylesheetText()).toContain('@import url("https://fonts.example.com/shared.css");');
 
-		resetStyles();
-
-		expect(document.querySelector("style[data-kitsui-styles='true']"), "the generated stylesheet should be removed by a full reset").toBeNull();
-
-		const reloadedStyle = Style.Class("style-hot-reload", { color: "blue" });
-		const newStyleText = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
-
-		expect(reloadedStyle.definition).toEqual({ color: "blue" });
-		expect(newStyleText).toContain(".style-hot-reload { color: blue }");
-		expect(newStyleText).not.toContain("hot-reload.css");
-		expect(newStyleText).not.toContain("box-sizing: border-box");
-		expect(newStyleText).not.toContain("@font-face");
-		expect(newStyleText).not.toContain(":root");
-		expect(newStyleText).not.toContain("::view-transition-new");
-		expect(newStyleText).not.toContain("@keyframes");
+		secondImport.remove();
+		expect(stylesheetText()).not.toContain("shared.css");
 	});
 
-	it("keeps stale marker cleanup from removing identical rules registered after a reset", () => {
-		const staleImport = StyleImport("https://fonts.example.com/shared.css").appendTo(document.head);
+	describe("registration contexts", () => {
+		it("removes exactly the styles registered while the context lived when it disposes", () => {
+			const before = Style.Class("style-context-before", { color: "black" });
+			const context = Owner();
+			Style.context(context);
+			Style.Class("style-context-captured", { color: "red" });
+			Style.after(before).Class("style-context-captured-after", { color: "green" });
+			context.dispose();
+			const after = Style.Class("style-context-after", { color: "white" });
 
-		resetStyles();
+			expect(stylesheetText()).toContain(".style-context-before { color: black }");
+			expect(stylesheetText()).toContain(".style-context-after { color: white }");
+			expect(stylesheetText()).not.toContain(".style-context-captured");
+			expect(Style.Class("style-context-before", { color: "black" }), "styles outside the context stay registered").toBe(before);
+			expect(Style.Class("style-context-after", { color: "white" })).toBe(after);
+		});
 
-		const currentImport = StyleImport("https://fonts.example.com/shared.css").appendTo(document.head);
-		staleImport.remove();
+		it("re-registers a disposed context's class names with changed rules", () => {
+			const first = Owner();
+			Style.context(first);
+			Style.Class("style-context-reload", { color: "red" });
+			first.dispose();
 
-		const styleText = document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
-		expect(styleText).toContain('@import url("https://fonts.example.com/shared.css");');
+			const second = Owner();
+			Style.context(second);
+			try {
+				const reloaded = Style.Class("style-context-reload", { color: "blue" });
 
-		currentImport.remove();
+				expect(reloaded.definition).toEqual({ color: "blue" });
+				expect(stylesheetText()).toContain(".style-context-reload { color: blue }");
+				expect(stylesheetText()).not.toContain(".style-context-reload { color: red }");
+			} finally {
+				second.dispose();
+			}
+		});
+
+		it("orders a context's styles after styles registered outside any context", () => {
+			const base = Style.Class("style-context-order-base", { color: "black" });
+			const first = Owner();
+			Style.context(first);
+			Style.after(base).Class("style-context-order-dependent", { color: "red" });
+			first.dispose();
+
+			const second = Owner();
+			Style.context(second);
+			try {
+				Style.after(base).Class("style-context-order-dependent", { color: "blue" });
+				const text = stylesheetText();
+
+				expect(text.indexOf(".style-context-order-base")).toBeGreaterThanOrEqual(0);
+				expect(text.indexOf(".style-context-order-base")).toBeLessThan(text.indexOf(".style-context-order-dependent { color: blue }"));
+			} finally {
+				second.dispose();
+			}
+		});
+
+		it("still rejects a class name that a live registration holds with different rules", () => {
+			Style.Class("style-context-conflict-outside", { color: "red" });
+			const context = Owner();
+			Style.context(context);
+			try {
+				Style.Class("style-context-conflict-inside", { color: "red" });
+
+				expect(() => Style.Class("style-context-conflict-outside", { color: "blue" })).toThrow(/already registered/i);
+				expect(() => Style.Class("style-context-conflict-inside", { color: "blue" })).toThrow(/already registered/i);
+			} finally {
+				context.dispose();
+			}
+		});
+
+		it("keeps an identical re-registration in the context that first registered it", () => {
+			const shared = Style.Class("style-context-identical-outside", { color: "red" });
+			const context = Owner();
+			Style.context(context);
+
+			expect(Style.Class("style-context-identical-outside", { color: "red" })).toBe(shared);
+			context.dispose();
+			expect(stylesheetText()).toContain(".style-context-identical-outside { color: red }");
+		});
+
+		it("captures into the innermost live context and falls back to the outer one once it disposes", () => {
+			const outer = Owner();
+			const inner = Owner();
+			Style.context(outer);
+			Style.context(inner);
+			Style.Class("style-context-inner", { color: "red" });
+			inner.dispose();
+			Style.Class("style-context-outer", { color: "blue" });
+
+			expect(stylesheetText()).not.toContain(".style-context-inner");
+			expect(stylesheetText()).toContain(".style-context-outer { color: blue }");
+
+			outer.dispose();
+			expect(stylesheetText()).not.toContain(".style-context-outer");
+		});
+
+		it("removes a disposed outer context's styles while an inner context stays current", () => {
+			const outer = Owner();
+			const inner = Owner();
+			Style.context(outer);
+			Style.Class("style-context-outer-first", { color: "red" });
+			Style.context(inner);
+			outer.dispose();
+			Style.Class("style-context-inner-later", { color: "blue" });
+
+			expect(stylesheetText()).not.toContain(".style-context-outer-first");
+			inner.dispose();
+			expect(stylesheetText()).not.toContain(".style-context-inner-later");
+		});
+
+		it("reports a disposed context instead of capturing into it", () => {
+			const context = Owner();
+			context.dispose();
+
+			const reported = reportedBy(() => Style.context(context));
+			Style.Class("style-context-disposed", { color: "red" });
+
+			expect(reported).toHaveLength(1);
+			expect(stylesheetText()).toContain(".style-context-disposed { color: red }");
+		});
+
+		it("leaves markers mounted during a context to their own owners", () => {
+			const context = Owner();
+			Style.context(context);
+			const root = StyleRoot({ colorScheme: "dark" }).appendTo(document.head);
+			const reset = StyleReset({ boxSizing: "border-box" }).appendTo(document.head);
+			const font = StyleFontFace({ fontFamily: "'ContextFont'", src: "url(context.woff2)" }).appendTo(document.head);
+			const selector = StyleSelector("::view-transition-new(context)", { opacity: 0 }).appendTo(document.head);
+			const importRule = StyleImport("https://fonts.example.com/context.css").appendTo(document.head);
+			context.dispose();
+
+			expect(stylesheetText()).toContain(":root { color-scheme: dark }");
+			expect(stylesheetText()).toContain("* { box-sizing: border-box }");
+			expect(stylesheetText()).toContain("@font-face { font-family: 'ContextFont'");
+			expect(stylesheetText()).toContain("::view-transition-new(context) { opacity: 0 }");
+			expect(stylesheetText()).toContain("context.css");
+
+			for (const marker of [root, reset, font, selector, importRule]) {
+				marker.remove();
+			}
+		});
 	});
 
 	it("can create styles ordered after existing styles", () => {

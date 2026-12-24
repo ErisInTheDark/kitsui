@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Style, StyleAnimation, StyleSelector, elements, mountStylesheet, unmountStylesheet, whenHover, type StyleDefinition } from "../../src/component/Style";
 import placeExtension from "../../src/component/extensions/placeExtension";
+import { Owner } from "../../src/state/State";
 
 placeExtension();
 
@@ -156,6 +157,23 @@ describe("StyleAnimation", () => {
 
 		expect(styleText).toContain(`@keyframes ${fade.name} {`);
 		expect(styleText).toContain(`animation-name: ${fade.name}`);
+	});
+
+	it("drops a disposed registration context's keyframes unless a surviving style still plays them", () => {
+		const shared = StyleAnimation("context-shared-fade", { to: { opacity: 0 } });
+		const captured = StyleAnimation("context-captured-fade", { to: { opacity: 1 } });
+		const styleText = () => document.querySelector("style[data-kitsui-styles='true']")?.textContent ?? "";
+		Style.Class("style-animation-context-survivor", { animationName: shared });
+
+		const context = Owner();
+		Style.context(context);
+		Style.Class("style-animation-context-shared", { animationName: shared });
+		Style.Class("style-animation-context-captured", { animation: `${captured} 1s` });
+		expect(styleText()).toContain(`@keyframes ${captured.name} {`);
+		context.dispose();
+
+		expect(styleText()).toContain(`@keyframes ${shared.name} {`);
+		expect(styleText()).not.toContain(`@keyframes ${captured.name} {`);
 	});
 
 	it("drops keyframes once the last mounted rule using them is removed", () => {

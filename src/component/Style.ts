@@ -1,5 +1,7 @@
 import { Marker } from "../component/Marker";
+import type { Owner } from "../state/State";
 import Arrays from "../utility/Arrays";
+import { rejectDisposed } from "../utility/rejectDisposed";
 import { compileStyleValue, toCssPropertyName } from "./styleValue";
 import { resolveStyleTokenReference, type StyleTokens } from "./StyleTokens";
 
@@ -387,24 +389,24 @@ export function unmountStylesheet (): void {
 	clearStylesheetRules();
 }
 
-/**
- * Clears all registered stylesheet state and removes generated kitsui style elements.
- * Use this at a hot-reload boundary before modules register their styles again.
- * Existing style and marker handles are not disposed, but their stylesheet registrations are forgotten.
- * Component-owned inline styles are not affected.
- */
-export function resetStyles (): void {
-	styleRegistry.clear();
-	styleOrder.length = 0;
-	clearStylesheetRules();
-	styleElement?.remove();
-	styleElement = null;
+interface StyleRegistrationContext {
+	readonly owner: Owner;
+	readonly styles: StyleClass[];
+}
 
-	if (typeof document !== "undefined") {
-		for (const element of document.querySelectorAll("style[data-kitsui-styles='true']")) {
-			element.remove();
-		}
+/** Live registration contexts, innermost last; new styles join the innermost. */
+const registrationContexts: StyleRegistrationContext[] = [];
+
+function disposeRegistrationContext (context: StyleRegistrationContext): void {
+	Arrays.spliceOut(registrationContexts, context);
+	Arrays.spliceBy(styleOrder, context.styles);
+	const animations = [...animationUsers.keys()];
+	for (const style of context.styles) {
+		styleRegistry.delete(style.className);
+		releaseAnimations(style, animations);
 	}
+
+	renderStyleSheet();
 }
 
 function insertStyleInOrder (style: StyleClass): void {
@@ -451,8 +453,9 @@ function createStyle (
 	}
 
 	const style = new StyleClass(className, definition, cssText, afterClassNames, animations);
-	styleRegistry.set(className, style);
 	insertStyleInOrder(style);
+	styleRegistry.set(className, style);
+	registrationContexts.at(-1)?.styles.push(style);
 	retainAnimations(style, animations);
 	renderStyleSheet();
 	return style;
@@ -544,6 +547,40 @@ export namespace Style {
 				return createStyle(className, definition, classes);
 			},
 		};
+	}
+
+	/**
+	 * Makes `owner` the style registration context: every style class first registered from now until `owner` disposes
+	 * belongs to it, across async work too. Disposing `owner` removes exactly those styles, so their class names can be
+	 * registered again with new rules, such as when hot reload re-runs the modules defining them.
+	 *
+	 * Styles registered outside any context stay registered for good. Contexts nest: new styles join the innermost live one.
+	 * An identical re-registration of a live style keeps its original context. Markers such as {@link StyleRoot} are not
+	 * captured; their rules follow the markers' own lifecycle.
+	 *
+	 * @param owner - The lifetime of the registrations. A disposed owner is reported and captures nothing.
+	 *
+	 * @example
+	 * let reloadStyles: Owner | undefined;
+	 * async function loadReloadableModules () {
+	 *   reloadStyles?.dispose();
+	 *   reloadStyles = Owner();
+	 *   Style.context(reloadStyles);
+	 *   await import("./ui");
+	 * }
+	 */
+	export function context (owner: Owner): void {
+		if (rejectDisposed(owner, "Cannot start a style registration context on a disposed owner.")) {
+			return;
+		}
+
+		if (registrationContexts.some(registration => registration.owner === owner)) {
+			return;
+		}
+
+		const registration: StyleRegistrationContext = { owner, styles: [] };
+		registrationContexts.push(registration);
+		owner.onCleanup(() => disposeRegistrationContext(registration));
 	}
 }
 
