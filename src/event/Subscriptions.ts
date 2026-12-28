@@ -1,7 +1,7 @@
 import { attachLink, CleanupLink, linkCleanup, State, StateLink, type Owner } from "../state/State";
 import type { Emitter } from "./Emitter";
 import { byPriorityDescending, mergeByPriority } from "./priority";
-import { KeyedWhere, whereTablesChanged, WhereSelection, type WhereFilter } from "./Where";
+import { KeyedWhere, WhereSelection, type WhereFilter } from "./Where";
 
 /** The erased shape every event handler is stored as: an emitter's host or a DOM event first. Typed handlers are cast to this at the public boundary. */
 export type StoredHandler = (subject: unknown, ...args: never[]) => unknown;
@@ -398,9 +398,8 @@ export class ClassInfo {
 		return listIn(this, this.selfLists, cell);
 	}
 
-	/** This class's subscriptions of `cell` changed: its table, and its subclasses', are stale. */
+	/** This class's subscriptions of `cell` changed: its table, and its subclasses', are stale, and so are the host picks made from them. */
 	invalidate (cell: EventCell): void {
-		whereTablesChanged();
 		this.tables[cell.index]?.drop();
 		this.tables[cell.index] = undefined;
 		let live = 0;

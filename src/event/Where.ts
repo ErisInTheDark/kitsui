@@ -1,17 +1,18 @@
 import { attachLink, State, StateLink } from "../state/State";
+import type { Emitter } from "./Emitter";
 import type { ClassTable, Subscription, TableCache } from "./Subscriptions";
 
 const NONE: readonly never[] = [];
 
 /**
- * Bumped whenever every host could pick differently: a key's shared state or a class table changed. A host's own followed state changing
- * drops only that host's picks.
+ * Bumped when a keyed where's shared state changes, which can change what any host picks. A host's own followed state changing drops only
+ * that host's picks, and a class table being dropped only the picks made from it.
  */
 let epoch = 0;
 
-/** A class's subscriptions of some event changed, so every host's cached picks must be checked again. */
-export function whereTablesChanged (): void {
-	epoch++;
+/** Hosts' cached picks are valid while this stays what it was when they were picked. */
+export function whereEpoch (): number {
+	return epoch;
 }
 
 /** The erased shape of `Emitter.Where`: which emitting hosts a class-level subscription fires for, as a state per host. */
@@ -148,37 +149,30 @@ class PickNode {
 /**
  * One host's where-selections, one per event slot of its class, and the links to the states their wheres returned. Each state is linked once
  * however many selections asked for it, and any of them changing makes every selection pick again on its next emit.
+ * The handlers picked are cached on the emitter, which reads them on every emit without reaching here.
  */
 export class HostWheres {
 	private readonly selections: Array<HostSelection | undefined> = [];
-	/** Each slot's picked handlers, while the where epoch stays at `picksEpoch` and no followed state changed; the steady path of every emit. */
-	private picks: Array<readonly Subscription[] | undefined> = [];
-	private picksEpoch = -1;
 	private follows: FollowLink[] = [];
 	/** Bumped when a followed state changes. */
 	changes = 0;
 
+	constructor (private readonly emitter: Emitter<unknown, unknown>) { }
+
 	/** The class handlers that pass for `host` of the event whose table is `table`. */
 	handlers (host: unknown, table: ClassTable, where: WhereSelection): readonly Subscription[] {
-		let picks = this.picks;
-		if (this.picksEpoch !== epoch) {
-			// Taken before picking, so a change while picking is caught on the next emit.
-			this.picksEpoch = epoch;
-			this.picks = picks = [];
-		}
-
-		return picks[table.slot] ??= (this.selections[table.slot] ??= new HostSelection(this)).handlers(host, table, where);
+		return (this.selections[table.slot] ??= new HostSelection(this)).handlers(host, table, where);
 	}
 
-	/** The table of `slot` was dropped: forget its picked handlers. */
+	/** The table of `slot` was dropped: the emitter forgets its picked handlers. */
 	dropPicks (slot: number): void {
-		this.picks[slot] = undefined;
+		this.emitter["dropWherePicks"](slot);
 	}
 
 	/** A followed state changed: this host picks again, and no other. */
 	changed (): void {
 		this.changes++;
-		this.picksEpoch = -1;
+		this.emitter["whereStatesChanged"]();
 	}
 
 	/** Follows each of `states`, counting each time it appears, so {@link unfollow} with the same array undoes exactly this. */
@@ -213,8 +207,6 @@ export class HostWheres {
 		}
 		this.follows = [];
 		this.selections.length = 0;
-		this.picks = [];
-		this.picksEpoch = -1;
 	}
 
 	private linkTo (state: State<unknown>): FollowLink | undefined {

@@ -326,6 +326,24 @@ describe("Emitter where selections across a host's events", () => {
 		expect(tickLog(ticker)).toEqual(["high", "class", "own"]);
 	});
 
+	it("picks again once a superclass's subscriptions change, after a subclass's host cached its picks", () => {
+		const { filter, Left, recording, Ticker, tickLog } = tickers();
+		Emitter.of(Left).where(ticker => ticker.$type, filter).on.ping(null, recording("left ping"));
+		Emitter.of(Left).where(ticker => ticker.$flag).on.pong(null, recording("left pong"));
+		const left = new Left("torch");
+		left.$flag.set(true);
+		expect(tickLog(left)).toEqual(["left ping", "left pong"]);
+
+		const mod = Owner();
+		Emitter.of(Ticker).where(ticker => ticker.$type, filter).on.ping(mod, recording("ticker ping"));
+		expect(tickLog(left)).toEqual(["left ping", "ticker ping", "left pong"]);
+
+		mod.dispose();
+		expect(tickLog(left)).toEqual(["left ping", "left pong"]);
+		left.$flag.set(false);
+		expect(tickLog(left)).toEqual(["left ping"]);
+	});
+
 	it("keeps sibling classes' where events apart", () => {
 		const { filter, Left, recording, Right, tickLog } = tickers();
 		Emitter.of(Left).where(ticker => ticker.$type, filter).on.ping(null, recording("left ping"));

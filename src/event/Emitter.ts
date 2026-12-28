@@ -1,8 +1,8 @@
 import { CleanupLink, isOwner, linkCleanup, type Owner, type State } from "../state/State";
 import { cachedView, callableView, defineVerb, hasVerb, limitVerb, nextVerb, offVerb, onceVerb, onVerb, ownedOnceVerb, ownedOnVerb, TARGET, until, whenVerb, type CallableView, type View, type ViewConstructor } from "./SubscribeVerbs";
 import { reportUncaught } from "../utility/reportUncaught";
-import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, setWarningHandler, subscribe, warn, type ClassInfo, type EventCell, type HandlerInput, type InstanceLists, type StoredHandler, type Subscription } from "./Subscriptions";
-import { HostWheres, KeyedWhere, type HostWhere, type WhereFilter } from "./Where";
+import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, setWarningHandler, subscribe, warn, type ClassInfo, type ClassTable, type EventCell, type HandlerInput, type InstanceLists, type StoredHandler, type Subscription } from "./Subscriptions";
+import { HostWheres, KeyedWhere, whereEpoch, type HostWhere, type WhereFilter, type WhereSelection } from "./Where";
 
 type ArgsOf<F> = F extends (...args: infer A) => unknown ? A : never;
 type ReturnOf<F> = F extends (...args: never[]) => infer R ? R : never;
@@ -82,6 +82,9 @@ export class Emitter<out H, out E> {
 	private readonly classInfo: ClassInfo;
 	private instanceLists: InstanceLists | null = null;
 	private wheres: HostWheres | null = null;
+	/** Each where slot's picked handlers, read by every emit of an event with a where; valid while `wherePicksEpoch` is the where epoch. */
+	private wherePicks: Array<readonly Subscription[] | undefined> | null = null;
+	private wherePicksEpoch = -1;
 	private cellLimits: Map<EventCell, number> | null = null;
 	private closedValue = false;
 	private emitView: CallableView | null = null;
@@ -206,6 +209,7 @@ export class Emitter<out H, out E> {
 		this.instanceLists = null;
 		this.wheres?.release();
 		this.wheres = null;
+		this.wherePicks = null;
 		for (const list of lists ?? NO_SUBSCRIPTIONS) {
 			list.clear();
 		}
@@ -240,8 +244,31 @@ export class Emitter<out H, out E> {
 			return list === undefined ? table.handlers : list.mergedWith(table, table.handlers);
 		}
 
-		const picked = (this.wheres ??= new HostWheres()).handlers(this.eventHost, table, where);
+		const picks = this.wherePicks;
+		const picked = (picks !== null && this.wherePicksEpoch === whereEpoch() ? picks[table.slot] : undefined) ?? this.pickWhere(table, where);
 		return list === undefined ? picked : list.mergedWith(table, picked);
+	}
+
+	private pickWhere (table: ClassTable, where: WhereSelection): readonly Subscription[] {
+		let picks = this.wherePicks;
+		const epoch = whereEpoch();
+		if (picks === null || this.wherePicksEpoch !== epoch) {
+			// Taken before picking, so a change while picking is caught on the next emit.
+			this.wherePicksEpoch = epoch;
+			this.wherePicks = picks = [];
+		}
+
+		return picks[table.slot] = (this.wheres ??= new HostWheres(this)).handlers(this.eventHost, table, where);
+	}
+
+	private dropWherePicks (slot: number): void {
+		if (this.wherePicks !== null) {
+			this.wherePicks[slot] = undefined;
+		}
+	}
+
+	private whereStatesChanged (): void {
+		this.wherePicksEpoch = -1;
 	}
 
 	private eventsClosed (): boolean {
