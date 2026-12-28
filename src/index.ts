@@ -9,6 +9,7 @@
 
 import breakdownExtension from "./component/extensions/breakdownExtension";
 import compositionExtension from "./component/extensions/compositionExtension";
+import interactionExtension from "./component/extensions/interactionExtension";
 import lineageExtension from "./component/extensions/lineageExtension";
 import placeExtension from "./component/extensions/placeExtension";
 import forwardExtension from "./state/extensions/forwardExtension";
@@ -22,6 +23,7 @@ import "./state/LazyState";
 
 breakdownExtension();
 compositionExtension();
+interactionExtension();
 lineageExtension();
 placeExtension();
 forwardExtension();

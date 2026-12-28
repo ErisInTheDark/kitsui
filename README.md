@@ -453,19 +453,24 @@ const raisedStyle = Style.after(cardStyle).Class("card-raised", {
 })
 
 const card = Component("button")
-const raised = State(card, false)
 
 card
 	.attribute.set("type", "button")
 	.class.add(cardStyle)
-	.class.bind(raised, raisedStyle)
+	.class.bind(card.hovered, raisedStyle)
 	.style.set({
 		$panelAccent: "#0a7",
 		borderColor: "$panelAccent",
 	})
 	.text.set("Hover for elevation")
-	.event.owned.on.pointerenter(() => raised.set(true))
-	.event.owned.on.pointerleave(() => raised.set(false))
+```
+
+### Interaction States
+
+`component.hovered`, `active`, `focused` and `focusVisible` are States following CSS `:hover`, `:active`, `:focus-within` and `:focus-visible` (on the element or inside it). Bind a class on the element a condition changes instead of styling it through another element's `:hover` or `:has(...)`, so style recalculation stays on that element. Each is made on first read and owned by the component. One set of document listeners serves them all, and components whose states were never read cost nothing.
+
+```ts
+row.class.bind(row.hovered.or(row, row.focused), expandedStyle)
 ```
 
 String style values support calculation shorthand. Kitsui compiles `[expression]` to `calc(expression)` and expands variable shorthand inside the expression. Double the square brackets when CSS needs literal brackets, such as named grid lines.
@@ -534,6 +539,7 @@ Use kitsui placement APIs inside the callback. If you need to inspect the physic
 - [`Component`](./Component.html): `append`, `prepend`, `insert`, conditional variants, `clear`, `use`, `and`, `is`, `as`, `remove`, `extend`.
 - Breakdown: `component.breakdown(...)` and `Component.Breakdown(...)` for stable keyed rendering from State values.
 - Placement extensions: `appendTo`, `prependTo`, `insertTo`, conditional variants, and `place`.
+- Interaction states: `hovered`, `active`, `focused` and `focusVisible`, as States for binding classes.
 - Manipulators: [`ClassManipulator`](./ClassManipulator.html), [`StyleManipulator`](./StyleManipulator.html), [`AttributeManipulator`](./AttributeManipulator.html), [`TextManipulator`](./TextManipulator.html), [`EventManipulator`](./EventManipulator.html), [`AriaManipulator`](./AriaManipulator.html).
 - [`Emitter`](./Emitter.html): non-DOM events with priorities, class-level subscriptions, and `emit`, `first`, `reduce`, `collect`, `async`, `parallel`, `next`, `until`.
 - [`Fields`](./Fields.html): reactive models, classes whose fields are plain slots with cached derived values and a `$x` State per field on demand, extensible through `compose` and `forward`, with class-wide write listeners through `written`, such as `Item.written.durability(owner, (item, durability, previous) => ...)`, which also hear a forwarded field's picked state change.
