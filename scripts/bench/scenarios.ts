@@ -1,6 +1,5 @@
 import type * as KitsuiModule from "../../src/index";
-
-export type Kitsui = typeof KitsuiModule;
+import type { Kitsui } from "./load";
 
 /** One live scenario instance. `build` creates it, each step mutates it, `dispose` tears it down. */
 export interface ScenarioInstance {

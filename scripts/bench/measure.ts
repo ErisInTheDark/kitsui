@@ -1,5 +1,6 @@
 import { GCProfiler } from "node:v8";
-import type { Scenario, Kitsui } from "./scenarios";
+import type { Kitsui } from "./load";
+import type { Scenario } from "./scenarios";
 
 export interface PhaseSample {
 	/** Fastest wall time of the synchronous work plus the microtasks it queued. */

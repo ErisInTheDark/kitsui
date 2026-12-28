@@ -1,13 +1,15 @@
 // Measures Emitter dispatch cost and per-emitter memory on a 5-deep class hierarchy, with no DOM.
-//   pnpm bench:emitter [--adapter <module>]... [--save <name>]
+//   pnpm bench:emitter [--adapter <module>]... [--source <path/to/src/index.ts>] [--save <name>]
 // --adapter adds another emitter implementation as a control: a module whose default export is an EmitterBenchAdapter.
+// --source benchmarks another checkout of kitsui, e.g. a copy of an older revision.
 // Times are the fastest of several runs. --save writes .bench/<name>.json.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { Emitter } from "../src/event/Emitter";
-import { Owner, State } from "../src/state/State";
+import type { Emitter } from "../src/event/Emitter";
+import type { State } from "../src/state/State";
+import { loadKitsui, projectRoot, type Kitsui } from "./bench/load";
 
 const HOT_ITERATIONS = 3_000_000;
 const MEASURED_RUNS = 7;
@@ -40,54 +42,56 @@ interface TickEvents {
 	third (value: number): number;
 }
 
-class EmitterRoot {
-	readonly event = new Emitter<this, TickEvents>(this);
+function kitsuiAdapter ({ Emitter }: Kitsui): BenchAdapter {
+	class EmitterRoot {
+		readonly event = new Emitter<this, TickEvents>(this);
+	}
+
+	return {
+		name: "kitsui",
+		fixture (classHandlers, ownHandlers) {
+			class Level1 extends EmitterRoot { }
+			class Level2 extends Level1 { }
+			class Level3 extends Level2 { }
+			class Level4 extends Level3 { }
+			const levels = [Level4, Level3, Level2, Level1, EmitterRoot];
+			classHandlers.forEach((handler, index) => Emitter.of(levels[index % levels.length]).on.tick(null, handler));
+			ownHandlers.forEach(handler => Emitter.of(Level2).on.tick(null, handler));
+
+			return {
+				create: () => new Level4(),
+				emit (hosts, iterations) {
+					const instances = hosts as EmitterRoot[];
+					for (let index = 0; index < iterations; index++) {
+						instances[index % instances.length].event.emit.tick(index);
+					}
+				},
+				first (hosts, iterations) {
+					const instances = hosts as EmitterRoot[];
+					for (let index = 0; index < iterations; index++) {
+						sink += instances[index % instances.length].event.first.tick(index) ?? 0;
+					}
+				},
+				reduce (hosts, iterations) {
+					const instances = hosts as EmitterRoot[];
+					for (let index = 0; index < iterations; index++) {
+						sink += instances[index % instances.length].event.reduce.tick(index);
+					}
+				},
+				touch (host) {
+					const instance = host as EmitterRoot;
+					instance.event.emit.tick(1);
+					instance.event.emit.other(1);
+					instance.event.first.tick(1);
+					instance.event.reduce.third(1);
+				},
+				subscribeInstance (host, handler) {
+					(host as EmitterRoot).event.on.tick(null, handler);
+				},
+			};
+		},
+	};
 }
-
-const kitsuiAdapter: BenchAdapter = {
-	name: "kitsui",
-	fixture (classHandlers, ownHandlers) {
-		class Level1 extends EmitterRoot { }
-		class Level2 extends Level1 { }
-		class Level3 extends Level2 { }
-		class Level4 extends Level3 { }
-		const levels = [Level4, Level3, Level2, Level1, EmitterRoot];
-		classHandlers.forEach((handler, index) => Emitter.of(levels[index % levels.length]).on.tick(null, handler));
-		ownHandlers.forEach(handler => Emitter.of(Level2).on.tick(null, handler));
-
-		return {
-			create: () => new Level4(),
-			emit (hosts, iterations) {
-				const instances = hosts as EmitterRoot[];
-				for (let index = 0; index < iterations; index++) {
-					instances[index % instances.length].event.emit.tick(index);
-				}
-			},
-			first (hosts, iterations) {
-				const instances = hosts as EmitterRoot[];
-				for (let index = 0; index < iterations; index++) {
-					sink += instances[index % instances.length].event.first.tick(index) ?? 0;
-				}
-			},
-			reduce (hosts, iterations) {
-				const instances = hosts as EmitterRoot[];
-				for (let index = 0; index < iterations; index++) {
-					sink += instances[index % instances.length].event.reduce.tick(index);
-				}
-			},
-			touch (host) {
-				const instance = host as EmitterRoot;
-				instance.event.emit.tick(1);
-				instance.event.emit.other(1);
-				instance.event.first.tick(1);
-				instance.event.reduce.third(1);
-			},
-			subscribeInstance (host, handler) {
-				(host as EmitterRoot).event.on.tick(null, handler);
-			},
-		};
-	},
-};
 
 let sink = 0;
 
@@ -216,7 +220,7 @@ interface FilterFixture {
  * The states saying whether a subscription handles a host are shared per type, or with `perHost`, each host's own, as states forwarded
  * from a host's own type would be.
  */
-function filterHosts (mode: FilterMode, instanceSubs: boolean, perHost: boolean): FilterFixture {
+function filterHosts ({ Emitter, Owner, State }: Kitsui, mode: FilterMode, instanceSubs: boolean, perHost: boolean): FilterFixture {
 	class Doodad {
 		readonly event = new Emitter<this, DoodadEvents>(this);
 		readonly own: Array<State<boolean>>;
@@ -263,11 +267,11 @@ function filterHosts (mode: FilterMode, instanceSubs: boolean, perHost: boolean)
 	};
 }
 
-function measureFilters (mode: FilterMode): Measurement {
+function measureFilters (kitsui: Kitsui, mode: FilterMode): Measurement {
 	const results: Record<string, number> = {};
 	const iterations = FILTER_HOSTS * FILTER_ROUNDS;
 	for (const [instanceSubs, perHost] of [[false, false], [true, false], [false, true], [true, true]]) {
-		const { flip, hosts } = filterHosts(mode, instanceSubs, perHost);
+		const { flip, hosts } = filterHosts(kitsui, mode, instanceSubs, perHost);
 		const label = `${FILTER_SUBS} class subs${instanceSubs ? " + 1 instance sub" : ""}${perHost ? ", states per host" : ""}, ${FILTER_HOSTS} hosts`;
 		results[`emit after a state change ${label} ns`] = fastestNanoseconds(iterations, () => {
 			for (let round = 0; round < FILTER_ROUNDS; round++) {
@@ -303,6 +307,83 @@ function measureFilters (mode: FilterMode): Measurement {
 	return { adapter: mode, results };
 }
 
+const COLD_HOSTS = 6200;
+const COLD_TYPES = 60;
+const COLD_STRIDE = 32;
+const COLD_ROUNDS = 400;
+const COLD_PADDING = 40;
+const COLD_CHURN = 2000;
+
+/** Which class subscriptions the cold hosts' class has: none, wheres no host passes, or wheres a tenth of hosts pass. */
+type ColdSetup = "no subs" | "where nobody passes" | "where 1 in 10 passes";
+
+/** A seeded shuffle, so every run visits hosts in the same scattered order. */
+function shuffled<T> (items: readonly T[]): T[] {
+	const result = items.slice();
+	let seed = 12345;
+	for (let index = result.length - 1; index > 0; index--) {
+		seed = Math.imul(seed, 1103515245) + 12345 & 0x7fffffff;
+		const other = seed % (index + 1);
+		[result[index], result[other]] = [result[other], result[index]];
+	}
+
+	return result;
+}
+
+/**
+ * Thousands of padded hosts visited sparsely in a scattered order, with garbage made between rounds, like a game ticking a few scheduled
+ * doodads at a time: each emit finds its host's objects out of cache, so the cost is the objects an emit has to reach.
+ */
+function measureColdHosts ({ Emitter, Owner, State }: Kitsui): Measurement {
+	const results: Record<string, number> = {};
+	for (const setup of ["no subs", "where nobody passes", "where 1 in 10 passes"] satisfies ColdSetup[]) {
+		class Doodad {
+			readonly event = new Emitter<this, DoodadEvents>(this);
+			readonly padding = new Array<number>(COLD_PADDING).fill(0);
+
+			constructor (readonly type: number) { }
+		}
+
+		const owner = Owner();
+		const handlers = createHandlers(FILTER_SUBS, `cold ${setup}`);
+		for (let index = 0; index < FILTER_SUBS && setup !== "no subs"; index++) {
+			const states = Array.from({ length: COLD_TYPES }, (_, type) => State(owner, setup === "where 1 in 10 passes" && type % FILTER_SUBS === index));
+			const where = Emitter.of(Doodad).where(doodad => states[doodad.type]);
+			where.on.tick(null, handlers[index]);
+			where.on.pick(null, handlers[index]);
+		}
+
+		const hosts = shuffled(Array.from({ length: COLD_HOSTS }, (_, index) => new Doodad(index % COLD_TYPES)));
+		let churn: object[] = [];
+		// Compiled per setup, so each setup's emit call site sees only its own class, whatever ran before it.
+		const cold = (name: string, body: string): void => {
+			const emitOne = new Function("host", "round", `/* ${setup} */ return ${body};`) as (host: Doodad, round: number) => number | undefined;
+			let best = Infinity;
+			for (let attempt = 0; attempt < MEASURED_RUNS; attempt++) {
+				let elapsed = 0n;
+				for (let round = 0; round < COLD_ROUNDS; round++) {
+					churn = Array.from({ length: COLD_CHURN }, (_, index) => ({ index, round }));
+					const start = process.hrtime.bigint();
+					for (let index = round % COLD_STRIDE; index < hosts.length; index += COLD_STRIDE) {
+						sink += emitOne(hosts[index], round) ?? 0;
+					}
+					elapsed += process.hrtime.bigint() - start;
+				}
+				best = Math.min(best, Number(elapsed) / (COLD_ROUNDS * Math.floor(hosts.length / COLD_STRIDE)));
+			}
+			results[`${name}, ${setup}, ${COLD_HOSTS} cold hosts ns`] = best;
+		};
+
+		cold("first", "host.event.first.pick(round)");
+		cold("emit", "void host.event.emit.tick(round)");
+		cold("emit called by name", "void host.event.emit(\"tick\", round)");
+		sink += churn.length;
+		owner.dispose();
+	}
+
+	return { adapter: "cold", results };
+}
+
 function print (measurements: readonly Measurement[]): void {
 	const names = Object.keys(measurements[0]?.results ?? {});
 	const width = Math.max(...names.map(name => name.length));
@@ -317,10 +398,12 @@ async function main (): Promise<void> {
 		options: {
 			adapter: { multiple: true, type: "string" },
 			save: { type: "string" },
+			source: { type: "string" },
 		},
 	});
 
-	const adapters = [kitsuiAdapter];
+	const kitsui = await loadKitsui(values.source);
+	const adapters = [kitsuiAdapter(kitsui)];
 	for (const modulePath of values.adapter ?? []) {
 		const loaded = await import(pathToFileURL(path.resolve(modulePath)).href) as { default: BenchAdapter };
 		adapters.push(loaded.default);
@@ -329,14 +412,17 @@ async function main (): Promise<void> {
 	const measurements = adapters.map(measure);
 	print(measurements);
 	console.log();
-	const filterMeasurements = [measureFilters("handler check"), measureFilters("where")];
+	const filterMeasurements = [measureFilters(kitsui, "handler check"), measureFilters(kitsui, "where")];
 	print(filterMeasurements);
+	console.log();
+	const coldMeasurements = [measureColdHosts(kitsui)];
+	print(coldMeasurements);
 	console.log(`(sink ${sink})`);
 
 	if (values.save) {
-		const directory = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".bench");
+		const directory = path.join(projectRoot, ".bench");
 		await mkdir(directory, { recursive: true });
-		await writeFile(path.join(directory, `${values.save}.json`), `${JSON.stringify([...measurements, ...filterMeasurements], null, "\t")}\n`, "utf8");
+		await writeFile(path.join(directory, `${values.save}.json`), `${JSON.stringify([...measurements, ...filterMeasurements, ...coldMeasurements], null, "\t")}\n`, "utf8");
 	}
 }
 
