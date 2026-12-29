@@ -74,9 +74,16 @@ function resolveAnimationReference (reference: string): StyleAnimation | undefin
 export type StyleDefinition = (
 	& { [KEY in keyof CSSStyleDeclaration as CSSStyleDeclaration[KEY] extends string ? KEY extends "animationName" ? never : KEY : never]?: StyleValue | null | undefined }
 	& { [KEY in `$${string}`]?: StyleValue | null | undefined }
-	& { [KEY in `{${string}}`]?: StyleDefinition | null | undefined }
+	& StyleNestedDefinition
 	& { animationName?: readonly StyleAnimation[] | StyleAnimation | "none" | null | undefined }
 );
+
+/**
+ * The nested blocks of a {@link StyleDefinition}, keyed `{selector}` or `{@query}`, and nothing at the top level. Fragment helpers such
+ * as {@link mediaQuery} and {@link whenHover} return this, so spreading one keeps the definition before it intact, an animated one
+ * included.
+ */
+export type StyleNestedDefinition = { [KEY in `{${string}}`]?: StyleDefinition | null | undefined };
 
 type StyleContainerSize = "inline-size" | "size";
 
@@ -115,21 +122,21 @@ type StyleContainerDefinition = {
 };
 
 interface StyleContainerSizeQueries {
-	query (expression: QueryExpression, definition: StyleDefinition): StyleDefinition;
+	query (expression: QueryExpression, definition: StyleDefinition): StyleNestedDefinition;
 }
 
 interface StyleContainerStyleQueries {
-	style (expression: QueryExpression, definition: StyleDefinition): StyleDefinition;
-	styleProperty (propertyName: StyleContainerPropertyName, value: StyleValue, definition: StyleDefinition): StyleDefinition;
+	style (expression: QueryExpression, definition: StyleDefinition): StyleNestedDefinition;
+	styleProperty (propertyName: StyleContainerPropertyName, value: StyleValue, definition: StyleDefinition): StyleNestedDefinition;
 }
 
 interface StyleContainerScrollStateQueries {
-	scrollState (expression: QueryExpression, definition: StyleDefinition): StyleDefinition;
-	scrolled (direction: StyleContainerScrollDirection, definition: StyleDefinition): StyleDefinition;
-	scrollable (direction: StyleContainerScrollDirection, definition: StyleDefinition): StyleDefinition;
-	snapped (axis: StyleContainerSnappedAxis, definition: StyleDefinition): StyleDefinition;
-	stuck (definition: StyleDefinition): StyleDefinition;
-	stuck (side: StyleContainerStuckSide, definition: StyleDefinition): StyleDefinition;
+	scrollState (expression: QueryExpression, definition: StyleDefinition): StyleNestedDefinition;
+	scrolled (direction: StyleContainerScrollDirection, definition: StyleDefinition): StyleNestedDefinition;
+	scrollable (direction: StyleContainerScrollDirection, definition: StyleDefinition): StyleNestedDefinition;
+	snapped (axis: StyleContainerSnappedAxis, definition: StyleDefinition): StyleNestedDefinition;
+	stuck (definition: StyleDefinition): StyleNestedDefinition;
+	stuck (side: StyleContainerStuckSide, definition: StyleDefinition): StyleNestedDefinition;
 }
 
 type StyleContainer<OPTIONS extends StyleContainerOptions> = (
@@ -819,18 +826,18 @@ export const StyleFontFace = Marker.builder<[definition: FontFaceDefinition]>({
 	}
 });
 
-function spreadableSelector (selector: string, definition: StyleDefinition): StyleDefinition {
+function spreadableSelector (selector: string, definition: StyleDefinition): StyleNestedDefinition {
 	selector = selector.includes("&") ? selector : `&${selector}`;
-	return { [`{${selector}}`]: definition } as unknown as StyleDefinition;
+	return { [`{${selector}}`]: definition };
 }
 
-function spreadableQuery (query: string, definition: StyleDefinition): StyleDefinition
-function spreadableQuery (query: string, selector: string, definition: StyleDefinition): StyleDefinition
-function spreadableQuery (query: string, selectorOrDefinition: string | StyleDefinition, definition?: StyleDefinition): StyleDefinition {
+function spreadableQuery (query: string, definition: StyleDefinition): StyleNestedDefinition
+function spreadableQuery (query: string, selector: string, definition: StyleDefinition): StyleNestedDefinition
+function spreadableQuery (query: string, selectorOrDefinition: string | StyleDefinition, definition?: StyleDefinition): StyleNestedDefinition {
 	definition = typeof selectorOrDefinition === "string" ? definition! : selectorOrDefinition;
 	const selector = typeof selectorOrDefinition === "string" ? selectorOrDefinition : "&";
 	query = query.startsWith("@") ? query.slice(1) : query;
-	return { [`{@${query}} {${selector}}`]: definition } as unknown as StyleDefinition;
+	return { [`{@${query}} {${selector}}`]: definition };
 }
 
 /** Whether `expression` is a parenthesized query; one that isn't is reported, and its query block is left out. */
@@ -843,7 +850,7 @@ function checkQueryExpression (expression: string): boolean {
 	return true;
 }
 
-function spreadableContainerQuery (containerName: string, query: string, definition: StyleDefinition): StyleDefinition {
+function spreadableContainerQuery (containerName: string, query: string, definition: StyleDefinition): StyleNestedDefinition {
 	return spreadableQuery(`@container ${containerName} ${query}`, definition);
 }
 
@@ -898,7 +905,7 @@ function createStyleContainer<const OPTIONS extends StyleContainerOptions> (name
 	const methodDefinitions: PropertyDescriptorMap = {};
 	if (options.size) {
 		methodDefinitions.query = {
-			value: (expression: QueryExpression, definition: StyleDefinition): StyleDefinition => {
+			value: (expression: QueryExpression, definition: StyleDefinition): StyleNestedDefinition => {
 				return checkQueryExpression(expression) ? spreadableContainerQuery(name, expression, definition) : {};
 			},
 		};
@@ -906,12 +913,12 @@ function createStyleContainer<const OPTIONS extends StyleContainerOptions> (name
 
 	if (options.style === true) {
 		methodDefinitions.style = {
-			value: (expression: QueryExpression, definition: StyleDefinition): StyleDefinition => {
+			value: (expression: QueryExpression, definition: StyleDefinition): StyleNestedDefinition => {
 				return checkQueryExpression(expression) ? spreadableContainerQuery(name, `style(${expression})`, definition) : {};
 			},
 		};
 		methodDefinitions.styleProperty = {
-			value: (propertyName: StyleContainerPropertyName, value: StyleValue, definition: StyleDefinition): StyleDefinition => {
+			value: (propertyName: StyleContainerPropertyName, value: StyleValue, definition: StyleDefinition): StyleNestedDefinition => {
 				return spreadableContainerQuery(name, `style(${toCssPropertyName(propertyName)}: ${compileStyleValue(value)})`, definition);
 			},
 		};
@@ -919,19 +926,19 @@ function createStyleContainer<const OPTIONS extends StyleContainerOptions> (name
 
 	if (options.scrollState === true) {
 		methodDefinitions.scrollState = {
-			value: (expression: QueryExpression, definition: StyleDefinition): StyleDefinition => {
+			value: (expression: QueryExpression, definition: StyleDefinition): StyleNestedDefinition => {
 				return checkQueryExpression(expression) ? spreadableContainerQuery(name, `scroll-state(${expression})`, definition) : {};
 			},
 		};
 		for (const feature of ["scrolled", "scrollable", "snapped"] as const) {
 			methodDefinitions[feature] = {
-				value: (value: string, definition: StyleDefinition): StyleDefinition => {
+				value: (value: string, definition: StyleDefinition): StyleNestedDefinition => {
 					return spreadableContainerQuery(name, `scroll-state(${feature}: ${value})`, definition);
 				},
 			};
 		}
 		methodDefinitions.stuck = {
-			value: (sideOrDefinition: StyleContainerStuckSide | StyleDefinition, definition?: StyleDefinition): StyleDefinition => {
+			value: (sideOrDefinition: StyleContainerStuckSide | StyleDefinition, definition?: StyleDefinition): StyleNestedDefinition => {
 				if (typeof sideOrDefinition === "string") {
 					return spreadableContainerQuery(name, `scroll-state(stuck: ${sideOrDefinition})`, definition!);
 				}
@@ -961,13 +968,13 @@ function createStyleContainer<const OPTIONS extends StyleContainerOptions> (name
  * // .article { color: #ccc }
  * // .article h1 { color: #fff; font-size: 22px }
  */
-export function elements (tagName: keyof HTMLElementTagNameMap, definition: StyleDefinition): StyleDefinition {
+export function elements (tagName: keyof HTMLElementTagNameMap, definition: StyleDefinition): StyleNestedDefinition {
 	return spreadableSelector(`& ${tagName}`, definition);
 };
 
 function state (selector: string) {
 	selector = selector.startsWith(":") ? selector : `:${selector}`;
-	return function (definition: StyleDefinition): StyleDefinition {
+	return function (definition: StyleDefinition): StyleNestedDefinition {
 		return spreadableSelector(selector, definition);
 	}
 }
@@ -1019,7 +1026,7 @@ export const whenNotFirst = state("not(:first-child)");
  * // .item { margin: 8px 0 }
  * // .item + :where(.item) { margin-top: 0 }
  */
-export const whenAfterSelf = function (definition: StyleDefinition): StyleDefinition {
+export const whenAfterSelf = function (definition: StyleDefinition): StyleNestedDefinition {
 	return spreadableSelector("& + :where(&)", definition);
 }
 
@@ -1252,7 +1259,7 @@ export const whenFocusAnySelf = state("focus:not(:has(:focus))");
 
 function pseudo (name: string) {
 	const selector  = name.startsWith("::") ? name : `::${name}`;
-	return function (definition: StyleDefinition): StyleDefinition {
+	return function (definition: StyleDefinition): StyleNestedDefinition {
 		return spreadableSelector(selector, definition);
 	}
 }
@@ -1305,7 +1312,7 @@ export const pseudoAfter = pseudo("after");
  * // .page { padding: 12px }
  * // }
  */
-export function mediaQuery (expression: QueryExpression, definition: StyleDefinition): StyleDefinition {
+export function mediaQuery (expression: QueryExpression, definition: StyleDefinition): StyleNestedDefinition {
 	return checkQueryExpression(expression) ? spreadableQuery(`@media ${expression}`, definition) : {};
 }
 
@@ -1328,7 +1335,7 @@ export function mediaQuery (expression: QueryExpression, definition: StyleDefini
  * // .card { background: #f5f5f5; color: #1a1a1a }
  * // }
  */
-export function lightScheme (definition: StyleDefinition): StyleDefinition {
+export function lightScheme (definition: StyleDefinition): StyleNestedDefinition {
 	return mediaQuery("(prefers-color-scheme: light)", definition);
 }
 
@@ -1351,7 +1358,7 @@ export function lightScheme (definition: StyleDefinition): StyleDefinition {
  * // .card { background: #1a1a1a; color: #e4e4e4 }
  * // }
  */
-export function darkScheme (definition: StyleDefinition): StyleDefinition {
+export function darkScheme (definition: StyleDefinition): StyleNestedDefinition {
 	return mediaQuery("(prefers-color-scheme: dark)", definition);
 }
 
@@ -1369,7 +1376,7 @@ export function darkScheme (definition: StyleDefinition): StyleDefinition {
  * });
  * // .details:open { border-color: #a3e635 }
  */
-export function whenOpen (definition: StyleDefinition): StyleDefinition {
+export function whenOpen (definition: StyleDefinition): StyleNestedDefinition {
 	return spreadableSelector(":open", definition);
 }
 
@@ -1387,6 +1394,6 @@ export function whenOpen (definition: StyleDefinition): StyleDefinition {
  * });
  * // .details:not(:open) { border-color: #e4e4e4 }
  */
-export function whenClosed (definition: StyleDefinition): StyleDefinition {
+export function whenClosed (definition: StyleDefinition): StyleNestedDefinition {
 	return spreadableSelector(":not(:open)", definition);
 }

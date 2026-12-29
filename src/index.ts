@@ -128,7 +128,7 @@ export {
     whenOdd,
     whenOpen
 } from "./component/Style";
-export type { AnimatedStyleDefinition, FontFaceDefinition, KeyframesDefinition, QueryExpression, StyleDefinition, StyleValue } from "./component/Style";
+export type { AnimatedStyleDefinition, FontFaceDefinition, KeyframesDefinition, QueryExpression, StyleDefinition, StyleNestedDefinition, StyleValue } from "./component/Style";
 export { StyleManipulator } from "./component/StyleManipulator";
 export type { StyleAttributeDefinition, StyleAttributeInput, StyleAttributeValue, StyleAttributeValueInput } from "./component/StyleManipulator";
 export { StyleTokens } from "./component/StyleTokens";

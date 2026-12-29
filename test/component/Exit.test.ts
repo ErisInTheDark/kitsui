@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Component } from "../../src/component/Component";
 import breakdownExtension from "../../src/component/extensions/breakdownExtension";
 import placeExtension, { type Place } from "../../src/component/extensions/placeExtension";
-import { Style, StyleAnimation } from "../../src/component/Style";
+import { darkScheme, mediaQuery, Style, StyleAnimation, whenHover } from "../../src/component/Style";
 import { Owner, State } from "../../src/state/State";
 import { reportedBy } from "../utility/captureReported";
 import { FakeAnimation, fakeAnimations } from "../utility/fakeAnimations";
@@ -283,6 +283,18 @@ describe("class.exit", () => {
 		const component = Component("div");
 		// @ts-expect-error A style playing no StyleAnimation has no exit to play.
 		component.class.exit(Style.Class("exit-test-plain", { color: "red" }));
+		component.remove();
+	});
+
+	it("stays animated when nested-only fragments are spread after the animation", () => {
+		const fade = StyleAnimation("exit-test-spread-fade", { to: { opacity: 0 } });
+		const animated = { animationName: fade, animationDuration: "1s" };
+		const base = Style.Class("exit-test-spread-base", { color: "red" });
+		const component = Component("div")
+			.class.exit(Style.Class("exit-test-spread-media", { ...animated, ...mediaQuery("(prefers-reduced-motion: reduce)", { animationName: "none" }) }))
+			.class.exit(Style.after(base).Class("exit-test-spread-after", { ...animated, ...darkScheme({ color: "blue" }), ...whenHover({ color: "green" }) }));
+		// @ts-expect-error A top-level animationName of "none" spread after it can switch the animation off.
+		component.class.exit(Style.Class("exit-test-spread-top", { ...animated, ...Style({ animationName: "none" }) }));
 		component.remove();
 	});
 });
