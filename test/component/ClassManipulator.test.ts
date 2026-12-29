@@ -6,6 +6,7 @@ import { Style, StyleAnimation } from "../../src/component/Style";
 import triggerExtension from "../../src/state/extensions/triggerExtension";
 import { Owner, State } from "../../src/state/State";
 import { reportedBy } from "../utility/captureReported";
+import { FakeAnimation, fakeAnimations } from "../utility/fakeAnimations";
 
 placeExtension();
 triggerExtension();
@@ -273,36 +274,7 @@ describe("ClassManipulator", () => {
 	});
 });
 
-/** A CSS animation as the Web Animations API reports it, running while its host element has the class that plays it. */
-class FakeAnimation {
-	playState: AnimationPlayState = "running";
-	currentTime: number | null = 120;
-	readonly play = vi.fn(() => {
-		this.playState = "running";
-	});
-	readonly effect: { readonly target: Element };
-
-	constructor (readonly animationName: string, readonly host: Element, readonly className: string, target: Element = host) {
-		this.effect = { target };
-	}
-
-	finish (): void {
-		this.playState = "finished";
-		this.effect.target.dispatchEvent(new AnimationEvent("animationend", { animationName: this.animationName, bubbles: true }));
-		if (!this.host.classList.contains(this.className)) {
-			this.playState = "running";
-			this.currentTime = 120;
-		}
-	}
-}
-
-/** happy-dom has no Web Animations API: serves `getAnimations` from fakes that run while their host has their class. */
-function fakeAnimations (element: HTMLElement, ...animations: FakeAnimation[]): void {
-	element.getAnimations = () => animations
-		.filter(animation => animation.host.classList.contains(animation.className) && animation.playState !== "finished") as unknown as Animation[];
-}
-
-function shakeStyle (name: string): { readonly style: Style.Class; readonly animation: string } {
+function shakeStyle (name: string): { readonly style: Style.Animated; readonly animation: string } {
 	const keyframes = StyleAnimation(`${name}-keyframes`, { to: { opacity: 0 } });
 	return { style: Style.Class(name, { animationName: keyframes }), animation: keyframes.name };
 }
@@ -452,12 +424,16 @@ describe("ClassManipulator.animate", () => {
 		hitOwner.dispose();
 	});
 
-	it("rejects a style without animations and reports use after removal", () => {
+	it("accepts only animated styles and reports use after removal", () => {
 		const component = mountedComponent();
 		const still = Style.Class("class-animate-still", { color: "red" });
+		const nested = Style.after(still).Class("class-animate-after", { animationName: StyleAnimation("class-animate-after-keyframes", { to: { opacity: 0 } }) });
 		const { style } = shakeStyle("class-animate-late");
 
-		expect(() => component.class.animate(still)).toThrow(TypeError);
+		// @ts-expect-error A style playing no StyleAnimation has nothing to animate.
+		expect(reportedBy(() => component.class.animate(still))).toEqual([]);
+		expect(component.element.classList.contains(still.className)).toBe(false);
+		component.class.animate(nested);
 
 		component.remove();
 		expect(reportedBy(() => component.class.animate(style))).toHaveLength(1);

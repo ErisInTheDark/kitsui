@@ -3,6 +3,7 @@ import { Owner, State, type CleanupFunction } from "../state/State";
 import { rejectDisposed } from "../utility/rejectDisposed";
 import ClassAnimation from "./ClassAnimation";
 import DeterminerMap from "./DeterminerMap";
+import { declareExit } from "./Exit";
 import { Style } from "./Style";
 
 /**
@@ -283,17 +284,13 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * @param triggers What plays it: an event from `when`, a state change from `state.when(filter)`, `state.whenTruthy` or
 	 * `state.whenFalsy`, a state on any change, an owner disposing or a promise settling.
 	 * @returns The owner of this manipulator.
-	 * @throws TypeError when the style plays no animation or a trigger is not a trigger.
+	 * @throws TypeError when a trigger is not a trigger.
 	 *
 	 * @example
 	 * bar.class.animate(shakeStyle, health.when((next, previous) => next < previous));
 	 * bar.class.animate(shakeStyle); // play once now, keeping the trigger above
 	 */
-	animate (style: Style.Class, ...triggers: Emitter.Trigger[]): OWNER {
-		if (style.animationNames.size === 0) {
-			throw new TypeError(`Style '${style.className}' plays no StyleAnimation, so it has nothing to animate.`);
-		}
-
+	animate (style: Style.Animated, ...triggers: Emitter.Trigger[]): OWNER {
 		if (this.rejectDisposed()) {
 			return this.owner;
 		}
@@ -308,6 +305,26 @@ export class ClassManipulator<OWNER extends Owner> {
 			animation.attach(trigger);
 		}
 
+		return this.owner;
+	}
+
+	/**
+	 * Declares the style this element plays as it leaves: when a state takes the component out (a `place` or `*When` placement
+	 * turning empty or false, a selection state moving off it, a breakdown omitting it), the style's animations play where it sits,
+	 * and the removal follows once they end. The state bringing it back meanwhile cancels the exit. Commands such as `remove`, owner
+	 * disposal and `clear` stay immediate, as does any removal while detached or with nothing playing.
+	 * @param style The exit style, or null to clear the declaration. A running exit keeps its style; the next one uses this.
+	 * @returns The owner of this manipulator.
+	 *
+	 * @example
+	 * box.class.exit(fadeOutStyle).place(owner, Place => shownPlace);
+	 */
+	exit (style: Style.Animated | null): OWNER {
+		if (this.rejectDisposed()) {
+			return this.owner;
+		}
+
+		declareExit(this.element, this.owner, style);
 		return this.owner;
 	}
 

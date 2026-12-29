@@ -16,6 +16,7 @@ import {
 	type DOMParent,
 	type DOMPlacement,
 } from "../DOMTree";
+import { cancelExit, finishExit, runExit } from "../Exit";
 import { Marker } from "../Marker";
 import { placementAuthorityOwner, replacePlacementAuthority, type PlacementAuthority } from "../PlacementAuthority";
 
@@ -456,8 +457,14 @@ function controlPlacement (
 	let releaseStateCleanup: CleanupFunction = noop;
 	let controllerActive = true;
 
+	const park = () => {
+		movePlacedComponent(component, { type: "append", parent: storage }, () => { });
+		component["refreshOrphanCheck"]();
+	};
+
 	const cleanup = (preservePosition = false) => {
 		if (!controllerActive) return;
+		finishExit(component.element);
 		controllerActive = false;
 		runCleanupSteps([
 			releaseOwnerCleanup,
@@ -477,8 +484,7 @@ function controlPlacement (
 	const syncPlace = (place: Place | null) => {
 		if (!authority.isCurrent()) return;
 		if (!place) {
-			movePlacedComponent(component, { type: "append", parent: storage }, () => { });
-			component["refreshOrphanCheck"]();
+			runExit(component.element, park);
 			return;
 		}
 
@@ -486,11 +492,11 @@ function controlPlacement (
 
 		if (!isDOMParent(parentNode)) {
 			console.error("Placement marker was removed. Treating placement as null.");
-			movePlacedComponent(component, { type: "append", parent: storage }, () => { });
-			component["refreshOrphanCheck"]();
+			runExit(component.element, park);
 			return;
 		}
 
+		cancelExit(component.element);
 		if (DOMTree.contains(component.element, parentNode)) {
 			console.error(recursiveTreeErrorMessage);
 			return;

@@ -138,11 +138,27 @@ type StyleContainer<OPTIONS extends StyleContainerOptions> = (
 	& (OPTIONS extends { scrollState: true } ? StyleContainerScrollStateQueries : object)
 );
 
+/**
+ * A style definition that plays at least one {@link StyleAnimation} through `animationName`, so the style made from it is a
+ * {@link Style.Animated}. Helpers returning animation longhands can declare this to keep their styles animated.
+ */
+export type AnimatedStyleDefinition = StyleDefinition & { animationName: StyleAnimation | readonly StyleAnimation[] };
+
+type StyleClassFactory = {
+	(className: string, definition: AnimatedStyleDefinition): Style.Animated;
+	(className: string, definition: StyleDefinition): Style.Class<false>;
+};
+
 type StyleClassConstructor = {
-	(className: string, definition: StyleDefinition): Style.Class;
-	new(className: string, definition: StyleDefinition): Style.Class;
+	(className: string, definition: AnimatedStyleDefinition): Style.Animated;
+	(className: string, definition: StyleDefinition): Style.Class<false>;
+	new(className: string, definition: AnimatedStyleDefinition): Style.Animated;
+	new(className: string, definition: StyleDefinition): Style.Class<false>;
 	prototype: Style.Class;
 };
+
+/** Type-only brand: whether a style class's definition plays a StyleAnimation through `animationName`. */
+declare const animatedBrand: unique symbol;
 
 const styleRegistry = new Map<string, Style.Class>();
 const styleOrder: Style.Class[] = [];
@@ -316,7 +332,8 @@ function getStyleElement (): HTMLStyleElement | null {
 }
 
 /** @group Style.Class */
-class StyleClass {
+class StyleClass<ANIMATED extends boolean = boolean> {
+	declare readonly [animatedBrand]: ANIMATED;
 	readonly className: string;
 	readonly afterClassNames: readonly string[];
 	readonly definition: Readonly<StyleDefinition>;
@@ -473,13 +490,26 @@ function createStyle (
  * const card = Style.Class("card", { ...flexColumn, padding: "12px" });
  * const sidebar = Style.Class("sidebar", { ...flexColumn, width: "200px" });
  */
+export function Style (definition: AnimatedStyleDefinition): AnimatedStyleDefinition;
+export function Style (definition: StyleDefinition): StyleDefinition;
 export function Style (definition: StyleDefinition): StyleDefinition {
 	return definition;
 }
 
 export namespace Style {
-	/** @group Style.Class */
-	export type Class = StyleClass;
+	/**
+	 * A registered CSS class. `ANIMATED` is whether its definition plays a {@link StyleAnimation} through `animationName`,
+	 * which `class.animate` and `class.exit` require.
+	 * @group Style.Class
+	 */
+	export type Class<ANIMATED extends boolean = boolean> = StyleClass<ANIMATED>;
+
+	/**
+	 * A style class whose definition plays at least one {@link StyleAnimation} through `animationName`. Interpolated shorthands
+	 * such as `` animation: `${fade} 1s` `` are strings to the type system, so animated styles use `animationName` and longhands.
+	 * @group Style.Class
+	 */
+	export type Animated = StyleClass<true>;
 
 	/** A spreadable named CSS query container with methods gated by its configured capabilities. */
 	export type Container<CAPABILITIES extends StyleContainerOptions = StyleContainerOptions> = StyleContainer<CAPABILITIES>;
@@ -541,11 +571,9 @@ export namespace Style {
 	 * const accent = Style.after(base).Class("accent", { color: "red" });
 	 * // In the stylesheet, .base appears before .accent
 	 */
-	export function after (...classes: Style.Class[]) {
+	export function after (...classes: Style.Class[]): { readonly Class: StyleClassFactory } {
 		return {
-			Class (className: string, definition: StyleDefinition): Style.Class {
-				return createStyle(className, definition, classes);
-			},
+			Class: ((className: string, definition: StyleDefinition): Style.Class => createStyle(className, definition, classes)) as StyleClassFactory,
 		};
 	}
 

@@ -320,7 +320,7 @@ describe("build:docs pipeline", () => {
 			"Part only builds, registers, or reuses a Component; it never places that Component.",
 			"Part builders must return an ownerless, unplaced Component root.",
 			"If the handler throws, recorded structural intents still commit, omission reconciliation is skipped, and there is no rollback.",
-			"After a successful pass, omitted parts are disposed and stale or disposed relative references are ignored.",
+			"After a successful pass, omitted parts are disposed once their declared class exit has played, and stale or disposed relative references are ignored.",
 			"Placement does not transfer Breakdown lifetime.",
 			"Mount fires once after the transaction closes and materializes. It means managed-parent placement, not document connectivity.",
 			"Nested Breakdown calls join the outer transaction.",
@@ -452,7 +452,7 @@ describe("build:docs pipeline", () => {
 		const styleClassConstructorDeclaration = declarationSlice(styleHtml, "StyleClassConstructor");
 		expect(styleClassConstructorDeclaration.includes('class="docs-signature docs-signature-accent-method"'), "Signature boxes should use method accent styling").toBe(true);
 		const styleClassConstructorSignatureCount = (styleClassConstructorDeclaration.match(/class="docs-signature docs-signature-accent-method"/gu) ?? []).length;
-		expect(styleClassConstructorSignatureCount, "Paired call/constructor signatures should render in a single signature container").toBe(1);
+		expect(styleClassConstructorSignatureCount, "Each call/constructor overload pair should render in one signature container").toBe(2);
 		expect(styleClassConstructorDeclaration.includes('<br>'), "Paired call/constructor signatures should render both forms in one signature code block").toBe(true);
 		const componentDeclaration = declarationSlice(componentHtml, "Component");
 		const componentSignatureSection = componentDeclaration.split('<div class="docs-declaration-children">')[0] ?? componentDeclaration;

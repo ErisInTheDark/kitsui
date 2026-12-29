@@ -8,6 +8,7 @@ import { AriaManipulator } from "./AriaManipulator";
 import { AttributeManipulator } from "./AttributeManipulator";
 import type { Falsy } from "./ClassManipulator";
 import { ClassManipulator } from "./ClassManipulator";
+import { cancelExit, finishExit, runExit } from "./Exit";
 import { markComponentBuilder } from "./ComponentComposition";
 import {
 	DOMTree,
@@ -1812,6 +1813,10 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 				return;
 			}
 
+			if (childComponent) {
+				cancelExit(childComponent.element);
+			}
+
 			const initialContainer = options.getContainer();
 			if (isDOMParent(initialContainer) && DOMTree.contains(resolvedNode, initialContainer)) {
 				console.error(recursiveTreeErrorMessage);
@@ -1856,35 +1861,38 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 				return;
 			}
 
-			const container = ensurePlaceholder();
+			ensurePlaceholder();
 
 			if (!active) {
 				return;
 			}
 
-			if (!container) {
-				if (DOMTree.parentOf(resolvedNode) !== storage) {
-					if (childComponent) {
-						moveKnownComponent(childComponent, storage, null);
-					}
-					else {
-						DOMTree.place([resolvedNode], { type: "append", parent: storage });
-					}
+			const stash = () => {
+				if (!active || DOMTree.parentOf(resolvedNode) === storage) {
+					return;
 				}
-				return;
-			}
 
-			if (DOMTree.parentOf(resolvedNode) !== storage) {
 				if (childComponent) {
 					moveKnownComponent(childComponent, storage, null);
 				}
 				else {
 					DOMTree.place([resolvedNode], { type: "append", parent: storage });
 				}
+			};
+
+			if (childComponent) {
+				runExit(childComponent.element, stash);
+			}
+			else {
+				stash();
 			}
 		};
 
 		const cleanup = this.trackStructuralCleanup((preservePosition = false) => {
+			if (childComponent) {
+				finishExit(childComponent.element);
+			}
+
 			const physicalOwnershipBoundary = DOMTree.parentOf(placeholder.node);
 			active = false;
 			runCleanupSteps([
@@ -1950,7 +1958,15 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		let markerWasInserted = false;
 		let stateCleanup: CleanupFunction = noop;
 		const getPhysicalOwnershipBoundary = () => DOMTree.parentOf(marker.node);
+		/** Deselected components still playing their exit; released when it ends. */
+		const exitingComponents = new Set<Component>();
+		const stopExiting = (component: Component) => {
+			if (exitingComponents.delete(component)) {
+				cancelExit(component.element);
+			}
+		};
 		controller.onSuppressed = (component) => {
+			stopExiting(component);
 			renderedComponents = renderedComponents.filter(rendered => rendered !== component);
 		};
 		renderedComponents = claimStatefulChildComponentSelection(initialComponents, this, controller);
@@ -1962,7 +1978,11 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 					continue;
 				}
 
-				cleanupSteps.push(() => releaseStatefulChildComponent(component, this, controller, getPhysicalOwnershipBoundary()));
+				exitingComponents.add(component);
+				cleanupSteps.push(() => runExit(component.element, () => {
+					exitingComponents.delete(component);
+					releaseStatefulChildComponent(component, this, controller, getPhysicalOwnershipBoundary());
+				}));
 			}
 
 			renderedComponents = renderedComponents.filter(component => nextComponents.has(component) && !component.disposed);
@@ -2021,6 +2041,9 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 						});
 				}
 
+				for (const component of nextComponents) {
+					stopExiting(component);
+				}
 				cleanupRenderedComponents(nextComponentSet);
 				if (!active) {
 					return;
@@ -2050,6 +2073,10 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		};
 
 		const cleanup = this.trackStructuralCleanup((preservePosition = false) => {
+			for (const component of [...exitingComponents]) {
+				finishExit(component.element);
+			}
+
 			const cleanupComponents = [...renderedComponents];
 			renderedComponents = [];
 			active = false;

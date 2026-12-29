@@ -3,6 +3,7 @@ import { cleanupAndRethrow, runCleanupSteps } from "../../utility/cleanup";
 import { rejectDisposed } from "../../utility/rejectDisposed";
 import { Component, type ComponentStaticExtensions } from "../Component";
 import { beginDOMTreeTransaction, DOMTree } from "../DOMTree";
+import { cancelExit, runExit } from "../Exit";
 
 type BreakdownPartBuilder<TPart> = (state: State<TPart>) => Component;
 type StatelessBreakdownPartBuilder = () => Component;
@@ -43,7 +44,8 @@ declare module "../Component" {
 		 * Explicitly place every returned part during each pass to establish its destination and order.
 		 *
 		 * If the handler throws, recorded structural intents still commit, omission reconciliation is skipped, and there is no rollback.
-		 * After a successful pass, omitted parts are disposed and stale or disposed relative references are ignored.
+		 * After a successful pass, omitted parts are disposed once their declared class exit has played, and stale or disposed relative references are ignored.
+		 * A part registered again while its exit plays is kept.
 		 * Placement does not transfer Breakdown lifetime.
 		 *
 		 * Mount fires once after the transaction closes and materializes. It means managed-parent placement, not document connectivity.
@@ -74,7 +76,8 @@ declare module "../Component" {
 		 * Explicitly place every returned part during each pass to establish its destination and order.
 		 *
 		 * If the handler throws, recorded structural intents still commit, omission reconciliation is skipped, and there is no rollback.
-		 * After a successful pass, omitted parts are disposed and stale or disposed relative references are ignored.
+		 * After a successful pass, omitted parts are disposed once their declared class exit has played, and stale or disposed relative references are ignored.
+		 * A part registered again while its exit plays is kept.
 		 * Placement does not transfer Breakdown lifetime.
 		 *
 		 * Mount fires once after the transaction closes and materializes. It means managed-parent placement, not document connectivity.
@@ -234,6 +237,7 @@ export default function breakdownExtension (): void {
 
 							const existing = parts.get(key) as PartRecord<TPart> | undefined;
 							if (existing) {
+								cancelExit(existing.component.element);
 								if (!isStateless) {
 									existing.state?.set(valueOrBuild as TPart);
 								}
@@ -294,7 +298,7 @@ export default function breakdownExtension (): void {
 
 						runCleanupSteps([...parts]
 							.filter(([key]) => !seenKeys.has(key))
-							.map(([key, record]) => () => removePart(key, record)));
+							.map(([key, record]) => () => runExit(record.component.element, () => removePart(key, record))));
 					} catch (error) {
 						renderFailed = true;
 						renderError = error;
