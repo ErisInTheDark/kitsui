@@ -1,5 +1,5 @@
 import { DerivedState } from "../DerivedState";
-import { DisposeLink, isOwner, linkCleanup, Owner, State, type StateEqualityFunction, type StateOptions } from "../State";
+import { DisposeLink, isOwner, linkCleanup, Owner, pushlessEpoch, pushlessMoved, State, type StateEqualityFunction, type StateOptions } from "../State";
 
 declare module "../State" {
 	interface StateExtensions<T> {
@@ -109,8 +109,12 @@ class ForwardState extends DerivedState {
 	private announced = 0;
 	/** The list form's last read, kept while every picked value is the same. */
 	private values: unknown[] | null = null;
-	/** A lazy forward's readers were told of a change and none has read since, so telling them again adds nothing. */
+	/**
+	 * A lazy forward's readers were told of a change and none has read since, so telling them again adds nothing, unless the
+	 * {@link pushlessEpoch} moved since: readers that heard then may have classified this as pushed, too early.
+	 */
 	private told = false;
+	private toldAt = -1;
 	// Unset while super() runs; a disposed owner disposes the state before construction finishes.
 	private readonly sourceDisposal: DisposeLink | undefined;
 
@@ -193,8 +197,9 @@ class ForwardState extends DerivedState {
 	 */
 	inputInvalidated (input: AnyState): void {
 		if (this.pickOnRead && this.linking === "lazy") {
-			if (!this.told) {
+			if (!this.told || this.toldAt !== pushlessEpoch()) {
 				this.told = true;
+				this.toldAt = pushlessEpoch();
 				this.passInvalidate();
 			}
 			return;
@@ -231,6 +236,10 @@ class ForwardState extends DerivedState {
 		const value = this.source.value;
 		if (!Object.is(value, this.selectedFor)) {
 			this.selectedFor = value;
+			// A lazy forward stops being pushless by picking, which nothing announces.
+			if (this.pickOnRead) {
+				pushlessMoved();
+			}
 			const picks = picked(this.select, value, this.list);
 			if (!samePicks(picks, this.picks)) {
 				this.picks = picks;

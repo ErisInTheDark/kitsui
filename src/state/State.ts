@@ -757,6 +757,22 @@ export function isOwner (value: unknown): value is Owner {
 	return value instanceof OwnerClass;
 }
 
+let pushlessEpochValue = 0;
+
+/**
+ * Moves whenever a state may have started or stopped being `_pushless` with no notification saying so, like a lazy forward picking
+ * or a model host's pull links changing. Readers that remember a state's `_pushless` trust it only within one epoch.
+ * @internal
+ */
+export function pushlessEpoch (): number {
+	return pushlessEpochValue;
+}
+
+/** @internal */
+export function pushlessMoved (): void {
+	pushlessEpochValue++;
+}
+
 const orphanedStateErrorMessage = "States must have an owner before the next tick. States shared by several owners need each one added with `state.owner.add(owner)`.";
 
 /**

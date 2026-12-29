@@ -5,9 +5,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import forwardExtension from "../src/state/extensions/forwardExtension";
 import { Fields } from "../src/state/Fields";
 import { LazyState } from "../src/state/LazyState";
 import { Owner, State } from "../src/state/State";
+
+forwardExtension();
 
 const HOSTS = 5400;
 const TICKS = 300;
@@ -30,6 +33,36 @@ const declaration = {
 function doodads (): DoodadHost[] {
 	const Doodad = class extends Fields.define(Owner, "Doodad", declaration) { };
 	return Array.from({ length: HOSTS }, () => new Doodad() as unknown as DoodadHost);
+}
+
+interface EquipmentHost {
+	items: readonly Record<string, State<number>>[];
+	readonly total: number;
+}
+
+/**
+ * Hosts whose cached `total` reads a lazy list forward of three items' states, read before and after equipping so the forward has
+ * moved and picked again, as after a load. Pushless picks
+ * a volatile derived, which every read must pull; otherwise each pick is a plain state, which no read needs to pull.
+ */
+function holders (pushless: boolean): EquipmentHost[] {
+	const Item = class extends Fields.define(Owner, "Item", {
+		state: { quality: 1 },
+		derived: { live: { get: (host: { quality: number }) => host.quality, volatile: true } },
+	}) { };
+	const key = pushless ? "$live" : "$quality";
+	const Holder = class extends Fields.define(Owner, "Equipment", {
+		state: { items: [] as readonly Record<string, State<number>>[] },
+		forward: { qualities: (host: EquipmentHost & { $items: State<EquipmentHost["items"]> }) => host.$items.lazyForward(host as unknown as Owner, items => items.map(item => item[key])) },
+		derived: { total: { get: (host: { qualities: readonly number[] }) => host.qualities.reduce((sum, each) => sum + each, 0), reads: ["qualities"] } },
+	}) { };
+	return Array.from({ length: HOSTS }, () => {
+		const host = new Holder() as unknown as EquipmentHost;
+		void host.total;
+		host.items = Array.from({ length: 3 }, () => new Item() as unknown as Record<string, State<number>>);
+		void host.total;
+		return host;
+	});
 }
 
 let sink = 0;
@@ -100,6 +133,8 @@ function measure (): Record<string, number> {
 	results["model read, unwatched $decay"] = readDecay(own);
 
 	results["model derived read, cached"] = timeLoop(doodads(), "sink += item.worth");
+	results["model derived read, settled lazy list forward"] = timeLoop(holders(false), "sink += item.total");
+	results["model derived read, pushless lazy list forward"] = timeLoop(holders(true), "sink += item.total");
 
 	const states = Array.from({ length: HOSTS }, () => State(owner, 0));
 	results["State.set, no listeners"] = setStates(states);

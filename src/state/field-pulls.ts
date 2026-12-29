@@ -1,6 +1,6 @@
 import { hostRecord, recordOf, type HostRecord } from "./field-host";
 import type { FieldHost } from "./field-inputs";
-import type { State } from "./State";
+import { pushlessEpoch, pushlessMoved, type State } from "./State";
 
 /**
  * Something a host's key reads that can change with no write reaching the host, like a forward's pick of a checked derived. The host
@@ -13,6 +13,8 @@ export interface PullLink {
 	readonly pushless: boolean;
 	/** Whether the host pulls this, as {@link FieldPulls} last sorted it. Owned by FieldPulls. */
 	pulling: boolean;
+	/** The {@link pushlessEpoch} this was last sorted in: a pulling link sorts again on its first pull after the epoch moves. Owned by FieldPulls. */
+	sortedAt: number;
 	/** Reads or checks what this follows; a change it finds dirties the host's readers of `key`. */
 	pull (): void;
 }
@@ -84,6 +86,7 @@ export class FieldPulls {
 		if (link.pulling) {
 			link.pulling = false;
 			links.pulling.splice(links.pulling.indexOf(link), 1);
+			pushlessMoved();
 			this.pullingChanged(host, record, links);
 		}
 	}
@@ -111,10 +114,14 @@ export class FieldPulls {
 		}
 	}
 
-	/** Sorts one link into pulling or not. Readers of a key that starts pulling are told it may have changed, so links further on sort again too. */
+	/**
+	 * Sorts one link into pulling or not. Either way the host's keys it reaches change pushlessness unannounced, so the epoch moves:
+	 * pulling links elsewhere sort again on their next pull, and readers of a key that starts pulling are told it may have changed.
+	 */
 	private sort (host: FieldHost, record: HostRecord, links: HostLinks, link: PullLink): void {
 		const pushless = link.pushless;
 		if (pushless === link.pulling) {
+			link.sortedAt = pushlessEpoch();
 			return;
 		}
 
@@ -124,6 +131,8 @@ export class FieldPulls {
 		} else {
 			links.pulling.splice(links.pulling.indexOf(link), 1);
 		}
+		pushlessMoved();
+		link.sortedAt = pushlessEpoch();
 		this.pullingChanged(host, record, links);
 		if (pushless) {
 			this.core.propagate(host, link.key);
@@ -138,7 +147,7 @@ export class FieldPulls {
 
 	/**
 	 * Reads what the derived `host[key]` may have to see changed before trusting its cached value: its own pushless `keys`, then the
-	 * pulling links that reach it.
+	 * pulling links that reach it, sorting again each one it pulled that was sorted before the epoch last moved.
 	 */
 	pull (host: FieldHost, keys: readonly string[] | null, key: string): void {
 		if (keys !== null) {
@@ -147,9 +156,10 @@ export class FieldPulls {
 			}
 		}
 
-		const links = recordOf(host)?.pulls ?? null;
+		const record = recordOf(host);
+		const links = record?.pulls ?? null;
 		// A link whose state reads back into this host would otherwise loop.
-		if (links === null || links.running) {
+		if (record === null || links === null || links.running) {
 			return;
 		}
 
@@ -161,7 +171,12 @@ export class FieldPulls {
 		links.running = true;
 		try {
 			for (let index = 0; index < reaching.length; index++) {
-				reaching[index].pull();
+				const link = reaching[index];
+				link.pull();
+				// A link the pull removed stays out.
+				if (link.pulling && link.sortedAt !== pushlessEpoch()) {
+					this.sort(host, record, links, link);
+				}
 			}
 		} finally {
 			links.running = false;

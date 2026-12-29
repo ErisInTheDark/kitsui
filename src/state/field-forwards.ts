@@ -64,6 +64,7 @@ class ForwardRecord {
 class FieldForward extends StateLink<unknown> implements PullLink {
 	private running = false;
 	pulling = false;
+	sortedAt = -1;
 	/** The picked value the host's class-wide write listeners last heard, kept only while it has some. */
 	last: unknown = undefined;
 	/** The pick links of this key, while this is one: a removed contributor unlinks them. */

@@ -742,6 +742,108 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 		expect(selects()).toBe(selected + 1);
 	});
 
+	it("a lazyForward of pushed picks stops being pulled once a read picks", () => {
+		const Doodad = makeDoodad();
+		const Holder = define("FwdHolderSettled", {
+			derived: { effects: { reads: ["qualities"], get: (self: Slots) => self.qualities.join() } },
+			forward: { qualities: (self: Slots) => self.$items.lazyForward(self, (items: Slots[]) => items.map(item => item.$quality)) },
+			state: { items: [] as Slots[] },
+		});
+		const holder = new Holder();
+		const first = new Doodad();
+		const second = new Doodad();
+		second.quality = 2;
+		expect(holder.effects).toBe("");
+
+		holder.items = [first, second];
+		expect(holder.effects).toBe("1,2");
+		expect(recordOf(holder)?.pulls ?? null).toBeNull();
+
+		first.quality = 3;
+		expect(holder.effects).toBe("3,2");
+		holder.items = [second];
+		expect(holder.effects).toBe("2");
+		expect(recordOf(holder)?.pulls ?? null).toBeNull();
+	});
+
+	it("a lazyForward still pulled after a read stops being pulled once it moves to pushed picks", () => {
+		const { body, mover } = moverWith();
+		const { holder } = listHolder();
+		holder.mover = mover;
+		expect(holder.effects).toBe("true");
+		expect(holder.effects).toBe("true");
+		expect(recordOf(holder)?.pulls ?? null).not.toBeNull();
+		body.moveTypes = ["Flying"];
+		expect(holder.effects).toBe("false");
+
+		holder.mover = null;
+		expect(holder.effects).toBe("");
+		expect(recordOf(holder)?.pulls ?? null).toBeNull();
+	});
+
+	const pullingKeys = (host: Slots) => recordOf(host)?.links?.pulling.map(link => link.key) ?? [];
+
+	/** An item whose `remaining` follows its timer, read by a holder's lazy list forward of each item's `amount`. */
+	const timedItems = () => {
+		const Still = define("FwdStill", { state: { swimming: false } });
+		const Item = define("FwdTimedItem", {
+			derived: {
+				amount: { reads: ["remaining"], get: (self: Slots) => self.remaining ? 10 : 1 },
+				glow: { reads: ["remaining", "holderTotal"], get: (self: Slots) => `${self.holderTotal}/${self.remaining}` },
+			},
+			forward: {
+				remaining: (self: Slots) => self.$timer.lazyForward(self, (timer: Slots | null) => timer?.$swimming),
+				holderTotal: (self: Slots) => self.$holder.lazyForward(self, (holder: Slots | null) => holder?.$total),
+			},
+			state: { timer: null as Slots | null, holder: null as Slots | null },
+		});
+		const Holder = define("FwdTimedHolder", {
+			derived: { total: { reads: ["amounts", "external"], get: (self: Slots) => self.amounts.reduce((sum: number, amount: number) => sum + amount, 0) + (self.external ? 100 : 0) } },
+			forward: {
+				amounts: (self: Slots) => self.$items.lazyForward(self, (items: Slots[]) => items.map(item => item.$amount)),
+				external: (self: Slots) => self.$outside.lazyForward(self, (outside: Slots | null) => outside?.$swimming),
+			},
+			state: { items: [] as Slots[], outside: null as Slots | null },
+		});
+		const holder = new Holder();
+		const item = new Item();
+		item.timer = new Still();
+		holder.items = [item];
+		holder.outside = new Still();
+		return { Still, holder, item };
+	};
+
+	it("a lazyForward stops being pulled once its pick settles inside a pull that read back into its host", () => {
+		const { Still, holder, item } = timedItems();
+		const { mover: outside } = moverWith();
+		const { mover } = moverWith();
+		item.holder = holder;
+		holder.outside = outside;
+		expect([item.glow, holder.total]).toEqual(["101/false", 101]);
+
+		item.timer = mover;
+		expect([item.glow, holder.total, item.glow, holder.total]).toEqual(["110/true", 110, "110/true", 110]);
+
+		item.timer = new Still();
+		expect(item.glow).toBe("101/false");
+		expect(holder.total).toBe(101);
+		expect(pullingKeys(item)).toEqual(["holderTotal"]);
+		expect(pullingKeys(holder)).toEqual(["external"]);
+	});
+
+	it("a cached derived sees its lazyForward's pick start changing unpushed right after a write", () => {
+		const { holder, item } = timedItems();
+		const { body, mover } = moverWith();
+		expect([holder.total, holder.total]).toEqual([1, 1]);
+
+		item.timer = mover;
+		expect([holder.total, holder.total]).toEqual([10, 10]);
+		body.moveTypes = ["Flying"];
+		expect(holder.total).toBe(1);
+		body.moveTypes = [];
+		expect(holder.total).toBe(10);
+	});
+
 	it.each([false, true])("a pick that starts changing unpushed is pulled two derived on, after reading an unrelated derived first (lazy %s)", lazy => {
 		const { body, mover } = moverWith();
 		const { holder } = wideHolder(lazy);

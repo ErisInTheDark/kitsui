@@ -349,6 +349,7 @@ class InputRecord extends CleanupLink implements PullLink {
 	next: InputRecord | null = null;
 	attached = true;
 	pulling = false;
+	sortedAt = -1;
 
 	constructor (readonly entry: InputEntry, readonly hub: InputHub, readonly host: FieldHost & Owner, readonly target: DirtyTarget) {
 		super();
