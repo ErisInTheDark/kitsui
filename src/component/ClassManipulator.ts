@@ -29,6 +29,9 @@ interface ClassDeterminerData {
 	readonly animation?: ClassAnimation;
 }
 
+const STATICALLY_PRESENT: ClassDeterminerData = { staticPresence: true };
+const STATICALLY_ABSENT: ClassDeterminerData = { staticPresence: false };
+
 const noop: CleanupFunction = () => {
 	// Intentionally empty.
 };
@@ -115,6 +118,8 @@ export class ClassManipulator<OWNER extends Owner> {
 	) {
 		this.determiners = new DeterminerMap("style", (className, present) => {
 			element.classList.toggle(className, present);
+		}, className => {
+			element.classList.remove(className);
 		});
 	}
 
@@ -189,7 +194,10 @@ export class ClassManipulator<OWNER extends Owner> {
 			return this.owner;
 		}
 
-		for (const style of classes.filter((value): value is Exclude<StyleInput, Falsy> => Boolean(value))) {
+		for (const style of classes) {
+			if (!style) {
+				continue;
+			}
 			if (isStyleInputState(style)) {
 				this.installStateDrivenStyles(style, () => state.value, {
 					logStateReplacement: true,
@@ -378,12 +386,7 @@ export class ClassManipulator<OWNER extends Owner> {
 			return;
 		}
 
-		this.determiners.replace(style.className, (applyIfCurrent) => {
-			applyIfCurrent(present);
-			return () => {
-				this.element.classList.remove(style.className);
-			};
-		}, { data: { staticPresence: present } });
+		this.determiners.setStatic(style.className, present, present ? STATICALLY_PRESENT : STATICALLY_ABSENT);
 	}
 
 	private installRemoveInput (style: StyleInput): void {

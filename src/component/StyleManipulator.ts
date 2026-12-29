@@ -122,7 +122,6 @@ export class StyleManipulator<OWNER extends Owner> {
 			return this.owner;
 		}
 
-		const definitionSource = toStyleAttributeSource(value);
 		const layer: LayerRecord = {
 			active: true,
 			staticDefinition: !isStateSource(value),
@@ -132,6 +131,15 @@ export class StyleManipulator<OWNER extends Owner> {
 		};
 
 		this.layers.push(layer);
+
+		if (layer.staticDefinition) {
+			// A plain definition never changes, so it needs no source or subscription.
+			layer.releaseDefinition = this.installDefinition(layer, value as StyleAttributeDefinition | null | undefined);
+			this.pruneShadowedLayers();
+			return this.owner;
+		}
+
+		const definitionSource = toStyleAttributeSource(value);
 
 		const applyDefinition = (definition: StyleAttributeDefinition | null): void => {
 			if (!layer.active) {
@@ -149,13 +157,7 @@ export class StyleManipulator<OWNER extends Owner> {
 			applyDefinition(nextValue);
 		});
 
-		if (layer.staticDefinition) {
-			this.pruneShadowedLayers();
-		}
-		else {
-			this.reportReactiveLayerBuildup();
-		}
-
+		this.reportReactiveLayerBuildup();
 		return this.owner;
 	}
 
@@ -216,10 +218,18 @@ export class StyleManipulator<OWNER extends Owner> {
 			return noop;
 		}
 
-		const cleanups: CleanupFunction[] = [];
+		let cleanups: CleanupFunction[] | null = null;
 
 		for (const [propertyName, input] of Object.entries(definition)) {
-			const valueSource = toStyleValueSource(input === propertyName ? resolveStyleTokenReference(definition, propertyName) ?? input : input);
+			const resolved = input === propertyName ? resolveStyleTokenReference(definition, propertyName) ?? input : input;
+			if (!isStateSource<ReactiveStyleAttributeValue>(resolved)) {
+				// A plain value never changes, so it needs no source or subscription.
+				layer.properties.set(propertyName, { cleanup: noop, value: resolved === undefined ? null : resolved });
+				this.writeResolvedProperty(propertyName);
+				continue;
+			}
+
+			const valueSource = toStyleValueSource(resolved);
 			const property: LayerPropertyRecord = {
 				cleanup: noop,
 				value: valueSource.value,
@@ -236,11 +246,15 @@ export class StyleManipulator<OWNER extends Owner> {
 				property.value = nextValue;
 				this.writeResolvedProperty(propertyName);
 			});
-			cleanups.push(property.cleanup);
+			(cleanups ??= []).push(property.cleanup);
 		}
 
+		if (cleanups === null) {
+			return noop;
+		}
+		const subscriptions = cleanups;
 		return () => {
-			for (const cleanup of cleanups) {
+			for (const cleanup of subscriptions) {
 				cleanup();
 			}
 		};

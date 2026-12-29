@@ -141,6 +141,8 @@ export class AttributeManipulator<OWNER extends Owner> {
 			}
 
 			element.setAttribute(attributeName, value);
+		}, attributeName => {
+			element.removeAttribute(attributeName);
 		});
 	}
 
@@ -290,12 +292,7 @@ export class AttributeManipulator<OWNER extends Owner> {
 	/** Applies attributes whose names and value never change. Skips the reactive selection machinery entirely. */
 	private installStaticAttributes (names: AttributeNameSelection, value: string | null): void {
 		for (const attributeName of resolveAttributeNames(names)) {
-			this.determiners.replace(attributeName, (applyIfCurrent) => {
-				applyIfCurrent(value);
-				return () => {
-					this.element.removeAttribute(attributeName);
-				};
-			});
+			this.determiners.setStatic(attributeName, value);
 		}
 	}
 
