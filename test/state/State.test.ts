@@ -1757,10 +1757,15 @@ describe("State", () => {
 		const state = State(owner, "ready");
 
 		try {
-			expect(() => State(owner, undefined as never), "State(owner, undefined) should reject undefined initial values").toThrow();
-			expect(() => State.Readonly(undefined as never), "State.Readonly(undefined) should reject undefined readonly values").toThrow();
-			expect(() => state.set(undefined as never), "state.set(undefined) should reject undefined stored values").toThrow();
-			expect(() => state.clear(undefined as never), "state.clear(undefined) should reject undefined stored values").toThrow();
+			let created!: State<unknown>;
+			let readonly!: State.Readonly<unknown>;
+			expect(reportedBy(() => created = State(owner, undefined as never))).toEqual([expect.any(TypeError)]);
+			expect(created.value, "State(owner, undefined) should hold null").toBeNull();
+			expect(reportedBy(() => readonly = State.Readonly(undefined as never))).toEqual([expect.any(TypeError)]);
+			expect(readonly.value, "State.Readonly(undefined) should hold null").toBeNull();
+			expect(reportedBy(() => state.set(undefined as never))).toEqual([expect.any(TypeError)]);
+			expect(reportedBy(() => state.clear(undefined as never))).toEqual([expect.any(TypeError)]);
+			expect(state.value, "set/clear(undefined) should keep the stored value unchanged").toBe("ready");
 
 			const returnedValue = state.update(() => undefined as never);
 
@@ -2593,13 +2598,15 @@ describe("State shared owners", () => {
 		expect(() => owner.dispose()).not.toThrow();
 	});
 
-	it("throws when a state is added as its own owner", () => {
+	it("reports and skips a state added as its own owner", () => {
 		const owner = Owner();
 		const state = State(owner, 0);
 
-		expect(() => state.owner.add(state)).toThrow();
+		expect(reportedBy(() => state.owner.add(state))).toEqual([expect.any(Error)]);
+		expect(state.owner.getAll()).toEqual([owner]);
 
 		owner.dispose();
+		expect(state.disposed).toBe(true);
 	});
 
 	it("replaces an implicit owner with explicit ones for good", () => {
@@ -2856,10 +2863,14 @@ describe("comparison and fallback ownership", () => {
 		}
 	});
 
-	it("rejects a non-Owner first argument in the owner form", () => {
+	it("reports a non-Owner first argument in the owner form, and compares without an owner", () => {
 		const owner = Owner();
 		const status = State(owner, "none");
-		expect(() => (status.equals as (...args: unknown[]) => unknown)("not an owner", "none")).toThrow(TypeError);
+		let compared!: State.Readonly<boolean>;
+		expect(reportedBy(() => compared = (status.equals as (...args: unknown[]) => State.Readonly<boolean>)("not an owner", "none"))).toEqual([expect.any(TypeError)]);
+		expect(compared.value).toBe(true);
+		status.set("some");
+		expect(compared.value).toBe(false);
 		owner.dispose();
 	});
 

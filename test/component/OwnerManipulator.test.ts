@@ -4,7 +4,7 @@ import placeExtension from "../../src/component/extensions/placeExtension";
 import { Marker } from "../../src/component/Marker";
 import { OwnerManipulator } from "../../src/component/OwnerManipulator";
 import { Owner } from "../../src/state/State";
-import { captureReported } from "../utility/captureReported";
+import { captureReported, reportedMessages } from "../utility/captureReported";
 
 placeExtension();
 
@@ -34,12 +34,12 @@ describe("OwnerManipulator", () => {
 				host.remove();
 			}, owned };
 		}],
-	] as const)("rejects %s self ownership without installing a claim", (_type, setup) => {
+	] as const)("reports %s self ownership without installing a claim", (_type, setup) => {
 		const { cleanup, owned } = setup();
 		const ownersBefore = owned.owner.getAll();
 
 		try {
-			expect.soft(() => owned.owner.add(owned)).toThrow("An owner cannot own itself.");
+			expect.soft(reportedMessages(() => owned.owner.add(owned))).toEqual(["An owner cannot own itself."]);
 			expect.soft(owned.owner.getAll()).toHaveLength(ownersBefore.length);
 			expect(owned.owner.getAll()).not.toContain(owned);
 		} finally {

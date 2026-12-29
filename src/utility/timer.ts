@@ -152,7 +152,8 @@ function runDueTimeouts (): void {
  */
 export function scheduleTimeout (callback: () => void, milliseconds: number): ScheduledTimeoutHandle {
 	if (typeof milliseconds !== "number" || !Number.isFinite(milliseconds) || milliseconds < 0) {
-		throw new RangeError("Timeout duration must be a finite non-negative number.");
+		reportUncaught(new RangeError("Timeout duration must be a finite non-negative number."));
+		milliseconds = 0;
 	}
 
 	const currentTime = performance.now();

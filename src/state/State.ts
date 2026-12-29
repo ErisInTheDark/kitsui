@@ -130,7 +130,7 @@ export namespace State {
 		 * the implicit owner from it lose theirs unless it is the owner added.
 		 * Owners that own each other in a cycle never dispose each other.
 		 * An already disposed owner is reported as uncaught and disposes a state left with no other owner.
-		 * @throws If the state is added as its own owner.
+		 * Adding the state as its own owner is reported as uncaught and skipped.
 		 */
 		add (owner: Owner): HOST;
 		/**
@@ -201,12 +201,14 @@ const noop: CleanupFunction = () => {
 
 const ident = <T>(value: T): T => value;
 
-function assertDefinedStateValue (value: unknown): void {
+/** Whether `value` can be stored; `undefined` can't, and is reported, leaving the state's value as it was. */
+function isDefinedStateValue (value: unknown): boolean {
 	if (value !== undefined) {
-		return;
+		return true;
 	}
 
-	throw new TypeError("State values cannot be undefined.");
+	reportUncaught(new TypeError("State values cannot be undefined."));
+	return false;
 }
 
 /** @internal */
@@ -976,7 +978,9 @@ class StateClass<T> extends OwnerClass {
 
 	constructor (owner: Owner | null, initialValue: T, options: StateInternalOptions<T> = {}, requiresOwner = true) {
 		super();
-		assertDefinedStateValue(initialValue);
+		if (!isDefinedStateValue(initialValue)) {
+			initialValue = null as T;
+		}
 		this.fixFunction = options.fix ?? ident;
 		this.currentValue = fixStateValue(this.fixFunction, initialValue);
 		this.equalityFunction = options.equals ?? Object.is;
@@ -1041,7 +1045,10 @@ class StateClass<T> extends OwnerClass {
 			return this.currentValue;
 		}
 
-		assertDefinedStateValue(nextValue);
+		if (!isDefinedStateValue(nextValue)) {
+			return this.currentValue;
+		}
+
 		const fixedValue = fixStateValue(this.fixFunction, nextValue);
 
 		if (this.equalityFunction(this.currentValue, fixedValue)) {
@@ -1168,8 +1175,7 @@ class StateClass<T> extends OwnerClass {
 	 * @internal
 	 */
 	_prepare (value: T): T {
-		assertDefinedStateValue(value);
-		return fixStateValue(this.fixFunction, value);
+		return isDefinedStateValue(value) ? fixStateValue(this.fixFunction, value) : this.currentValue;
 	}
 
 	/**
@@ -1179,8 +1185,9 @@ class StateClass<T> extends OwnerClass {
 	 * @returns The stored state value.
 	 */
 	clear (nextValue: T): T {
-		assertDefinedStateValue(nextValue);
-		this.currentValue = nextValue;
+		if (isDefinedStateValue(nextValue)) {
+			this.currentValue = nextValue;
+		}
 		return this.currentValue;
 	}
 
@@ -1438,7 +1445,8 @@ class StateClass<T> extends OwnerClass {
 
 	private addOwner (owner: Owner): void {
 		if (owner === this) {
-			throw new Error("A state cannot own itself.");
+			reportUncaught(new Error("A state cannot own itself."));
+			return;
 		}
 
 		if ((this["ownerFlags"] & IMMUTABLE) !== 0 || this.rejectDisposed()) {

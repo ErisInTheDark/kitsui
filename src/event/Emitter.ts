@@ -2,7 +2,7 @@ import { CleanupLink, isOwner, linkCleanup, type Owner, type State } from "../st
 import { cachedView, callableView, defineVerb, hasVerb, limitVerb, nextVerb, offVerb, onceVerb, onVerb, ownedOnceVerb, ownedOnVerb, TARGET, until, whenVerb, type CallableView, type View, type ViewConstructor } from "./SubscribeVerbs";
 import { reportUncaught } from "../utility/reportUncaught";
 import { anyHandler, classInfoFor, classInfoForHost, findInstanceList, InstanceSubscriptionList, NO_SUBSCRIPTIONS, setWarningHandler, subscribe, warn, type ClassInfo, type ClassTable, type EventCell, type HandlerInput, type InstanceLists, type StoredHandler, type Subscription } from "./Subscriptions";
-import { HostWheres, KeyedWhere, whereEpoch, type HostWhere, type WhereFilter, type WhereSelection } from "./Where";
+import { HostWheres, KeyedWhere, passesNoHost, whereEpoch, type HostWhere, type WhereFilter, type WhereSelection } from "./Where";
 
 type ArgsOf<F> = F extends (...args: infer A) => unknown ? A : never;
 type ReturnOf<F> = F extends (...args: never[]) => infer R ? R : never;
@@ -286,6 +286,10 @@ export class Emitter<out H, out E> {
 		}
 
 		const owner = checkedOwner(ownerInput);
+		if (owner === undefined) {
+			return;
+		}
+
 		let list = findInstanceList(this.instanceLists, cell);
 		if (list === undefined) {
 			list = new InstanceSubscriptionList(cell);
@@ -454,12 +458,14 @@ type EventsOf<THost extends { readonly event: Emitter<unknown, unknown> }> = THo
 
 type AnyEmitter = Emitter<unknown, unknown>;
 
-function checkedOwner (input: unknown): Owner | null {
+/** @returns The subscription's owner, or undefined, reported, when the input is neither an Owner nor null: the subscription is skipped. */
+function checkedOwner (input: unknown): Owner | null | undefined {
 	if (input === null || isOwner(input)) {
 		return input;
 	}
 
-	throw new TypeError("An emitter subscription owner must be an Owner or an explicit null.");
+	reportUncaught(new TypeError("An emitter subscription owner must be an Owner or an explicit null."));
+	return undefined;
 }
 
 /**
@@ -526,17 +532,22 @@ class ClassEmitter {
 
 	where (filter: HostWhere, keyFilter?: KeyedWhere["filter"]): object {
 		if (typeof filter !== "function") {
-			throw new TypeError("where takes a function returning a state.");
+			reportUncaught(new TypeError("where takes a function returning a state."));
+			return new WhereScope(this, passesNoHost);
 		}
 		if (keyFilter !== undefined && typeof keyFilter !== "function") {
-			throw new TypeError("where's filter must be a function returning a state.");
+			reportUncaught(new TypeError("where's filter must be a function returning a state."));
+			return new WhereScope(this, passesNoHost);
 		}
 
 		return new WhereScope(this, keyFilter === undefined ? filter : new KeyedWhere(filter, keyFilter));
 	}
 
 	private subscribeSelf (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, where: WhereFilter | null): void {
-		subscribe(this.classInfo.selfList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, false, this.cls, where);
+		const owner = checkedOwner(ownerInput);
+		if (owner !== undefined) {
+			subscribe(this.classInfo.selfList(cell), this.cellLimits?.get(cell), owner, handler, priority, false, this.cls, where);
+		}
 	}
 
 	private eventsClosed (): boolean {
@@ -548,7 +559,10 @@ class ClassEmitter {
 	}
 
 	private subscribeCell (cell: EventCell, ownerInput: unknown, handler: HandlerInput, priority: number | undefined, once: boolean, where: WhereFilter | null = null): void {
-		subscribe(this.classInfo.classList(cell), this.cellLimits?.get(cell), checkedOwner(ownerInput), handler, priority, once, this.cls, where);
+		const owner = checkedOwner(ownerInput);
+		if (owner !== undefined) {
+			subscribe(this.classInfo.classList(cell), this.cellLimits?.get(cell), owner, handler, priority, once, this.cls, where);
+		}
 	}
 
 	private unsubscribeCell (cell: EventCell, handler: HandlerInput, priority = 0): void {

@@ -3,7 +3,7 @@ import { Marker } from "../../src/component/Marker";
 import { Style, StyleFontFace, StyleImport, StyleReset, StyleRoot, StyleSelector, darkScheme, elements, lightScheme, mediaQuery, pseudoAfter, pseudoBefore, whenAfterSelf, whenDisabled, whenFirst, whenHover, type QueryExpression } from "../../src/component/Style";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { Owner } from "../../src/state/State";
-import { reportedBy } from "../utility/captureReported";
+import { reportedBy, reportedMessages } from "../utility/captureReported";
 
 placeExtension();
 
@@ -549,8 +549,10 @@ describe("Style", () => {
 		expect(styleText).toMatch(/@media \(width <= 60rem\) and \(hover: hover\) \{\n\.style-media-query \{ padding: 12px \}\n\}/);
 	});
 
-	it("rejects media expressions without enclosing parentheses", () => {
-		expect(() => mediaQuery("width <= 60rem" as QueryExpression, { color: "red" })).toThrow(/must start with '\(' and end with '\)'/i);
+	it("reports media expressions without enclosing parentheses and drops their block", () => {
+		let fragment: unknown;
+		expect(reportedMessages(() => fragment = mediaQuery("width <= 60rem" as QueryExpression, { color: "red" }))).toEqual(["Query expression 'width <= 60rem' must start with '(' and end with ')'."]);
+		expect(fragment).toEqual({});
 	});
 
 	it("creates spreadable containers without exposing their methods as CSS properties", () => {
@@ -667,13 +669,21 @@ describe("Style", () => {
 		expect(styleText).toMatch(/@container nestedHost \(inline-size > 30rem\) \{\n@container nestedHost style\(\(--density: compact\)\) \{\n@container nestedHost scroll-state\(stuck: top\) \{\n\.style-container-nested \{ display: grid \}\n\}\n\}\n\}/);
 	});
 
-	it("rejects invalid container names, capabilities, and raw expressions", () => {
+	it("throws for invalid container names on import, and reports raw query expressions, dropping their blocks", () => {
 		expect(() => Style.Container.style.name("none")).toThrow(/custom identifier/i);
 
 		const container = Style.Container.inlineSize.style.scrollState.name("expressionHost");
-		expect(() => container.query("inline-size > 30rem" as QueryExpression, {})).toThrow(/must start with '\(' and end with '\)'/i);
-		expect(() => container.style("--density: compact" as QueryExpression, {})).toThrow(/must start with '\(' and end with '\)'/i);
-		expect(() => container.scrollState("stuck: top" as QueryExpression, {})).toThrow(/must start with '\(' and end with '\)'/i);
+		const fragments: unknown[] = [];
+		expect(reportedMessages(() => {
+			fragments.push(container.query("inline-size > 30rem" as QueryExpression, { color: "red" }));
+			fragments.push(container.style("--density: compact" as QueryExpression, { color: "red" }));
+			fragments.push(container.scrollState("stuck: top" as QueryExpression, { color: "red" }));
+		})).toEqual([
+			"Query expression 'inline-size > 30rem' must start with '(' and end with ')'.",
+			"Query expression '--density: compact' must start with '(' and end with ')'.",
+			"Query expression 'stuck: top' must start with '(' and end with ')'.",
+		]);
+		expect(fragments).toEqual([{}, {}, {}]);
 	});
 
 	/** Verifies at-rules support nested element and state selectors. */

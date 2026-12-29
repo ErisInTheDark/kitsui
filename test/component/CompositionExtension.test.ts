@@ -3,7 +3,7 @@ import { Component, type ComponentBuilderFunction } from "../../src/component/Co
 import compositionExtension from "../../src/component/extensions/compositionExtension";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { State } from "../../src/state/State";
-import { reportedBy } from "../utility/captureReported";
+import { reportedBy, reportedMessages } from "../utility/captureReported";
 
 compositionExtension();
 placeExtension();
@@ -259,38 +259,44 @@ describe("compositionExtension", () => {
 		}
 	});
 
-	it("rejects non-function builders", () => {
+	it("reports non-function builders and returns the component", () => {
 		const component = Component("div");
+		let returned: unknown;
 
-		expect(() => {
-			component.and(null as unknown as ComponentBuilderFunction);
-		}).toThrow("Component.and requires a builder function.");
+		expect(reportedMessages(() => {
+			returned = component.and(null as unknown as ComponentBuilderFunction);
+		})).toEqual(["Component.and requires a builder function."]);
+		expect(returned).toBe(component);
 
 		component.remove();
 	});
 
-	it("rejects builders that do not return components", () => {
+	it("reports builders that do not return components and returns the component", () => {
 		const component = Component("div");
+		let returned: unknown;
 
-		expect(() => {
-			component.and((function Invalid () {
+		expect(reportedMessages(() => {
+			returned = component.and((function Invalid () {
 				return undefined as unknown as Component;
 			}) as ComponentBuilderFunction);
-		}).toThrow("Component builders must return a Component.");
+		})).toEqual(["Component builders must return a Component."]);
+		expect(returned).toBe(component);
 
 		component.remove();
 	});
 
-	it("rejects builders that replace the composed component", () => {
+	it("reports builders that replace the composed component and returns the original", () => {
 		const component = Component("div");
 		const replacement = Component("span");
 
 		try {
-			expect(() => {
-				component.and(function Replacement () {
+			let returned: unknown;
+			expect(reportedMessages(() => {
+				returned = component.and(function Replacement () {
 					return replacement;
 				});
-			}).toThrow("Component.and builders must return the component they were called on.");
+			})).toEqual(["Component.and builders must return the component they were called on."]);
+			expect(returned).toBe(component);
 		} finally {
 			component.remove();
 			replacement.remove();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Component, type ComponentExtensionFactory } from "../../src/component/Component";
-import { reportedBy } from "../utility/captureReported";
+import { reportedBy, reportedMessages } from "../utility/captureReported";
 
 interface BadgeExtensions {
 	readonly label: string;
@@ -113,25 +113,29 @@ describe("Component.extend", () => {
 		}
 	});
 
-	it("rejects non-function extension factories", () => {
+	it("reports non-function extension factories and returns the component unextended", () => {
 		const component = Component("div");
 
 		try {
-			expect(() => {
-				component.extend(null as unknown as ComponentExtensionFactory<Component, object>);
-			}).toThrow("Component.extend requires an extension factory function.");
+			let returned: unknown;
+			expect(reportedMessages(() => {
+				returned = component.extend(null as unknown as ComponentExtensionFactory<Component, object>);
+			})).toEqual(["Component.extend requires an extension factory function."]);
+			expect(returned).toBe(component);
 		} finally {
 			component.remove();
 		}
 	});
 
-	it("rejects extension factories that do not return objects", () => {
+	it("reports extension factories that do not return objects and returns the component unextended", () => {
 		const component = Component("div");
 
 		try {
-			expect(() => {
-				component.extend(() => undefined as unknown as object);
-			}).toThrow("Component.extend extension factories must return an object.");
+			let returned: unknown;
+			expect(reportedMessages(() => {
+				returned = component.extend(() => undefined as unknown as object);
+			})).toEqual(["Component.extend extension factories must return an object."]);
+			expect(returned).toBe(component);
 		} finally {
 			component.remove();
 		}

@@ -2,6 +2,7 @@ import { Marker } from "../component/Marker";
 import type { Owner } from "../state/State";
 import Arrays from "../utility/Arrays";
 import { rejectDisposed } from "../utility/rejectDisposed";
+import { reportUncaught } from "../utility/reportUncaught";
 import { compileStyleValue, toCssPropertyName } from "./styleValue";
 import { resolveStyleTokenReference, type StyleTokens } from "./StyleTokens";
 
@@ -832,10 +833,14 @@ function spreadableQuery (query: string, selectorOrDefinition: string | StyleDef
 	return { [`{@${query}} {${selector}}`]: definition } as unknown as StyleDefinition;
 }
 
-function assertQueryExpression (expression: string): asserts expression is QueryExpression {
+/** Whether `expression` is a parenthesized query; one that isn't is reported, and its query block is left out. */
+function checkQueryExpression (expression: string): boolean {
 	if (expression.length < 2 || !expression.startsWith("(") || !expression.endsWith(")")) {
-		throw new Error(`Query expression '${expression}' must start with '(' and end with ')'.`);
+		reportUncaught(new Error(`Query expression '${expression}' must start with '(' and end with ')'.`));
+		return false;
 	}
+
+	return true;
 }
 
 function spreadableContainerQuery (containerName: string, query: string, definition: StyleDefinition): StyleDefinition {
@@ -875,11 +880,12 @@ function createStyleContainer<const OPTIONS extends StyleContainerOptions> (name
 	}
 
 	if (options.size !== undefined && options.size !== "inline-size" && options.size !== "size") {
-		throw new Error(`Container '${name}' has unsupported size query capability '${options.size}'.`);
+		reportUncaught(new Error(`Container '${name}' has unsupported size query capability '${options.size}'.`));
+		options = { ...options, size: undefined };
 	}
 
 	if (!options.size && options.style !== true && options.scrollState !== true) {
-		throw new Error(`Container '${name}' must support at least one query capability.`);
+		reportUncaught(new Error(`Container '${name}' must support at least one query capability.`));
 	}
 
 	const containerTypes = [options.size, options.scrollState === true ? "scroll-state" : undefined]
@@ -893,8 +899,7 @@ function createStyleContainer<const OPTIONS extends StyleContainerOptions> (name
 	if (options.size) {
 		methodDefinitions.query = {
 			value: (expression: QueryExpression, definition: StyleDefinition): StyleDefinition => {
-				assertQueryExpression(expression);
-				return spreadableContainerQuery(name, expression, definition);
+				return checkQueryExpression(expression) ? spreadableContainerQuery(name, expression, definition) : {};
 			},
 		};
 	}
@@ -902,8 +907,7 @@ function createStyleContainer<const OPTIONS extends StyleContainerOptions> (name
 	if (options.style === true) {
 		methodDefinitions.style = {
 			value: (expression: QueryExpression, definition: StyleDefinition): StyleDefinition => {
-				assertQueryExpression(expression);
-				return spreadableContainerQuery(name, `style(${expression})`, definition);
+				return checkQueryExpression(expression) ? spreadableContainerQuery(name, `style(${expression})`, definition) : {};
 			},
 		};
 		methodDefinitions.styleProperty = {
@@ -916,8 +920,7 @@ function createStyleContainer<const OPTIONS extends StyleContainerOptions> (name
 	if (options.scrollState === true) {
 		methodDefinitions.scrollState = {
 			value: (expression: QueryExpression, definition: StyleDefinition): StyleDefinition => {
-				assertQueryExpression(expression);
-				return spreadableContainerQuery(name, `scroll-state(${expression})`, definition);
+				return checkQueryExpression(expression) ? spreadableContainerQuery(name, `scroll-state(${expression})`, definition) : {};
 			},
 		};
 		for (const feature of ["scrolled", "scrollable", "snapped"] as const) {
@@ -1303,8 +1306,7 @@ export const pseudoAfter = pseudo("after");
  * // }
  */
 export function mediaQuery (expression: QueryExpression, definition: StyleDefinition): StyleDefinition {
-	assertQueryExpression(expression);
-	return spreadableQuery(`@media ${expression}`, definition);
+	return checkQueryExpression(expression) ? spreadableQuery(`@media ${expression}`, definition) : {};
 }
 
 /**

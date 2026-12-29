@@ -1,4 +1,5 @@
 import { attachLink, CleanupLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
+import { reportUncaught } from "../utility/reportUncaught";
 import { hostRecord, recordOf, selection } from "./field-host";
 import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
 
@@ -32,6 +33,10 @@ function statesOf (selected: Selected): readonly AnyState[] | null {
 		return null;
 	}
 	return isOwner(selected) ? [selected as AnyState] : Object.values(selected);
+}
+
+function isInputState (state: unknown): state is AnyState {
+	return isOwner(state) && "value" in state;
 }
 
 function boundsOf (binding: Binding): readonly Bound[] {
@@ -120,9 +125,12 @@ export abstract class InputEntry {
 	/** The dirty target a watched change to this entry's key dirties on `host`. */
 	protected abstract targetOf (host: FieldHost & Owner): DirtyTarget;
 
-	/** The input's current value for host: one state's value, a tuple of values, or a record of them by name. */
+	/** The input's current value for host: one state's value, a tuple of values, or a record of them by name. Null when the input misbehaves. */
 	value (host: FieldHost): unknown {
 		const binding = this.bindingOf(host);
+		if (binding === null) {
+			return null;
+		}
 		if (binding instanceof NamedBinding) {
 			const { names, bounds } = binding;
 			const values: Record<string, unknown> = {};
@@ -143,7 +151,7 @@ export abstract class InputEntry {
 	}
 
 	/** Selects again on every use, so an input reached through a replaced object follows it; unchanged states keep their links. */
-	private bindingOf (host: FieldHost): Binding {
+	private bindingOf (host: FieldHost): Binding | null {
 		const outer = selection.host;
 		selection.host = host;
 		let selected: Selected;
@@ -157,14 +165,14 @@ export abstract class InputEntry {
 	}
 
 	/** Binds the selected states, keeping the records of ones still selected and detaching the rest. Kept only while it watches a state. */
-	private bind (host: FieldHost, selected: Selected, previous: Binding | undefined): Binding {
+	private bind (host: FieldHost, selected: Selected, previous: Binding | undefined): Binding | null {
 		if (!isOwner(host)) {
-			throw new TypeError(`${this.label}: a host with inputs must be an Owner.`);
+			return this.misbound(host, previous, `${this.label}: a host with inputs must be an Owner.`);
 		}
 
 		const states = statesOf(selected);
-		if (states === null) {
-			throw new TypeError(`${this.label}: an input must select states.`);
+		if (states === null || !states.every(isInputState)) {
+			return this.misbound(host, previous, `${this.label}: an input must select states.`);
 		}
 		const learned = this.ownReads.size;
 		const old = previous === undefined ? NO_BOUNDS : boundsOf(previous);
@@ -183,9 +191,6 @@ export abstract class InputEntry {
 				bounds[index] = old[at];
 				watching = true;
 				continue;
-			}
-			if (!isOwner(state) || !("value" in state)) {
-				throw new TypeError(`${this.label}: an input must select states.`);
 			}
 			const own = this.own(host, state);
 			if (own !== null) {
@@ -212,6 +217,20 @@ export abstract class InputEntry {
 			this.learned();
 		}
 		return binding;
+	}
+
+	/** Reports a misbehaving input and drops what host had bound for it, so it reads null until it selects states again. */
+	private misbound (host: FieldHost, previous: Binding | undefined, message: string): null {
+		reportUncaught(new TypeError(message));
+		if (previous !== undefined) {
+			for (const bound of boundsOf(previous)) {
+				if (bound instanceof InputRecord) {
+					bound.detach();
+				}
+			}
+			this.unbind(host);
+		}
+		return null;
 	}
 
 	/** The key of a `$x` of the host whose writes reach this entry through its class, learning it on first sight, or null. */

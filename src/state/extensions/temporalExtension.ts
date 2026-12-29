@@ -1,4 +1,5 @@
 import { isOwner, Owner, State, type CleanupFunction, type StateOptions } from "../State";
+import { reportUncaught } from "../../utility/reportUncaught";
 import { scheduleTimeout, type ScheduledTimeoutHandle } from "../../utility/timer";
 
 type ImplicitOwnerLinkedState = State<unknown> & {
@@ -48,14 +49,18 @@ const createOwnerlessState = State as unknown as <T>(initialValue: T, options?: 
 
 let patched = false;
 
-function validateDuration (milliseconds: number): void {
+/** @returns `milliseconds`, or 0, reported, when it is not a finite non-negative number. */
+function validDuration (milliseconds: number): number {
 	if (typeof milliseconds !== "number" || !Number.isFinite(milliseconds) || milliseconds < 0) {
-		throw new RangeError("State duration must be a finite non-negative number.");
+		reportUncaught(new RangeError("State duration must be a finite non-negative number."));
+		return 0;
 	}
+
+	return milliseconds;
 }
 
 function createDebouncedState<T> (source: State<T>, owner: Owner | null, milliseconds: number): State.Readonly<T> {
-	validateDuration(milliseconds);
+	milliseconds = validDuration(milliseconds);
 
 	const options = {
 		graph: source.getGraph(),
@@ -99,7 +104,7 @@ function createDebouncedState<T> (source: State<T>, owner: Owner | null, millise
 }
 
 function createThrottledState<T> (source: State<T>, owner: Owner | null, milliseconds: number): State.Readonly<T> {
-	validateDuration(milliseconds);
+	milliseconds = validDuration(milliseconds);
 
 	const options = {
 		graph: source.getGraph(),

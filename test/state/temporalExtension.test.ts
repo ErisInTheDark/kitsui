@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import temporalExtension from "../../src/state/extensions/temporalExtension";
 import { Owner, State, type StateListener } from "../../src/state/State";
+import { reportedBy } from "../utility/captureReported";
 
 temporalExtension();
 
@@ -324,12 +325,25 @@ describe("State temporal extensions", () => {
 		sourceOwner.dispose();
 	});
 
-	it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, "1"])("rejects invalid duration %s", (milliseconds) => {
+	it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, "1"])("reports invalid duration %s and uses zero", async (milliseconds) => {
+		useTimerClock();
 		const owner = createOwner();
 		const source = State(owner, 0);
+		let debounced!: State.Readonly<number>;
+		let throttled!: State.Readonly<number>;
 
-		expect(() => source.debounce(milliseconds as number)).toThrow(RangeError);
-		expect(() => source.throttle(milliseconds as number)).toThrow(RangeError);
-		owner.dispose();
+		const reported = reportedBy(() => {
+			debounced = source.debounce(milliseconds as number);
+			throttled = source.throttle(milliseconds as number);
+		});
+
+		expect(reported).toEqual([expect.any(RangeError), expect.any(RangeError)]);
+		own(debounced);
+		own(throttled);
+		source.set(1);
+		await flushEffects();
+		vi.advanceTimersByTime(0);
+		expect(debounced.value).toBe(1);
+		expect(throttled.value).toBe(1);
 	});
 });

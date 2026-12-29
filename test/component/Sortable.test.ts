@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Component, Draggable, DropTarget, Sortable, State, type DragEventDetail, type DragInputReceiver, type DraggableComponent } from "../../src";
+import { reportedMessages } from "../utility/captureReported";
 
 function mountedComponent<NAME extends keyof HTMLElementTagNameMap = "div"> (tagName: NAME = "div" as NAME): Component<HTMLElementTagNameMap[NAME]> {
 	return Component(tagName).appendTo(document.body);
@@ -240,19 +241,23 @@ describe("Sortable", () => {
 		}
 	});
 
-	it("rejects already owned or placed render and placeholder components", () => {
+	it("reports already owned or placed render and placeholder components, and uses stand-ins", () => {
 		const owner = mountedComponent();
 		const ownedRender = Component("div").appendTo(owner);
 		const placedPlaceholder = Component("i").appendTo(owner);
 
 		try {
-			expect(() => mountedComponent().and(Sortable, [
+			let first!: Component;
+			expect(reportedMessages(() => first = mountedComponent().and(Sortable, [
 				{ id: "a", label: "Alpha" },
 			], {
 				key: (item: { id: string }) => item.id,
 				placeholder: () => Component("i"),
 				render: () => ownedRender,
-			})).toThrow("ownerless, unplaced");
+			}))).toEqual([expect.stringContaining("ownerless, unplaced")]);
+			expect(ownedRender.element.parentNode).toBe(owner.element);
+			expect(first.element.childElementCount).toBe(1);
+			first.remove();
 
 			const rendered: Component[] = [];
 			const host = mountedComponent().and(Sortable, [
@@ -268,9 +273,10 @@ describe("Sortable", () => {
 			});
 
 			try {
-				expect(() => {
+				expect(reportedMessages(() => {
 					rendered[0].element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
-				}).toThrow("ownerless, unplaced");
+				})).toEqual([expect.stringContaining("ownerless, unplaced")]);
+				expect(placedPlaceholder.element.parentNode).toBe(owner.element);
 			}
 			finally {
 				host.remove();

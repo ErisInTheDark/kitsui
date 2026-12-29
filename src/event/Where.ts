@@ -1,8 +1,23 @@
-import { attachLink, State, StateLink } from "../state/State";
+import { attachLink, Owner, State, StateLink } from "../state/State";
+import { reportUncaught } from "../utility/reportUncaught";
 import type { Emitter } from "./Emitter";
 import type { ClassTable, Subscription, TableCache } from "./Subscriptions";
 
 const NONE: readonly never[] = [];
+
+/** The key a misused keyed where gives a host: it passes no filter. */
+const NO_KEY = Symbol("kitsui.where.noKey");
+let standInOwner: Owner | null = null;
+let failing: State<boolean> | null = null;
+let unkeyed: State<unknown> | null = null;
+
+/** What a misused where reads as: a state that never passes, so its handlers skip every host. */
+function failingState (): State<boolean> {
+	return failing ??= State(standInOwner ??= Owner(), false);
+}
+
+/** The filter of a where whose arguments were misused: it passes no host. */
+export const passesNoHost: HostWhere = failingState;
 
 /**
  * Bumped when a keyed where's shared state changes, which can change what any host picks. A host's own followed state changing drops only
@@ -65,7 +80,9 @@ export class WhereSelection {
 		for (const where of this.wheres) {
 			const state: unknown = where instanceof KeyedWhere ? where.key(host) : where(host);
 			if (!(state instanceof State)) {
-				throw new TypeError(where instanceof KeyedWhere ? "where's key must return a state." : "where must return a state.");
+				reportUncaught(new TypeError(where instanceof KeyedWhere ? "where's key must return a state." : "where must return a state."));
+				states.push(where instanceof KeyedWhere ? unkeyed ??= State(standInOwner ??= Owner(), NO_KEY) : failingState());
+				continue;
 			}
 			states.push(state as State<unknown>);
 		}
@@ -78,7 +95,7 @@ export class WhereSelection {
 		let node = this.picks;
 		for (let index = 0; index < states.length; index++) {
 			const value = states[index].value;
-			node = (this.keys[index] === null ? value : this.keyed(index, value).state.value) === true
+			node = (this.keys[index] === null ? value : value !== NO_KEY && this.keyed(index, value).state.value) === true
 				? node.passed ??= new PickNode(node, true)
 				: node.failed ??= new PickNode(node, false);
 		}
@@ -110,9 +127,10 @@ export class WhereSelection {
 		const links = this.keys[index]!;
 		let link = links.get(key);
 		if (link === undefined) {
-			const state: unknown = (this.wheres[index] as KeyedWhere).filter(key);
+			let state: unknown = (this.wheres[index] as KeyedWhere).filter(key);
 			if (!(state instanceof State)) {
-				throw new TypeError("where's filter must return a state.");
+				reportUncaught(new TypeError("where's filter must return a state."));
+				state = failingState();
 			}
 			link = new KeyLink(this, state as State<boolean>);
 			if (!this.released) {

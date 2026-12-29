@@ -1,4 +1,5 @@
 import { ComputedState } from "../DerivedState";
+import { reportUncaught } from "../../utility/reportUncaught";
 import { DisposeLink, isOwner, linkCleanup, Owner, State, type StateOptions } from "../State";
 
 type Nullish = null;
@@ -371,7 +372,8 @@ function comparison (
 ): RecomputableState<boolean> {
 	if (args.length >= 2) {
 		if (!isOwner(args[0])) {
-			throw new TypeError(`${name}: owner must be an Owner.`);
+			reportUncaught(new TypeError(`${name}: owner must be an Owner.`));
+			return createComparisonState(source, null, args[1] as ComparableValue<unknown>, compare);
 		}
 		return createComparisonState(source, args[0], args[1] as ComparableValue<unknown>, compare);
 	}

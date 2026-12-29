@@ -1,6 +1,7 @@
 import { isOwner, Owner, State, type CleanupFunction } from "../../state/State";
 import { cleanupAndRethrow, runCleanupSteps } from "../../utility/cleanup";
 import { rejectDisposed } from "../../utility/rejectDisposed";
+import { reportUncaught } from "../../utility/reportUncaught";
 import { Component, type ComponentStaticExtensions } from "../Component";
 import { beginDOMTreeTransaction, DOMTree } from "../DOMTree";
 import { cancelExit, runExit } from "../Exit";
@@ -55,7 +56,7 @@ declare module "../Component" {
 		 * @param state The State that supplies each render value.
 		 * @param breakdown The render callback.
 		 * @returns This Component for chaining.
-		 * @throws If a Part builder returns a non-Component, disposed, owned, or already placed root.
+		 * A Part builder returning a non-Component, disposed, owned, or already placed root is reported, and Part returns a disposed stand-in.
 		 */
 		breakdown<TValue> (this: Component, state: State.Readonly<TValue>, breakdown: ComponentBreakdownRenderer<TValue>): this;
 	}
@@ -88,7 +89,7 @@ declare module "../Component" {
 		 * @param state The State that supplies each render value.
 		 * @param breakdown The render callback.
 		 * @returns A cleanup function that stops future renders and disposes all parts.
-		 * @throws If a Part builder returns a non-Component, disposed, owned, or already placed root.
+		 * A Part builder returning a non-Component, disposed, owned, or already placed root is reported, and Part returns a disposed stand-in.
 		 */
 		Breakdown: BreakdownConstructor;
 	}
@@ -121,23 +122,29 @@ function isBreakdownKey (value: unknown): value is PropertyKey {
 	return typeof value === "string" || typeof value === "number" || typeof value === "symbol";
 }
 
-function validateCreatedPartComponent (component: unknown): Component {
-	if (!(component instanceof getComponentClass())) {
-		throw new TypeError("Component.Breakdown part builders must return a Component.");
+/** @returns The built part, or null, reported, when the builder returned something unusable. */
+function validateCreatedPartComponent (component: unknown): Component | null {
+	const problem = !(component instanceof getComponentClass())
+		? new TypeError("Component.Breakdown part builders must return a Component.")
+		: component.disposed
+			? new Error("Component.Breakdown part builders must return an active Component.")
+			: component.owner.get() !== null
+				? new Error("Component.Breakdown part builders must return an ownerless Component.")
+				: DOMTree.parentOf(component.element) !== null
+					? new Error("Component.Breakdown part builders must return an unplaced Component.")
+					: null;
+	if (problem !== null) {
+		reportUncaught(problem);
+		return null;
 	}
 
-	if (component.disposed) {
-		throw new Error("Component.Breakdown part builders must return an active Component.");
-	}
+	return component as Component;
+}
 
-	if (component.owner.get() !== null) {
-		throw new Error("Component.Breakdown part builders must return an ownerless Component.");
-	}
-
-	if (DOMTree.parentOf(component.element) !== null) {
-		throw new Error("Component.Breakdown part builders must return an unplaced Component.");
-	}
-
+/** What `Part` hands back for a part it skipped: already disposed, so placing or changing it is reported and does nothing. */
+function skippedPart (): Component {
+	const component = Component();
+	component.remove();
 	return component;
 }
 
@@ -154,16 +161,16 @@ export default function breakdownExtension (): void {
 
 	const ComponentWithBreakdown = Component as typeof Component & ComponentStaticExtensions;
 	const Breakdown = function Breakdown<TValue> (owner: Owner, state: State.Readonly<TValue>, breakdown: BreakdownRenderer<TValue>): CleanupFunction {
-		if (!isOwner(owner)) {
-			throw new TypeError("Component.Breakdown requires an Owner as the first argument.");
-		}
-
-		if (!isStateLike<TValue>(state)) {
-			throw new TypeError("Component.Breakdown requires a State as the second argument.");
-		}
-
-		if (typeof breakdown !== "function") {
-			throw new TypeError("Component.Breakdown requires a breakdown function as the third argument.");
+		const misuse = !isOwner(owner)
+			? "Component.Breakdown requires an Owner as the first argument."
+			: !isStateLike<TValue>(state)
+				? "Component.Breakdown requires a State as the second argument."
+				: typeof breakdown !== "function"
+					? "Component.Breakdown requires a breakdown function as the third argument."
+					: null;
+		if (misuse !== null) {
+			reportUncaught(new TypeError(misuse));
+			return noop;
 		}
 
 		const parts = new Map<PropertyKey, PartRecord>();
@@ -223,14 +230,16 @@ export default function breakdownExtension (): void {
 					try {
 						const Part: BreakdownPartRegistrar = <TPart> (key: PropertyKey, valueOrBuild: TPart | StatelessBreakdownPartBuilder, maybeBuild?: BreakdownPartBuilder<TPart>): Component => {
 							if (!isBreakdownKey(key)) {
-								throw new TypeError("Component.Breakdown part keys must be strings, numbers, or symbols.");
+								reportUncaught(new TypeError("Component.Breakdown part keys must be strings, numbers, or symbols."));
+								return skippedPart();
 							}
 
 							const isStateless = maybeBuild === undefined;
 							const build = (isStateless ? valueOrBuild : maybeBuild) as StatelessBreakdownPartBuilder | BreakdownPartBuilder<TPart>;
 
 							if (typeof build !== "function") {
-								throw new TypeError("Component.Breakdown parts require a builder function.");
+								reportUncaught(new TypeError("Component.Breakdown parts require a builder function."));
+								return skippedPart();
 							}
 
 							seenKeys.add(key);
@@ -244,7 +253,7 @@ export default function breakdownExtension (): void {
 								return existing.component;
 							}
 
-							let component: Component;
+							let component: Component | null;
 							let partState: State<TPart> | undefined;
 
 							try {
@@ -257,6 +266,12 @@ export default function breakdownExtension (): void {
 								}
 							} catch (error) {
 								cleanupAndRethrow(error, () => partState?.dispose());
+							}
+
+							if (component === null) {
+								partState?.dispose();
+								seenKeys.delete(key);
+								return skippedPart();
 							}
 
 							try {

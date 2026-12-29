@@ -7,7 +7,7 @@ import forwardExtension from "../../src/state/extensions/forwardExtension";
 import groupExtension from "../../src/state/extensions/groupExtension";
 import mappingExtension from "../../src/state/extensions/mappingExtension";
 import { Owner, State } from "../../src/state/State";
-import { captureReported } from "../utility/captureReported";
+import { captureReported, reportedMessages } from "../utility/captureReported";
 
 forwardExtension();
 mappingExtension();
@@ -412,14 +412,29 @@ describe("Fields: inheritance", () => {
 		expect(child.value).toBe(2);
 	});
 
-	it("rejects a repeated class name, a repeated field, names that aren't identifiers, and a derived without get", () => {
+	it("rejects a repeated class name, a repeated field and names that aren't identifiers on import", () => {
 		const Named = emit({ name: "Repeated" });
 		expect(() => emit({ name: "Repeated", parent: Named })).toThrow("already a class name");
 		expect(() => F.define(Owner, "Twice", { state: { x: 1 }, derived: { x: { get: () => 1 } } })).toThrow("twice");
 		expect(() => F.define(Owner, "not a name", {})).toThrow(TypeError);
 		expect(() => F.define(Owner, "BadField", { state: { "a-b": 1 } })).toThrow(TypeError);
 		expect(() => F.define(Owner, "Constructor", { state: { constructor: 1 } })).toThrow(TypeError);
-		expect(() => F.define(Owner, "NoGet", { derived: { x: {} as never } })).toThrow("get");
+	});
+
+	it("reports and leaves out typed declaration misuse: no base class, a derived without get, a forward without select", () => {
+		let NoBase!: Function;
+		expect(reportedMessages(() => NoBase = F.define(undefined as never, "NoBase", { state: { x: 1 } }))).toEqual(["Fields.define: NoBase needs a base class."]);
+		expect((new (NoBase as new () => { x: number })()).x).toBe(1);
+
+		let Partial!: Function;
+		expect(reportedMessages(() => Partial = F.define(Owner, "PartialModel", {
+			state: { kept: 2 },
+			derived: { x: {} as never, y: { get: () => 3 } },
+			forward: { z: 1 as never },
+		}))).toEqual(["Fields.define: PartialModel.x needs a get function.", "Fields.define: the forward field PartialModel.z needs a select function."]);
+		const partial = new (Partial as new () => Owner & Record<string, unknown>)();
+		expect([partial.kept, partial.x, partial.y, partial.z]).toEqual([2, undefined, 3, undefined]);
+		partial.dispose();
 	});
 
 	it("gives a model over 22 derived several dirty words, with bits at every boundary", () => {
@@ -887,18 +902,43 @@ describe("Fields: compose", () => {
 		mod.dispose();
 	});
 
-	it("a host with inputs must be an Owner", () => {
+	it("reports an input on a non-Owner host, or one not selecting states, and maps null for it", () => {
 		const mod = Owner();
 		const shared = State(mod, 1);
 		const Bare = emit({ derived: { value: { body: () => 1 } }, name: "BareHost", parent: class { } as never });
-		Bare.compose.value(mod, () => shared, (_: unknown, value: number, extra: number) => value + extra);
-		expect(() => new Bare().value).toThrow("must be an Owner");
+		Bare.compose.value(mod, () => shared, (_: unknown, value: number, extra: number | null) => extra === null ? -value : value + extra);
+		let value: unknown;
+		expect(reportedMessages(() => value = new Bare().value)).toEqual([expect.stringContaining("must be an Owner")]);
+		expect(value).toBe(-1);
 		mod.dispose();
 
 		const wrong = Owner();
-		Item.compose.defense(wrong, () => undefined as never, (_, value) => value);
-		expect(() => new Item().defense).toThrow("must select states");
+		const seen: unknown[] = [];
+		Item.compose.defense(wrong, () => undefined as never, (_, value, input) => (seen.push(input), value));
+		const item = new Item();
+		expect(reportedMessages(() => value = item.defense)).toEqual([expect.stringContaining("must select states")]);
+		expect([value, seen]).toEqual([0, [null]]);
 		wrong.dispose();
+		item.dispose();
+	});
+
+	it("drops a host's bound inputs once its input stops selecting states", () => {
+		const mod = Owner();
+		const shared = State(mod, 1);
+		const broken = State(mod, false);
+		const linked = (state: State<unknown>) => ((state as unknown as Slots).immediateLinks as unknown[] | null)?.some(link => link !== null) ?? false;
+		Item.compose.defense(mod, () => (broken.value ? 5 : [shared, broken]) as never, (_, value, input: [number, boolean] | null) => value + (input?.[0] ?? 100));
+		const item = new Item();
+		expect(item.defense).toBe(1);
+		expect([linked(shared), linked(broken)]).toEqual([true, true]);
+
+		broken.set(true);
+		let value: unknown;
+		expect(reportedMessages(() => value = item.defense)).toEqual([expect.stringContaining("must select states")]);
+		expect(value).toBe(100);
+		expect([linked(shared), linked(broken)]).toEqual([false, false]);
+		mod.dispose();
+		item.dispose();
 	});
 
 	it("reaches subclasses defined later, only down the chain, in load order", () => {
@@ -976,7 +1016,8 @@ describe("Fields: compose", () => {
 	});
 
 	it("rejects a non-owner, and runs nothing for an already disposed owner", () => {
-		expect(() => Item.compose.defense({} as Owner, (_, value) => value)).toThrow("must be an Owner");
+		expect(reportedMessages(() => Item.compose.defense({} as Owner, () => 99))).toEqual(["compose.defense: owner must be an Owner."]);
+		expect(new Item().defense).toBe(0);
 		const gone = Owner();
 		gone.dispose();
 		Item.compose.defense(gone, () => 99);
@@ -1065,7 +1106,8 @@ describe("LazyState", () => {
 		expect(item.attack).toBe(40);
 		expect(item.$quality.isMutable()).toBe(true);
 		expect(item.$attack.isMutable()).toBe(false);
-		expect(() => (item.$attack as State<number>).set(1)).toThrow("derived");
+		expect(reportedMessages(() => (item.$attack as State<number>).set(1))).toEqual(["\"attack\" is derived and can't be set."]);
+		expect(item.attack).toBe(40);
 		expect(human.$mainHand.value).toBe(null);
 		human.$mainHand.set(item);
 		expect(human.mainHand === item).toBe(true);
@@ -1186,8 +1228,10 @@ describe("LazyState", () => {
 		expect(heard).toEqual([4]);
 	});
 
-	it("rejects a host that isn't an Owner", () => {
-		expect(() => LazyState.of({}, "value", false)).toThrow("must be an Owner");
+	it("reports a host that isn't an Owner, and gives a fixed state of its value", () => {
+		let state!: State<unknown>;
+		expect(reportedMessages(() => state = LazyState.of({ value: 4 }, "value", true))).toEqual(["$value: the host must be an Owner."]);
+		expect([state.value, state.isMutable()]).toEqual([4, false]);
 	});
 
 	it("lazy to lazy is instant across compiled hosts, chained, and lazy to eager is one batched delivery", async () => {
@@ -1702,11 +1746,15 @@ describe("Fields: forward", () => {
 		expect(linksOf(doodad.$quality)).toBeNull();
 	});
 
-	it("rejects a select that isn't a state, and a host that isn't an Owner", () => {
+	it("reports a select that isn't a state, and a host that isn't an Owner", () => {
 		const holder = new Holder();
 		const state = State(Owner(), 0);
-		expect(() => runtime.bindForward(holder, "quality", 0)).toThrow(TypeError);
-		expect(() => runtime.bindForward({}, "quality", state)).toThrow(TypeError);
+		let unselected!: State<unknown>;
+		let unbound!: State<unknown>;
+		expect(reportedMessages(() => unselected = runtime.bindForward(holder, "quality", 0))).toEqual([expect.stringContaining("must select a state")]);
+		expect(unselected.value).toBeNull();
+		expect(reportedMessages(() => unbound = runtime.bindForward({}, "quality", state))).toEqual([expect.stringContaining("must be an Owner")]);
+		expect(unbound).toBe(state);
 	});
 });
 

@@ -1,5 +1,6 @@
 import { DerivedState } from "../DerivedState";
 import { DisposeLink, isOwner, linkCleanup, Owner, pushlessEpoch, pushlessMoved, State, type StateEqualityFunction, type StateOptions } from "../State";
+import { reportUncaught } from "../../utility/reportUncaught";
 
 declare module "../State" {
 	interface StateExtensions<T> {
@@ -170,7 +171,8 @@ class ForwardState extends DerivedState {
 		this.settledAt = this.pushlessAt = -1;
 		const selected = this.list ? null : this.pick()[0];
 		if (selected === null || !selected.isMutable()) {
-			throw new TypeError("forward: the selected state is readonly.");
+			reportUncaught(new TypeError("forward: the selected state is readonly."));
+			return this.value;
 		}
 
 		selected.set(next);
@@ -321,16 +323,23 @@ class ForwardState extends DerivedState {
 function picked (select: Select, value: unknown, list: boolean): readonly AnyState[] {
 	const result = select(value);
 	if (Array.isArray(result) !== list) {
-		throw new TypeError(list ? "forward: select must keep returning a list of states." : "forward: select must keep returning one state.");
+		reportUncaught(new TypeError(list ? "forward: select must keep returning a list of states." : "forward: select must keep returning one state."));
+		return unpicked(list);
 	}
 
 	const picks = (list ? result : [result]) as readonly unknown[];
 	for (const pick of picks) {
 		if (!(pick instanceof State)) {
-			throw new TypeError("forward: select must return a state or a list of states.");
+			reportUncaught(new TypeError("forward: select must return a state or a list of states."));
+			return unpicked(list);
 		}
 	}
 	return picks as readonly AnyState[];
+}
+
+/** What a forward picks when select misbehaves: nothing for a list, else a fixed null. */
+function unpicked (list: boolean): readonly AnyState[] {
+	return list ? [] : [State.Readonly(null) as AnyState];
 }
 
 function samePicks (a: readonly AnyState[], b: readonly AnyState[]): boolean {
@@ -368,10 +377,12 @@ function createForward (source: State<unknown>, ownerOrSelect: Owner | Select, m
 	const owner = typeof ownerOrSelect === "function" ? null : ownerOrSelect;
 	const select = typeof ownerOrSelect === "function" ? ownerOrSelect : maybeSelect;
 	if (typeof ownerOrSelect !== "function" && !isOwner(owner)) {
-		throw new TypeError("forward: owner must be an Owner.");
+		reportUncaught(new TypeError("forward: owner must be an Owner."));
+		return State.Readonly(source.value as {} | null) as State<unknown>;
 	}
 	if (typeof select !== "function") {
-		throw new TypeError("forward: select must be a function.");
+		reportUncaught(new TypeError("forward: select must be a function."));
+		return State.Readonly(source.value as {} | null) as State<unknown>;
 	}
 
 	const first = select(source.value);

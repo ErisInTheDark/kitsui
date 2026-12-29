@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { scheduleTimeout, type ScheduledTimeoutHandle } from "../../src/utility/timer";
+import { reportedBy } from "./captureReported";
 
 const activeHandles: ScheduledTimeoutHandle[] = [];
 
@@ -109,7 +110,14 @@ describe("shared timer", () => {
 		handle.cancel();
 	});
 
-	it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, "1"])("rejects invalid duration %s", (milliseconds) => {
-		expect(() => scheduleTimeout(vi.fn(), milliseconds as number)).toThrow(RangeError);
+	it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, "1"])("reports invalid duration %s and runs as a zero timeout", (milliseconds) => {
+		vi.useFakeTimers({ toFake: ["clearTimeout", "performance", "setTimeout"] });
+		const callback = vi.fn();
+
+		const reported = reportedBy(() => schedule(callback, milliseconds as number));
+
+		expect(reported).toEqual([expect.any(RangeError)]);
+		vi.advanceTimersByTime(0);
+		expect(callback).toHaveBeenCalledOnce();
 	});
 });

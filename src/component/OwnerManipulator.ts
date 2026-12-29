@@ -1,4 +1,5 @@
 import { Owner } from "../state/State";
+import { reportUncaught } from "../utility/reportUncaught";
 import { GenericClaimManipulator } from "./GenericClaimManipulator";
 
 /**
@@ -21,12 +22,13 @@ export class OwnerManipulator<HOST extends Owner & { remove (): void; }> extends
 	 * An already disposed owner's claim ends at once, removing a host left with no other owner; it is reported as uncaught.
 	 * @param owner Explicit owner to register.
 	 * @param id Optional keyed claim slot.
+	 * A host owning itself is reported as uncaught and skipped.
 	 * @returns The owning host for fluent chaining.
-	 * @throws If the host attempts to own itself.
 	 */
 	add (owner: Owner, id: string | null = null): HOST {
 		if (owner === this.owner) {
-			throw new Error("An owner cannot own itself.");
+			reportUncaught(new Error("An owner cannot own itself."));
+			return this.owner;
 		}
 
 		if (id === null) {

@@ -1,3 +1,4 @@
+import { reportUncaught } from "../utility/reportUncaught";
 import type { StyleValue } from "./Style";
 
 /** A CSS custom property name in kitsui's `$` shorthand, such as `$blockHeight` for `--block-height`. */
@@ -45,22 +46,26 @@ function baseOf (tokens: object): StyleTokenBase {
 		}
 	}
 
-	throw new Error("Not a StyleTokens set.");
+	reportUncaught(new Error("Not a StyleTokens set."));
+	return new StyleTokenBase({});
 }
 
 /** @hidden */
 class StyleTokenSet<NAME extends TokenName> {
 	constructor (values: Readonly<Record<TokenName, StyleValue>>) {
 		const self = this as unknown as Record<string | symbol, unknown>;
-		for (const name of Object.keys(values)) {
+		const kept: Record<TokenName, StyleValue> = {};
+		for (const name of Object.keys(values) as TokenName[]) {
 			if (!name.startsWith("$")) {
-				throw new Error(`Style token '${name}' must be a '$' name, such as '$${name}'.`);
+				reportUncaught(new Error(`Style token '${name}' must be a '$' name, such as '$${name}'.`));
+				continue;
 			}
 
 			self[name] = name;
+			kept[name] = values[name];
 		}
 
-		self[Symbol("StyleTokens")] = new StyleTokenBase(values);
+		self[Symbol("StyleTokens")] = new StyleTokenBase(kept);
 		Object.freeze(this);
 	}
 
@@ -77,15 +82,19 @@ class StyleTokenSet<NAME extends TokenName> {
 	 * Existing tokens cannot be redefined; override them in a scope instead.
 	 */
 	extend<const VALUES extends Readonly<Record<TokenName, StyleValue>>> (define: (tokens: StyleTokens<NAME>) => VALUES & NewTokenValues<VALUES, NAME>): StyleTokens<NAME | (keyof VALUES & TokenName)> {
-		const values = define(this as unknown as StyleTokens<NAME>);
+		const values: Readonly<Record<TokenName, StyleValue>> = define(this as unknown as StyleTokens<NAME>);
 		const base = baseOf(this).values;
-		for (const name of Object.keys(values)) {
+		const added: Record<TokenName, StyleValue> = {};
+		for (const name of Object.keys(values) as TokenName[]) {
 			if (name in base) {
-				throw new Error(`Style token '${name}' is already defined.`);
+				reportUncaught(new Error(`Style token '${name}' is already defined.`));
+				continue;
 			}
+
+			added[name] = values[name];
 		}
 
-		return new StyleTokenSet({ ...base, ...values }) as unknown as StyleTokens<NAME | (keyof VALUES & TokenName)>;
+		return new StyleTokenSet({ ...base, ...added }) as unknown as StyleTokens<NAME | (keyof VALUES & TokenName)>;
 	}
 }
 

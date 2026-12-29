@@ -1,5 +1,6 @@
 import { attachLink, CleanupLink, linkCleanup, State, StateLink, type Owner } from "../state/State";
 import type { Emitter } from "./Emitter";
+import { reportUncaught } from "../utility/reportUncaught";
 import { byPriorityDescending, mergeByPriority } from "./priority";
 import { KeyedWhere, WhereSelection, type WhereFilter } from "./Where";
 
@@ -66,7 +67,8 @@ function handlerOf (value: unknown): StoredHandler | null {
 		return value as StoredHandler;
 	}
 
-	throw new TypeError("Unsupported listener source value.");
+	reportUncaught(new TypeError("Unsupported listener source value."));
+	return null;
 }
 
 /** Follows a handler state for one subscription. */
@@ -222,11 +224,17 @@ export abstract class SubscriptionList {
  * @param limit The event's own limit, if it set one.
  */
 export function subscribe (list: SubscriptionList, limit: number | undefined, owner: Owner | null, key: HandlerInput, priority = 0, once: boolean, host: unknown, where: WhereFilter | null = null): void {
+	if (typeof key !== "function" && !(key instanceof State)) {
+		reportUncaught(new TypeError("An event handler must be a function or a state of one."));
+		return;
+	}
 	if (typeof priority !== "number") {
-		throw new TypeError(`Invalid event priority ${String(priority)}`);
+		reportUncaught(new TypeError(`Invalid event priority ${String(priority)}`));
+		priority = 0;
 	}
 	if (where !== null && typeof where !== "function" && !(where instanceof KeyedWhere)) {
-		throw new TypeError("where takes a function returning a state.");
+		reportUncaught(new TypeError("where takes a function returning a state."));
+		return;
 	}
 
 	const count = list.add(owner, key, priority, once, where);

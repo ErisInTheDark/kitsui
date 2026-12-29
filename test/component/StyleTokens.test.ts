@@ -3,6 +3,7 @@ import { Component } from "../../src/component/Component";
 import { Style, StyleRoot, StyleSelector, whenHover, type StyleDefinition } from "../../src/component/Style";
 import { StyleTokens } from "../../src/component/StyleTokens";
 import placeExtension from "../../src/component/extensions/placeExtension";
+import { reportedMessages } from "../utility/captureReported";
 
 placeExtension();
 
@@ -103,13 +104,17 @@ describe("StyleTokens", () => {
 		expect(Object.isFrozen(Base)).toBe(true);
 	});
 
-	it("rejects tokens that are not $ names or that redefine a token", () => {
+	it("reports and skips tokens that are not $ names or that redefine a token", () => {
 		const Density = StyleTokens({ $gap: "6px" });
+		let named!: object;
+		let extended!: typeof Density;
 
 		// @ts-expect-error tokens must be $ names
-		expect(() => StyleTokens({ gap: "6px" })).toThrow("must be a '$' name");
+		expect(reportedMessages(() => named = StyleTokens({ gap: "6px", $pad: "1px" }))).toEqual(["Style token 'gap' must be a '$' name, such as '$gap'."]);
+		expect(Object.keys(named)).not.toContain("gap");
 		// @ts-expect-error extend cannot redefine a token
-		expect(() => Density.extend(() => ({ $gap: "2px" }))).toThrow("already defined");
+		expect(reportedMessages(() => extended = Density.extend(() => ({ $gap: "2px" })))).toEqual(["Style token '$gap' is already defined."]);
+		expect(extended.$gap).toBe(Density.$gap);
 	});
 
 	it("rejects unknown tokens at compile time", () => {

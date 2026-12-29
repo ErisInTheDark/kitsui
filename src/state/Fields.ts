@@ -5,6 +5,7 @@ import { HOST_SLOT, recordOf } from "./field-host";
 import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
 import { FieldPulls, type PullLink, REACH_SLOT } from "./field-pulls";
 import { isOwner, State, type Owner, type StateLink } from "./State";
+import { reportUncaught } from "../utility/reportUncaught";
 
 const BITS_PER_WORD = 22;
 const ALL_DIRTY = (1 << BITS_PER_WORD) - 1;
@@ -435,7 +436,8 @@ function composeOf (cls: Function): Record<string, unknown> {
 
 function addComposed (fields: ClassFields, owner: Owner, entry: ComposeEntry): void {
 	if (!isOwner(owner)) {
-		throw new TypeError(`compose.${entry.key}: owner must be an Owner.`);
+		reportUncaught(new TypeError(`compose.${entry.key}: owner must be an Owner.`));
+		return;
 	}
 
 	let entries = fields.entries.get(entry.key);
@@ -547,7 +549,8 @@ function rebuildPending (): void {
 
 function lock (owner: Owner, locked: State.Readonly<boolean>): void {
 	if (!isOwner(owner)) {
-		throw new TypeError("Fields.lock: owner must be an Owner.");
+		reportUncaught(new TypeError("Fields.lock: owner must be an Owner."));
+		return;
 	}
 
 	locks.add(locked);
@@ -724,10 +727,12 @@ export const runtime = {
 	/** Links a forward field's state to its host, for generated forward fields. */
 	bindForward (host: object, key: string, state: unknown): State<unknown> {
 		if (!(state instanceof State)) {
-			throw new TypeError(`Fields.define: the forward field "${key}" must select a state.`);
+			reportUncaught(new TypeError(`Fields.define: the forward field "${key}" must select a state.`));
+			return State.Readonly(null) as State<unknown>;
 		}
 		if (!isOwner(host)) {
-			throw new TypeError(`Fields.define: the host of the forward field "${key}" must be an Owner.`);
+			reportUncaught(new TypeError(`Fields.define: the host of the forward field "${key}" must be an Owner.`));
+			return state as State<unknown>;
 		}
 		forwards.bind(host as FieldHost & Owner, key, state as State<unknown>);
 		return state as State<unknown>;
@@ -774,7 +779,8 @@ export const accessorMode = { closures: false };
 
 function define (Base: abstract new (...args: never[]) => object, name: string, declaration: Fields.Declaration): Function {
 	if (typeof Base !== "function") {
-		throw new TypeError(`Fields.define: ${name} needs a base class.`);
+		reportUncaught(new TypeError(`Fields.define: ${name} needs a base class.`));
+		Base = Object;
 	}
 	assertIdentifier("class name", name);
 	if (fieldsOf(Base as Function)?.lineage().some(each => each.table.name === name)) {
@@ -782,8 +788,8 @@ function define (Base: abstract new (...args: never[]) => object, name: string, 
 	}
 
 	const state = declaration.state ?? {};
-	const derived = declaration.derived ?? {};
-	const forward = declaration.forward ?? {};
+	const derived = keptEntries(declaration.derived, entry => typeof entry.get === "function", key => `Fields.define: ${name}.${key} needs a get function.`);
+	const forward = keptEntries(declaration.forward, select => typeof select === "function", key => `Fields.define: the forward field ${name}.${key} needs a select function.`);
 	const seen = new Set<string>();
 	for (const key of [...Object.keys(state), ...Object.keys(derived), ...Object.keys(forward)]) {
 		assertIdentifier("field", key);
@@ -796,19 +802,11 @@ function define (Base: abstract new (...args: never[]) => object, name: string, 
 	const guards: Record<string, readonly string[]> = {};
 	const layoutDerived: Record<string, LayoutDerived> = {};
 	for (const [key, entry] of Object.entries(derived)) {
-		if (typeof entry.get !== "function") {
-			throw new TypeError(`Fields.define: ${name}.${key} needs a get function.`);
-		}
 		const checks = Object.entries(entry.checks ?? {});
 		if (checks.length !== 0) {
 			guards[key] = checks.map(([path]) => path);
 		}
 		layoutDerived[key] = { checks: checks.map(([, check]) => check), get: entry.get };
-	}
-	for (const [key, select] of Object.entries(forward)) {
-		if (typeof select !== "function") {
-			throw new TypeError(`Fields.define: the forward field ${name}.${key} needs a select function.`);
-		}
 	}
 
 	const cls = buildModel(Base, { derived: layoutDerived, forward, name, state }, runtime, accessorMode.closures || undefined);
@@ -821,6 +819,19 @@ function define (Base: abstract new (...args: never[]) => object, name: string, 
 		volatile: Object.keys(derived).filter(key => derived[key].volatile),
 	});
 	return cls;
+}
+
+/** The declared entries `valid` accepts; the rest are reported and left out. */
+function keptEntries<E> (entries: Readonly<Record<string, E>> | undefined, valid: (entry: E) => boolean, message: (key: string) => string): Record<string, E> {
+	const kept: Record<string, E> = {};
+	for (const [key, entry] of Object.entries(entries ?? {})) {
+		if (valid(entry)) {
+			kept[key] = entry;
+		} else {
+			reportUncaught(new TypeError(message(key)));
+		}
+	}
+	return kept;
 }
 
 /**

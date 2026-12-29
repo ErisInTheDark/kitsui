@@ -1,6 +1,7 @@
 import { Component } from "./Component";
 import { DOMTree } from "./DOMTree";
 import { State, type CleanupFunction, type StateOptions } from "../state/State";
+import { reportUncaught } from "../utility/reportUncaught";
 import { Draggable, type DragEventDetail, type DraggableComponent } from "./Draggable";
 import { handleDropTargetDrop, resolveDropTarget } from "./DropTarget";
 
@@ -109,13 +110,16 @@ function isUnplacedOwnerlessComponent (component: Component): boolean {
 	return component.owner.get() === null && DOMTree.parentOf(component.element) === null;
 }
 
+/** @returns The rendered component, or an empty stand-in, reported, when the renderer returned something unusable. */
 function validateRenderedComponent (component: unknown, message: string): Component {
 	if (!isComponent(component)) {
-		throw new TypeError(`${message} must return a Component.`);
+		reportUncaught(new TypeError(`${message} must return a Component.`));
+		return Component();
 	}
 
 	if (!isUnplacedOwnerlessComponent(component)) {
-		throw new Error(`${message} must return an ownerless, unplaced Component.`);
+		reportUncaught(new Error(`${message} must return an ownerless, unplaced Component.`));
+		return Component();
 	}
 
 	return component;
@@ -932,11 +936,13 @@ export const Sortable = function Sortable<
 	options: SortableOptions<T, TItem, K>,
 ): Component & SortableExtensions<T, TItem, K> {
 	if (!options || typeof options.render !== "function") {
-		throw new TypeError("Sortable requires a render function.");
+		reportUncaught(new TypeError("Sortable requires a render function."));
+		options = { ...options, render: () => Component() as TItem };
 	}
 
 	if (typeof options.placeholder !== "function") {
-		throw new TypeError("Sortable requires a placeholder function.");
+		reportUncaught(new TypeError("Sortable requires a placeholder function."));
+		options = { ...options, placeholder: () => Component() };
 	}
 
 	const component = Component(this ?? "div", Sortable) as Component & Partial<SortableExtensions<T, TItem, K>>;

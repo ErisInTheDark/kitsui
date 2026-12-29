@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Component, Draggable, DropTarget, type DragInputReceiver, type DraggableComponent } from "../../src";
 import { handleDropTargetDrop, resolveDropTarget } from "../../src/component/DropTarget";
+import { reportedMessages } from "../utility/captureReported";
 
 function mountedComponent<NAME extends keyof HTMLElementTagNameMap = "div"> (tagName: NAME = "div" as NAME): Component<HTMLElementTagNameMap[NAME]> {
 	return Component(tagName).appendTo(document.body);
@@ -46,15 +47,19 @@ describe("DropTarget", () => {
 		}
 	});
 
-	it("requires accepts and drop functions", () => {
+	it("reports missing accepts and drop functions, and installs an inert target", () => {
 		const target = mountedComponent();
+		const other = mountedComponent();
 
 		try {
-			expect(() => target.and(DropTarget, { drop: () => {} } as never)).toThrow("accepts function");
-			expect(() => target.and(DropTarget, { accepts: () => true } as never)).toThrow("drop function");
+			expect(reportedMessages(() => target.and(DropTarget, { drop: () => {} } as never))).toEqual(["DropTarget requires an accepts function."]);
+			expect(reportedMessages(() => other.and(DropTarget, { accepts: () => true } as never))).toEqual(["DropTarget requires a drop function."]);
+			const installed = (component: Component) => (component as Component & { dropTarget?: unknown }).dropTarget !== undefined;
+			expect([installed(target), installed(other)]).toEqual([true, true]);
 		}
 		finally {
 			target.remove();
+			other.remove();
 		}
 	});
 

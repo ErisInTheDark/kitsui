@@ -1,4 +1,5 @@
 import { isOwner, Owner, State } from "../state/State";
+import { reportUncaught } from "../utility/reportUncaught";
 import type { Emitter } from "./Emitter";
 import { cellFor, warn, type EventCell, type HandlerInput, type StoredHandler } from "./Subscriptions";
 import { ATTACH, attachTrigger, type AttachableTrigger } from "./trigger";
@@ -230,6 +231,11 @@ export class UntilSubscriber {
 			return scope.eventHost;
 		}
 
+		if (owner !== null && owner !== undefined && !isOwner(owner)) {
+			reportUncaught(new TypeError("An event subscription owner must be an Owner."));
+			return scope.eventHost;
+		}
+
 		const closed = scope.eventsClosed();
 		if (closed) {
 			this.lifetime.dispose();
@@ -240,11 +246,7 @@ export class UntilSubscriber {
 	}
 
 	/** A subscription links to one owner, so one ended by both the triggers and `owner` gets its own. Ending it releases the links on both. */
-	private scopeTo (owner: unknown): Owner {
-		if (!isOwner(owner)) {
-			throw new TypeError("An event subscription owner must be an Owner.");
-		}
-
+	private scopeTo (owner: Owner): Owner {
 		const scope = Owner();
 		const end = () => scope.dispose();
 		this.lifetime.onCleanup(scope, end);
@@ -280,7 +282,8 @@ function signalOf (input: AbortSignal | Owner | null | undefined): AbortSignal |
 	}
 
 	if (!isOwner(input)) {
-		throw new TypeError("next takes an AbortSignal, an Owner, or nothing.");
+		reportUncaught(new TypeError("next takes an AbortSignal, an Owner, or nothing."));
+		return null;
 	}
 
 	return input.signal;

@@ -4,7 +4,7 @@ import { DOMTree } from "../../src/component/DOMTree";
 import breakdownExtension from "../../src/component/extensions/breakdownExtension";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { State } from "../../src/state/State";
-import { captureReported } from "../utility/captureReported";
+import { captureReported, reportedMessages } from "../utility/captureReported";
 
 placeExtension();
 breakdownExtension();
@@ -1390,40 +1390,37 @@ describe("Component.Breakdown", () => {
 		let partState!: State<string>;
 
 		try {
-			let thrown: unknown;
-			try {
-				Component.Breakdown(owner, source, (Part) => {
-					Part("alpha", "one", (state) => {
-						partState = state;
-						const disposed = Component("span");
-						disposed.remove();
-						return disposed;
-					});
+			let returned!: Component;
+			const reported = reportedMessages(() => Component.Breakdown(owner, source, (Part) => {
+				returned = Part("alpha", "one", (state) => {
+					partState = state;
+					const disposed = Component("span");
+					disposed.remove();
+					return disposed;
 				});
-			} catch (error) {
-				thrown = error;
-			}
-			expect.soft(thrown).toBeInstanceOf(Error);
-			expect.soft((thrown as Error | undefined)?.message).toBe("Component.Breakdown part builders must return an active Component.");
+			}));
+			expect(reported).toEqual(["Component.Breakdown part builders must return an active Component."]);
 			expect(partState.disposed).toBe(true);
+			expect(returned.disposed).toBe(true);
+			expect(owner.element.childElementCount).toBe(0);
 		} finally {
 			owner.remove();
 		}
 	});
 
 	/** Verifies builder output must not already be owned by another component. */
-	it("throws when a builder returns an explicitly-owned component", () => {
+	it("reports and skips a builder returning an explicitly-owned component, leaving it to its owner", () => {
 		const owner = mountedComponent("div");
 		const otherOwner = mountedComponent("section");
 		const source = State(owner, "initial");
 		const explicitlyOwned = Component("span").owner.add(otherOwner);
 
 		try {
-			expect(() => {
-				Component.Breakdown(owner, source, (Part) => {
-					Part("alpha", "one", () => explicitlyOwned);
-				});
-			}, "Breakdown should reject builders that return an explicitly-owned component").toThrow("ownerless Component");
+			const reported = reportedMessages(() => Component.Breakdown(owner, source, (Part) => {
+				Part("alpha", "one", () => explicitlyOwned);
+			}));
+			expect(reported).toEqual([expect.stringContaining("ownerless Component")]);
+			expect([explicitlyOwned.disposed, explicitlyOwned.owner.get()]).toEqual([false, otherOwner]);
 		}
 		finally {
 			otherOwner.remove();
@@ -1432,17 +1429,17 @@ describe("Component.Breakdown", () => {
 	});
 
 	/** Verifies builder output must be an unplaced component. */
-	it("throws when a builder returns an already-placed component", () => {
+	it("reports and skips a builder returning an already-placed component, leaving it where it is", () => {
 		const owner = mountedComponent("div");
 		const source = State(owner, "initial");
 		const alreadyPlaced = Component("span").text.set("placed").appendTo(document.body);
 
 		try {
-			expect(() => {
-				Component.Breakdown(owner, source, (Part) => {
-					Part("alpha", "one", () => alreadyPlaced);
-				});
-			}, "Breakdown should reject builders that return a placed component").toThrow("unplaced Component");
+			const reported = reportedMessages(() => Component.Breakdown(owner, source, (Part) => {
+				Part("alpha", "one", () => alreadyPlaced);
+			}));
+			expect(reported).toEqual([expect.stringContaining("unplaced Component")]);
+			expect([alreadyPlaced.disposed, alreadyPlaced.element.parentNode]).toEqual([false, document.body]);
 		}
 		finally {
 			alreadyPlaced.remove();

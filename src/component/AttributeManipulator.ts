@@ -1,5 +1,6 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
 import { rejectDisposed } from "../utility/rejectDisposed";
+import { reportUncaught } from "../utility/reportUncaught";
 import type { Falsy } from "./ClassManipulator";
 import DeterminerMap from "./DeterminerMap";
 import { staticPropertySource, type PropertySource } from "./GenericPropertyManipulator";
@@ -84,7 +85,8 @@ function resolveAttributeNames (selection: AttributeNameSelection): Set<string> 
 	}
 
 	if (!isIterableAttributeNames(selection)) {
-		throw new TypeError("Unsupported attribute name selection.");
+		reportUncaught(new TypeError("Unsupported attribute name selection."));
+		return names;
 	}
 
 	for (const entry of selection) {
@@ -93,7 +95,8 @@ function resolveAttributeNames (selection: AttributeNameSelection): Set<string> 
 		}
 
 		if (typeof entry !== "string") {
-			throw new TypeError("Unsupported attribute name selection item.");
+			reportUncaught(new TypeError("Unsupported attribute name selection item."));
+			continue;
 		}
 
 		names.add(entry);

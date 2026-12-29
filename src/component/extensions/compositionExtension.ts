@@ -2,6 +2,7 @@ import type { Component, ComponentBuilderFunction } from "../Component";
 import { Component as ComponentFactory } from "../Component";
 import { hasComponentBuilder, markComponentBuilder } from "../ComponentComposition";
 import { rejectDisposed } from "../../utility/rejectDisposed";
+import { reportUncaught } from "../../utility/reportUncaught";
 
 /** Any builder, whatever host and params it takes, as an identity for `is` and `as`. */
 export type ComponentBuilderIdentity<RESULT extends Component = Component> = (this: never, ...params: never) => RESULT;
@@ -71,7 +72,8 @@ export default function compositionExtension (): void {
 		rejectDisposed(this, "Disposed components cannot be modified.");
 
 		if (typeof builder !== "function") {
-			throw new TypeError("Component.and requires a builder function.");
+			reportUncaught(new TypeError("Component.and requires a builder function."));
+			return this as SELF & RESULT;
 		}
 
 		if (hasComponentBuilder(this, builder)) {
@@ -81,11 +83,13 @@ export default function compositionExtension (): void {
 		const result: Component = builder.call(this, ...params);
 
 		if (!isComponent(result)) {
-			throw new TypeError("Component builders must return a Component.");
+			reportUncaught(new TypeError("Component builders must return a Component."));
+			return this as SELF & RESULT;
 		}
 
 		if (result !== this) {
-			throw new Error("Component.and builders must return the component they were called on.");
+			reportUncaught(new Error("Component.and builders must return the component they were called on."));
+			return this as SELF & RESULT;
 		}
 
 		markComponentBuilder(this, builder);

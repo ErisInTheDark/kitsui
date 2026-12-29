@@ -62,7 +62,8 @@ function refresh (fields: WriteClass): void {
 
 function add (fields: WriteClass, key: string, owner: Owner | null, listener: WriteListener, listened: (key: string) => void): void {
 	if (typeof listener !== "function") {
-		throw new TypeError(`${fields.table.name}.written.${key} requires a listener function.`);
+		reportUncaught(new TypeError(`${fields.table.name}.written.${key} requires a listener function.`));
+		return;
 	}
 
 	if (owner !== null && rejectDisposed(owner, "Disposed owners cannot be modified.")) {

@@ -105,9 +105,8 @@ declare module "../Component" {
 		 * The placer receives a Place constructor and returns State<Place | null> that controls where the component is inserted.
 		 * @param owner The owner who manages the placement lifecycle.
 		 * @param placer A function that produces State<Place | null> determining the component's location.
-		 * A disposed component, including one its placer disposes, places nothing, reported as uncaught.
+		 * A disposed component, including one its placer disposes, places nothing, reported as uncaught; so does a placer not returning a State.
 		 * @returns This component for chaining.
-		 * @throws If the placer does not return a State<Place | null>.
 		 */
 		place (owner: Owner, placer: PlacerFunction): this;
 	}
@@ -725,7 +724,9 @@ export default function placeExtension (): void {
 		try {
 			const placerResult = placer(Place);
 			if (!isPlaceState(placerResult)) {
-				throw new TypeError("Component.place placer must return a State<Place | null>.");
+				reportUncaught(new TypeError("Component.place placer must return a State<Place | null>."));
+				runCleanupSteps([cleanupPlaces, () => authority.release(true)]);
+				return this;
 			}
 
 			placeState = placerResult;

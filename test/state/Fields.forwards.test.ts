@@ -7,6 +7,7 @@ import forwardExtension from "../../src/state/extensions/forwardExtension";
 import mappingExtension from "../../src/state/extensions/mappingExtension";
 import { Owner, State } from "../../src/state/State";
 import { flushNextTickChecks } from "../../src/utility/nextTickCheck";
+import { reportedMessages } from "../utility/captureReported";
 
 forwardExtension();
 mappingExtension();
@@ -396,22 +397,35 @@ describe("Fields: class forwards, contributors", () => {
 });
 
 describe("Fields: class forwards, failures", () => {
-	it("throws for a select returning a non-state", () => {
+	it("reports a select returning a non-state, and reads the own value", () => {
 		const mod = Owner();
 		const Holder = F.define(Owner, `FwdThrown${serial++}`, { state: { quality: 1 } }) as any;
 		Holder.forward.quality(mod, () => 5 as any);
-		expect(() => new Holder().quality).toThrow(TypeError);
+		let quality: unknown;
+		expect(reportedMessages(() => quality = new Holder().quality)).toEqual([expect.stringContaining("select must return a state, null or undefined")]);
+		expect(quality).toBe(1);
 		mod.dispose();
 	});
 
-	it("throws for a reactive pick whose host isn't an Owner", () => {
+	it("reports a reactive pick whose host isn't an Owner, without throwing", () => {
 		const mod = Owner();
 		const shared = State(mod, 1);
 		const Plain = F.define(class {}, `FwdPlain${serial++}`, { state: { quality: 1 } }) as any;
-		Plain.forward.quality(mod, () => shared, (_host: unknown, value: number) => State(mod, value));
+		Plain.forward.quality(mod, () => shared, (_host: unknown, value: number | null) => State(mod, value ?? 9));
 
-		expect(() => new Plain().quality).toThrow(/must be an Owner/);
+		const reported = reportedMessages(() => void new Plain().quality);
+		expect(reported.length).toBeGreaterThan(0);
+		expect(reported.every(message => message.includes("must be an Owner"))).toBe(true);
 		mod.dispose();
+	});
+
+	it("reports adding a forward without an owner or select, and adds nothing", () => {
+		const Holder = makeHolder();
+		const pick = State(Owner(), 5);
+		expect(reportedMessages(() => Holder.forward.quality({} as Owner, () => pick))).toEqual(["forward.quality: owner must be an Owner."]);
+		expect(reportedMessages(() => Holder.forward.quality(Owner(), 5 as any))).toEqual(["forward.quality: select must be functions."]);
+		const holder = new Holder();
+		expect([holder.quality, F.isForwarded(holder, "quality")]).toEqual([0, false]);
 	});
 });
 
@@ -465,7 +479,7 @@ describe("Fields: class forwards, picks", () => {
 		mod.dispose();
 	});
 
-	it("writing through a readonly pick throws, like State.forward", () => {
+	it("writing through a readonly pick is reported and writes nothing, like State.forward", () => {
 		const mod = Owner();
 		const Doodad = F.define(Owner, `FwdDerivedDoodad${serial++}`, {
 			derived: { twice: { reads: ["quality"], get: (self: Slots) => self.quality * 2 } },
@@ -477,15 +491,19 @@ describe("Fields: class forwards, picks", () => {
 		const holder = new Holder();
 
 		expect(holder.quality).toBe(4);
-		expect(() => { holder.quality = 1; }).toThrow(/readonly/);
+		expect(reportedMessages(() => { holder.quality = 1; })).toEqual(["forward.quality: the picked state is readonly."]);
+		expect([holder.quality, doodad.quality]).toEqual([4, 2]);
 		mod.dispose();
+		expect(holder.quality).toBe(0);
 	});
 
-	it("picking the field's own state throws a TypeError instead of recursing", () => {
+	it("picking the field's own state is reported instead of recursing, and reads the own value", () => {
 		const mod = Owner();
 		const Holder = makeHolder();
 		Holder.forward.quality(mod, (holder: Slots) => holder.$quality);
-		expect(() => new Holder().quality).toThrow(TypeError);
+		let quality: unknown;
+		expect(reportedMessages(() => quality = new Holder().quality)).toEqual([expect.stringContaining("a field can't forward to its own state")]);
+		expect(quality).toBe(0);
 		mod.dispose();
 	});
 

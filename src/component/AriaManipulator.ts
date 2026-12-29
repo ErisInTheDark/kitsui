@@ -1,5 +1,6 @@
 import { Owner, State, type CleanupFunction } from "../state/State";
 import { rejectDisposed } from "../utility/rejectDisposed";
+import { reportUncaught } from "../utility/reportUncaught";
 import type { AttributeManipulator, AttributeValueInput } from "./AttributeManipulator";
 import type { Falsy } from "./ClassManipulator";
 
@@ -171,7 +172,8 @@ function resolveReferenceToken (value: AriaReference): string | null {
 		return ensureReferenceId(value.element);
 	}
 
-	throw new TypeError("Unsupported ARIA reference selection.");
+	reportUncaught(new TypeError("Unsupported ARIA reference selection."));
+	return null;
 }
 
 function resolveReferenceSelection (value: AriaReferenceSelection): string | null {
@@ -184,7 +186,8 @@ function resolveReferenceSelection (value: AriaReferenceSelection): string | nul
 	}
 
 	if (!isReferenceIterable(value)) {
-		throw new TypeError("Unsupported ARIA reference selection.");
+		reportUncaught(new TypeError("Unsupported ARIA reference selection."));
+		return null;
 	}
 
 	const references = new Set<string>();

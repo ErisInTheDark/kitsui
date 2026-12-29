@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Emitter, Fields, Owner, State } from "../../src/index";
 import { LazyState } from "../../src/state/LazyState";
+import { reportedMessages } from "../utility/captureReported";
 
 interface PingEvents {
 	ping (): void;
@@ -174,16 +175,19 @@ describe("Emitter where keyed by a host's own state", () => {
 		expect([pingLog(tree), pingLog(rock)]).toEqual([["tree"], []]);
 	});
 
-	it("rejects a filter that isn't a function, and keys or filters that don't return states", () => {
+	it("reports a filter that isn't a function, and keys or filters that don't return states, and never matches them", () => {
 		const { Doodad, filter, key, pingLog, recording } = doodads();
-		expect(() => Emitter.of(Doodad).where(key, 1 as never)).toThrow(TypeError);
+		expect(reportedMessages(() => Emitter.of(Doodad).where(key, 1 as never).on.ping(null, recording("no filter")))).toEqual(["where's filter must be a function returning a state."]);
 
 		Emitter.of(Doodad).where(() => "torch" as never, filter).on.ping(null, recording("bad key"));
-		expect(() => pingLog(new Doodad("torch"))).toThrow(TypeError);
+		let log: string[] = [];
+		expect(reportedMessages(() => log = pingLog(new Doodad("torch")))).toEqual(["where's key must return a state."]);
+		expect(log).toEqual([]);
 
-		const { Doodad: Other } = doodads();
+		const { Doodad: Other, pingLog: otherLog } = doodads();
 		Emitter.of(Other).where(key as never, () => true as never).on.ping(null, recording("bad filter"));
-		expect(() => new Other("torch").event.emit.ping()).toThrow(TypeError);
+		expect(reportedMessages(() => log = otherLog(new Other("torch")))).toEqual(["where's filter must return a state."]);
+		expect(log).toEqual([]);
 	});
 });
 

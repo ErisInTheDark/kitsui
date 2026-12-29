@@ -1,6 +1,7 @@
 import { Component, type ComponentBuilderFunction } from "./Component";
 import { DOMTree } from "./DOMTree";
 import { State, type CleanupFunction } from "../state/State";
+import { reportUncaught } from "../utility/reportUncaught";
 import type {
 	DragInputSource,
 	DragPoint,
@@ -391,11 +392,13 @@ export const DropTarget = function DropTarget (
 	options: DropTargetOptions,
 ): Component & DropTargetExtensions {
 	if (!options || typeof options.accepts !== "function") {
-		throw new TypeError("DropTarget requires an accepts function.");
+		reportUncaught(new TypeError("DropTarget requires an accepts function."));
+		options = { ...options, accepts: () => false };
 	}
 
 	if (typeof options.drop !== "function") {
-		throw new TypeError("DropTarget requires a drop function.");
+		reportUncaught(new TypeError("DropTarget requires a drop function."));
+		options = { ...options, drop: () => { } };
 	}
 
 	const component = Component(this ?? "div", DropTarget) as Component & Partial<DropTargetExtensions>;

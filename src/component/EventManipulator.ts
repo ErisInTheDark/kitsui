@@ -309,7 +309,8 @@ export class EventManipulator<THost extends Owner = Component, THostKey extends 
 		}
 
 		if (!isOwner(owner)) {
-			throw new TypeError("An event listener owner must be an Owner.");
+			reportUncaught(new TypeError("An event listener owner must be an Owner."));
+			return;
 		}
 
 		if (typeof listener !== "function" && !(listener instanceof State)) {

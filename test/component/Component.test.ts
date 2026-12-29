@@ -8,7 +8,7 @@ import { Style } from "../../src/component/Style";
 import { Owner, State, type CleanupFunction } from "../../src/state/State";
 import { OrphanError, traceOrphans } from "../../src/utility/orphanCheck";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
-import { captureReported, reportedBy } from "../utility/captureReported";
+import { captureReported, reportedBy, reportedMessages } from "../utility/captureReported";
 
 declare module "../../src/component/Component" {
 	interface ComponentExtensions {
@@ -204,30 +204,31 @@ describe("Component", () => {
 		const component = Component(element);
 
 		expect(element.component).toBe(component);
-		expect(() => Component(element)).toThrow("already has a component");
+		let rewrapped: Component | undefined;
+		expect(reportedMessages(() => rewrapped = Component(element))).toEqual(["This node already has a component. Use node.component to retrieve it."]);
+		expect(rewrapped).toBe(component);
+
+		let constructed: Component | undefined;
+		expect(reportedMessages(() => constructed = new Component(element))).toEqual(["This node already has a component. Use node.component to retrieve it."]);
+		expect(constructed).toBe(component);
 		component.remove();
 		expect(element.component).toBeUndefined();
 	});
 
-	it("rejects rewrapping an element during its old Component cleanup", () => {
+	it("reports rewrapping an element during its old Component cleanup, and hands back the old Component", () => {
 		const element = document.createElement("div");
 		document.body.append(element);
 		const component = Component(element);
 		let replacement: Component | undefined;
-		let rewrapError: unknown;
+		let reported: string[] = [];
 		component.onCleanup(() => {
-			try {
-				replacement = Component(element);
-			} catch (error) {
-				rewrapError = error;
-			}
+			reported = reportedMessages(() => replacement = Component(element));
 		});
 
 		try {
 			component.remove();
-			expect.soft(rewrapError).toBeInstanceOf(Error);
-			expect.soft((rewrapError as Error | undefined)?.message).toBe("This node already has a component. Use node.component to retrieve it.");
-			expect.soft(replacement).toBeUndefined();
+			expect(reported).toEqual(["This node already has a component. Use node.component to retrieve it."]);
+			expect(replacement).toBe(component);
 			expect(element.component).toBeUndefined();
 		} finally {
 			if (replacement && !replacement.disposed) replacement.remove();
@@ -2167,15 +2168,19 @@ describe("Component", () => {
 		expect(nonCommentNodes(outerB.element)).toEqual([outerBText.element, nestedB.element]);
 	});
 
-	it("throws when a conditional selection contains duplicate components", async () => {
+	it("reports a conditional selection containing duplicate components, and places the first once", async () => {
 		const host = mountedComponent("div");
 		const visible = State(host, true);
 		const component = Component("span").text.set("test").owner.add(host);
 		const selection = State(host, [component, component]);
 
-		expect(() => {
-			host.appendWhen(visible, selection);
-		}).toThrow("Component selections cannot contain the same component more than once");
+		const reported = reportedMessages(() => host.appendWhen(visible, selection));
+		await flushEffects();
+
+		expect(reported.length).toBeGreaterThan(0);
+		expect(new Set(reported)).toEqual(new Set(["Component selections cannot contain the same component more than once."]));
+		expect(nonCommentNodes(host.element)).toEqual([component.element]);
+		host.remove();
 	});
 
 
@@ -3349,12 +3354,14 @@ describe("Component", () => {
 		const places: Place[] = [];
 
 		try {
-			expect(() => child.place(placementOwner, (PlaceConstructor) => {
+			let returned: unknown;
+			expect(reportedMessages(() => returned = child.place(placementOwner, (PlaceConstructor) => {
 				for (let index = 0; index < placeCount; index += 1) {
 					places.push(PlaceConstructor().appendTo(host));
 				}
 				return {} as State.Readonly<Place | null>;
-			})).toThrow("Component.place placer must return a State<Place | null>.");
+			}))).toEqual(["Component.place placer must return a State<Place | null>."]);
+			expect(returned).toBe(child);
 
 			expect.soft(places.every(place => place.marker.disposed)).toBe(true);
 			expect.soft(Array.from(host.element.childNodes).filter(node => node instanceof Comment)).toHaveLength(0);

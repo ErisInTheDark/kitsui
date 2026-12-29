@@ -94,10 +94,15 @@ describe("State change triggers", () => {
 		expect(truthy.count()).toBe(0);
 	});
 
-	it("rejects a when without a filter function", () => {
+	it("reports a when without a filter function, and gives a trigger that never fires", () => {
 		const value = State(owner(), 0);
+		let trigger!: Emitter.Trigger;
 
-		expect(() => value.when(null as unknown as (next: number, previous: number) => boolean)).toThrow(TypeError);
+		expect(reportedBy(() => trigger = value.when(null as unknown as (next: number, previous: number) => boolean))).toEqual([expect.any(TypeError)]);
+		const fired = fires(trigger);
+		value.set(1);
+		value.set(2);
+		expect(fired.count()).toBe(0);
 	});
 
 	it("ends an until subscription on an accepted change", () => {

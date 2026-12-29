@@ -1,4 +1,5 @@
 import { isOwner, State, type Owner } from "../state/State";
+import { reportUncaught } from "../utility/reportUncaught";
 import type { Emitter } from "./Emitter";
 
 /** Where a trigger kind keeps how it attaches: called with the lifetime that ends the attachment and what to run each time it fires. */
@@ -19,8 +20,7 @@ function isThenable (value: unknown): value is PromiseLike<unknown> {
 
 /**
  * Runs `fire` each time `trigger` fires until `lifetime` disposes: an event or filtered state change on every match, a state on every change,
- * a promise when it settles and an owner when it disposes.
- * @throws TypeError when `trigger` is not a trigger.
+ * a promise when it settles and an owner when it disposes. Anything else is reported as uncaught and attaches nothing.
  */
 export function attachTrigger (trigger: Emitter.Trigger, lifetime: Owner, fire: () => void): void {
 	if (isAttachable(trigger)) {
@@ -37,6 +37,6 @@ export function attachTrigger (trigger: Emitter.Trigger, lifetime: Owner, fire: 
 	} else if (isOwner(trigger)) {
 		trigger.onCleanup(lifetime, fire);
 	} else {
-		throw new TypeError("Expected a trigger: an event from `when`, a state, an owner or a promise.");
+		reportUncaught(new TypeError("Expected a trigger: an event from `when`, a state, an owner or a promise."));
 	}
 }

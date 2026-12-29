@@ -3,6 +3,7 @@ import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from
 import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
 import { anyWriteListeners, type WriteListener, written } from "./field-writes";
 import { attachLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
+import { reportUncaught } from "../utility/reportUncaught";
 
 type ForwardSelect = (host: FieldHost, input: unknown) => unknown;
 export type ForwardAdder = (owner: Owner, inputOrSelect: unknown, select?: unknown) => void;
@@ -170,11 +171,13 @@ export class ForwardEntry extends InputEntry {
 			return undefined;
 		}
 		if (!(state instanceof State)) {
-			throw new TypeError(`${this.label}: select must return a state, null or undefined.`);
+			reportUncaught(new TypeError(`${this.label}: select must return a state, null or undefined.`));
+			return undefined;
 		}
 		const picked = state as State<unknown>;
 		if (this.forwards.core.isOwnField(picked, host, this.key)) {
-			throw new TypeError(`${this.label}: a field can't forward to its own state.`);
+			reportUncaught(new TypeError(`${this.label}: a field can't forward to its own state.`));
+			return undefined;
 		}
 		return picked.disposed ? undefined : picked;
 	}
@@ -282,14 +285,15 @@ export class FieldForwards {
 		return value === null ? undefined : value;
 	}
 
-	/** Writes `value` to the picked state, with undefined as null, and says whether one was picked. */
+	/** Writes `value` to the picked state, with undefined as null, and says whether one was picked. A readonly pick is reported and left unwritten. */
 	write (host: FieldHost, key: string, chain: ForwardChain, value: unknown): boolean {
 		const picked = this.pickOf(host, key, chain);
 		if (picked === undefined) {
 			return false;
 		}
 		if (!picked.isMutable()) {
-			throw new TypeError(`forward.${key}: the picked state is readonly.`);
+			reportUncaught(new TypeError(`forward.${key}: the picked state is readonly.`));
+			return true;
 		}
 		picked.set(value === undefined ? null : value);
 		return true;
@@ -394,13 +398,15 @@ export class FieldForwards {
 
 	private add (fields: ClassFields, key: string, owner: Owner, inputOrSelect: unknown, select?: unknown): void {
 		if (!isOwner(owner)) {
-			throw new TypeError(`forward.${key}: owner must be an Owner.`);
+			reportUncaught(new TypeError(`forward.${key}: owner must be an Owner.`));
+			return;
 		}
 
 		const reactive = select !== undefined;
 		const chosen = reactive ? select : inputOrSelect;
 		if (typeof chosen !== "function" || reactive && typeof inputOrSelect !== "function") {
-			throw new TypeError(`forward.${key}: ${reactive ? "input and select" : "select"} must be functions.`);
+			reportUncaught(new TypeError(`forward.${key}: ${reactive ? "input and select" : "select"} must be functions.`));
+			return;
 		}
 		const entry = new ForwardEntry(key, chosen as ForwardSelect, reactive ? inputOrSelect as InputSelector : null, this, fields, this.serial++);
 
@@ -520,7 +526,10 @@ export class FieldForwards {
 			return;
 		}
 		if (!isOwner(host)) {
-			throw new TypeError(`forward.${key}: the host must be an Owner.`);
+			reportUncaught(new TypeError(`forward.${key}: the host must be an Owner.`));
+			// Unlinked, nothing would mark the pick stale, so it picks again on every read.
+			record.stale = true;
+			return;
 		}
 		record.link = this.attach(host, key, picked, record);
 	}

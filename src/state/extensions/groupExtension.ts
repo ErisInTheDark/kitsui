@@ -1,3 +1,4 @@
+import { reportUncaught } from "../../utility/reportUncaught";
 import { ComputedState } from "../DerivedState";
 import { isOwner, Owner, State, StateStaticExtensions, type StateOptions } from "../State";
 import type { Mapper } from "./mappingExtension";
@@ -229,7 +230,7 @@ function groupConstructor (name: string, immediate: boolean): GroupConstructor {
 		maybeOptions?: StateOptions<U>,
 	): State<U> {
 		const owner = isOwner(ownerOrStates) && arguments.length >= 2 ? ownerOrStates : null;
-		const states = owner === null
+		let states = owner === null
 			? ownerOrStates as T
 			: statesOrMapperOrOptions as T;
 		const mapperOrStateOptions = owner === null
@@ -240,7 +241,8 @@ function groupConstructor (name: string, immediate: boolean): GroupConstructor {
 			: maybeOptions;
 
 		if (typeof states !== "object" || states === null) {
-			throw new TypeError(`${name} requires a states object.`);
+			reportUncaught(new TypeError(`${name} requires a states object.`));
+			states = {} as T;
 		}
 
 		const mapper = typeof mapperOrStateOptions === "function"

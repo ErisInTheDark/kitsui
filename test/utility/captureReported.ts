@@ -19,6 +19,11 @@ export function reportedBy (action: () => unknown): unknown[] {
 	}
 }
 
+/** Runs `action`, failing the test if it throws, and returns the messages of what it reported as uncaught. */
+export function reportedMessages (action: () => unknown): string[] {
+	return reportedBy(action).map(error => error instanceof Error ? error.message : String(error));
+}
+
 /** Captures what kitsui reports through `reportError` instead of throwing into its caller. */
 export function captureReported (): ReportedCapture {
 	const errors: unknown[] = [];

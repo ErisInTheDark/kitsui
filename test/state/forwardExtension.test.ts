@@ -4,6 +4,7 @@ import { Fields } from "../../src/state/Fields";
 import "../../src/state/LazyState";
 import { Owner, State, StateLink } from "../../src/state/State";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
+import { reportedMessages } from "../utility/captureReported";
 
 forwardExtension();
 
@@ -111,15 +112,24 @@ describe("State.forward", () => {
 		const forward = key.forward(owner, () => fixed);
 
 		expect(forward.isMutable()).toBe(false);
-		expect(() => (forward as unknown as State<number>).set(1)).toThrow(TypeError);
+		expect(reportedMessages(() => (forward as unknown as State<number>).set(1))).toEqual(["forward: the selected state is readonly."]);
 		expect(forward.value).toBe(4);
+		expect(fixed.value).toBe(4);
 	});
 
-	it("requires an owner and a state from select", () => {
+	it("reports a missing owner or select, and a select not returning a state", () => {
 		const owner = Owner();
-		const key = State(owner, 0);
-		expect(() => key.forward(null as never, () => key)).toThrow(TypeError);
-		expect(() => key.forward(owner, () => 1 as never)).toThrow(TypeError);
+		const key = State(owner, 3);
+		let ownerless!: State<number>;
+		let selectless!: State<number>;
+		let unpicked!: State<number>;
+		expect(reportedMessages(() => ownerless = key.forward(null as never, () => key))).toEqual(["forward: owner must be an Owner."]);
+		expect(reportedMessages(() => selectless = key.forward(owner, null as never))).toEqual(["forward: select must be a function."]);
+		expect([ownerless.value, ownerless.isMutable(), selectless.value]).toEqual([3, false, 3]);
+
+		expect(reportedMessages(() => unpicked = key.forward(owner, () => 1 as never))).toEqual(["forward: select must return a state or a list of states."]);
+		expect(unpicked.value).toBeNull();
+		expect(unpicked.isMutable()).toBe(false);
 	});
 
 	it("leaves nothing linked on the source or picks once its owner disposes", () => {
@@ -485,16 +495,21 @@ describe("State.forward to a list", () => {
 		expect(linksOf(a)).toBeNull();
 	});
 
-	it("is readonly, and select must keep its form", () => {
+	it("is readonly, and a select changing its form or returning non-states picks nothing, reported", () => {
 		const { a, forward, owner } = setupList();
 		expect(forward.isMutable()).toBe(false);
-		expect(() => (forward as unknown as State<number[]>).set([1])).toThrow(TypeError);
+		expect(reportedMessages(() => (forward as unknown as State<number[]>).set([1]))).toEqual(["forward: the selected state is readonly."]);
 
 		const key = State(owner, 0);
 		const mixed = key.forward(owner, value => (value === 0 ? [a] : a) as never);
 		key.set(1);
-		expect(() => mixed.value).toThrow(TypeError);
-		expect(() => key.forward(owner, () => [1] as never)).toThrow(TypeError);
+		let value: unknown;
+		expect(reportedMessages(() => value = mixed.value)).toEqual(["forward: select must keep returning a list of states."]);
+		expect(value).toEqual([]);
+
+		let listed!: State.Readonly<unknown>;
+		expect(reportedMessages(() => listed = key.forward(owner, () => [1] as never))).toEqual(["forward: select must return a state or a list of states."]);
+		expect(listed.value).toEqual([]);
 	});
 
 	it("leaves nothing linked once its owner disposes", () => {

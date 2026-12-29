@@ -157,8 +157,7 @@ type ComponentConstructor = {
 	<NAME extends keyof HTMLElementTagNameMap> (tagName: NAME): Component<HTMLElementTagNameMap[NAME]>;
 	/**
 	 * @param element - An existing HTMLElement to wrap.
-	 * @returns A new component that wraps a DOM element.
-	 * @throws If wrapping an element that already has a component.
+	 * @returns A new component that wraps a DOM element. An element that already has a component returns that component, reported as uncaught.
 	 */
 	<ELEMENT extends HTMLElement> (element: ELEMENT): Component<ELEMENT>;
 	/**
@@ -171,20 +170,17 @@ type ComponentConstructor = {
 	/**
 	 * @param tagName - An HTML tag name (creates new element).
 	 * @returns A new component that wraps a DOM element.
-	 * @throws If wrapping an element that already has a component.
 	 */
 	new<NAME extends keyof HTMLElementTagNameMap> (tagName: NAME): Component<HTMLElementTagNameMap[NAME]>;
 	/**
 	 * @param element - An existing HTMLElement to wrap.
-	 * @returns A new component that wraps a DOM element.
-	 * @throws If wrapping an element that already has a component.
+	 * @returns A new component that wraps a DOM element. An element that already has a component returns that component, reported as uncaught.
 	 */
 	new <ELEMENT extends HTMLElement>(element: ELEMENT): Component<ELEMENT>;
 	/**
 	 * @param source - A Component to return, an HTML tag name to create, or an HTMLElement to wrap.
 	 * @param builder - Function identity that marks the component as having been built by that function.
-	 * @returns A marked component resolved from the source.
-	 * @throws If wrapping an element that already has a component.
+	 * @returns A marked component resolved from the source. An element that already has a component returns that component, reported as uncaught.
 	 */
 	new <SOURCE extends ComponentSource>(source: SOURCE, builder: Function): ComponentFromSource<SOURCE>;
 	prototype: Component;
@@ -197,8 +193,8 @@ type ComponentConstructor = {
 	/**
 	 * Returns a component wrapping an element created from the provided HTML string.
 	 * @param html - A string of HTML to parse and create an element from. Should contain a single root element.
-	 * @returns A component wrapping the created element.
-	 * @throws If the HTML string is invalid or contains multiple root elements.
+	 * @returns A component wrapping the created element. HTML with no root element is reported and gives an empty `span`; with several
+	 * roots, the first is used, reported.
 	 */
 	fromHTML(html: string): Component;
 	/**
@@ -709,7 +705,9 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		) as ELEMENT;
 
 		if (getLiveComponent(this.element)) {
-			throw new Error("This node already has a component. Use node.component to retrieve it.");
+			reportUncaught(new Error("This node already has a component. Use node.component to retrieve it."));
+			// A constructor can't return the existing wrapper, so this one wraps a detached stand-in of the same tag.
+			this.element = document.createElement(this.element.localName) as ELEMENT;
 		}
 
 		const registration = registerDOMTreeNode<ComponentClass<HTMLElement>>(this.element, this);
@@ -1344,7 +1342,8 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		const render = params[0] as ComponentRender<TValue> | undefined;
 
 		if (!render) {
-			throw new Error("Component.use requires a render function when passed a state.");
+			reportUncaught(new Error("Component.use requires a render function when passed a state."));
+			return this;
 		}
 
 		render(setupOrState.value, this);
@@ -1365,13 +1364,15 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		this.rejectDisposed();
 
 		if (typeof extensions !== "function") {
-			throw new TypeError("Component.extend requires an extension factory function.");
+			reportUncaught(new TypeError("Component.extend requires an extension factory function."));
+			return this as this & TExtensions;
 		}
 
 		const extensionMembers = extensions(this as this & TExtensions);
 
 		if (typeof extensionMembers !== "object" || extensionMembers === null) {
-			throw new TypeError("Component.extend extension factories must return an object.");
+			reportUncaught(new TypeError("Component.extend extension factories must return an object."));
+			return this as this & TExtensions;
 		}
 
 		return Object.assign(this, extensionMembers);
@@ -1568,10 +1569,11 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		return false;
 	}
 
-	/** @returns The node to place for `child`, or null for a disposed component, which is skipped and reported. */
+	/** @returns The node to place for `child`, or null for a falsy value or disposed component, which is skipped and reported. */
 	private resolveNode (child: ComponentChild): Node | null {
 		if (!child && child !== "") {
-			throw new Error("Cannot resolve a falsy value to a DOM node.");
+			reportUncaught(new Error("Cannot resolve a falsy value to a DOM node."));
+			return null;
 		}
 
 		if (typeof child === "string") {
@@ -2114,7 +2116,8 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		}
 
 		if (typeof selection !== "object" || !(Symbol.iterator in selection)) {
-			throw new TypeError("Unsupported component selection.");
+			reportUncaught(new TypeError("Unsupported component selection."));
+			return [];
 		}
 
 		const components: Component[] = [];
@@ -2126,14 +2129,16 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			}
 
 			if (!(item instanceof ComponentClass)) {
-				throw new TypeError("Unsupported component selection item.");
+				reportUncaught(new TypeError("Unsupported component selection item."));
+				continue;
 			}
 			if (item.disposed) {
 				continue;
 			}
 
 			if (seen.has(item)) {
-				throw new Error("Component selections cannot contain the same component more than once.");
+				reportUncaught(new Error("Component selections cannot contain the same component more than once."));
+				continue;
 			}
 
 			seen.add(item);
@@ -2161,8 +2166,7 @@ export namespace Component {
  * Creates a new component that wraps or creates an HTMLElement.
  * Can be called with or without the `new` keyword.
  * @param tagNameOrElement - HTML tag name to create, or an existing HTMLElement to wrap. Defaults to "span".
- * @returns A new component instance.
- * @throws If wrapping an element that already has a component attached.
+ * @returns A new component instance. Wrapping an element that already has a component returns that component, reported as uncaught.
  * @example
  * const div = Component("div");
  * const section = new Component("section");
@@ -2179,6 +2183,12 @@ export const Component = function Component (
 		}
 
 		return tagNameOrElement;
+	}
+
+	const existing = typeof tagNameOrElement === "string" ? undefined : getLiveComponent(tagNameOrElement);
+	if (existing) {
+		reportUncaught(new Error("This node already has a component. Use node.component to retrieve it."));
+		return existing as unknown as Component;
 	}
 
 	const component = new ComponentClass(tagNameOrElement);
@@ -2209,18 +2219,19 @@ Component.query = function query (selector: string): Component | null {
 /**
  * Returns a component wrapping an element created from the provided HTML string.
  * @param html - A string of HTML to parse and create an element from. Should contain a single root element.
- * @returns A component wrapping the created element.
- * @throws If the HTML string is invalid or contains multiple root elements.
+ * @returns A component wrapping the created element. HTML with no root element gives an empty span, and HTML with several gives the
+ * first; both are reported as uncaught.
  */
-Component.fromHTML = function fromHTML (html: string): Component { 
+Component.fromHTML = function fromHTML (html: string): Component {
 	const template = document.createElement("template");
 	template.innerHTML = html.trim();
-	const element = template.content.firstElementChild as HTMLElement;
+	const element = template.content.firstElementChild as HTMLElement | null;
 	if (!element) {
-		throw new Error("Invalid HTML string.");
+		reportUncaught(new Error("Invalid HTML string."));
+		return Component();
 	}
 	if (template.content.childElementCount > 1) {
-		throw new Error("HTML string contains multiple root elements.");
+		reportUncaught(new Error("HTML string contains multiple root elements."));
 	}
 	return Component(element);
 }

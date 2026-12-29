@@ -1,6 +1,7 @@
 import type { Emitter } from "../event/Emitter";
 import { Owner, State, type CleanupFunction } from "../state/State";
 import { rejectDisposed } from "../utility/rejectDisposed";
+import { reportUncaught } from "../utility/reportUncaught";
 import ClassAnimation from "./ClassAnimation";
 import DeterminerMap from "./DeterminerMap";
 import { declareExit } from "./Exit";
@@ -62,7 +63,8 @@ function resolveStyleSelection (selection: StyleSelection): Map<string, Style.Cl
 	}
 
 	if (!isIterableStyleSelection(selection)) {
-		throw new TypeError("Unsupported style selection.");
+		reportUncaught(new TypeError("Unsupported style selection."));
+		return styles;
 	}
 
 	for (const item of selection) {
@@ -71,7 +73,8 @@ function resolveStyleSelection (selection: StyleSelection): Map<string, Style.Cl
 		}
 
 		if (!(item instanceof Style.Class)) {
-			throw new TypeError("Unsupported style selection item.");
+			reportUncaught(new TypeError("Unsupported style selection item."));
+			continue;
 		}
 
 		styles.set(item.className, item);
@@ -284,7 +287,6 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * @param triggers What plays it: an event from `when`, a state change from `state.when(filter)`, `state.whenTruthy` or
 	 * `state.whenFalsy`, a state on any change, an owner disposing or a promise settling.
 	 * @returns The owner of this manipulator.
-	 * @throws TypeError when a trigger is not a trigger.
 	 *
 	 * @example
 	 * bar.class.animate(shakeStyle, health.when((next, previous) => next < previous));

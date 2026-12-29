@@ -155,7 +155,8 @@ class LazyStateClass extends StateBase {
 
 	set (next: unknown): unknown {
 		if (!this.writable) {
-			throw new Error(`"${this.key}" is derived and can't be set.`);
+			reportUncaught(new Error(`"${this.key}" is derived and can't be set.`));
+			return this.value;
 		}
 
 		if (this.rejectDisposed()) {
@@ -335,7 +336,8 @@ function of<T> (host: object, key: string, writable: boolean): State<T> {
 	}
 
 	if (!isOwner(host)) {
-		throw new TypeError(`$${key}: the host must be an Owner.`);
+		reportUncaught(new TypeError(`$${key}: the host must be an Owner.`));
+		return State.Readonly(toStateValue((host as Record<string, unknown>)[key]) as {} | null) as unknown as State<T>;
 	}
 	if (selection.host === host) {
 		return new TransientLazyState(host as Host, key, writable) as unknown as State<T>;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Emitter, Owner, State } from "../../src/index";
-import { captureReported } from "../utility/captureReported";
+import { captureReported, reportedBy, reportedMessages } from "../utility/captureReported";
 
 interface BaseEvents {
 	ping (log: string[]): void;
@@ -407,12 +407,15 @@ describe("Emitter", () => {
 			expect(Emitter.of(A).has.ping(handler)).toBe(true);
 		});
 
-		it("rejects a where that isn't a function or doesn't return a state", () => {
+		it("reports a where that isn't a function or doesn't return a state, and its handlers never match", () => {
 			const { A, host } = kinds();
-			expect(() => Emitter.of(A).where(1 as never)).toThrow(TypeError);
+			expect(reportedMessages(() => Emitter.of(A).where(1 as never).on.ping(null, recording("not a function")))).toEqual(["where takes a function returning a state."]);
+			expect(pingLog(host("rock").event)).toEqual([]);
 
 			Emitter.of(A).where(() => true as never).on.ping(null, recording("where"));
-			expect(() => pingLog(host("torch").event)).toThrow(TypeError);
+			let log: string[] = [];
+			expect(reportedMessages(() => log = pingLog(host("torch").event))).toEqual(["where must return a state."]);
+			expect(log).toEqual([]);
 		});
 	});
 
@@ -659,13 +662,14 @@ describe("Emitter", () => {
 			expect(pingLog(instance.event)).toEqual([]);
 		});
 
-		it("rejects a missing owner and an invalid priority", () => {
+		it("reports and skips a missing owner, and reports an invalid priority, subscribing at the default", () => {
 			const instance = new (hierarchy().C)();
 			const on = instance.event.on as unknown as { ping (owner: unknown, handler?: unknown, priority?: unknown): void };
-			expect(() => on.ping(() => undefined)).toThrow(TypeError);
-			expect(() => on.ping(undefined, () => undefined)).toThrow(TypeError);
-			expect(() => on.ping(null, () => undefined, "high")).toThrow(TypeError);
+			expect(reportedBy(() => on.ping(recording("ownerless")))).toEqual([expect.any(TypeError)]);
+			expect(reportedBy(() => on.ping(undefined, recording("undefined owner")))).toEqual([expect.any(TypeError)]);
 			expect(pingLog(instance.event)).toEqual([]);
+			expect(reportedMessages(() => on.ping(null, recording("default priority"), "high"))).toEqual(["Invalid event priority high"]);
+			expect(pingLog(instance.event)).toEqual(["default priority"]);
 		});
 
 		it("subscribes host-owned through owned, for hosts that are owners", () => {
@@ -679,7 +683,9 @@ describe("Emitter", () => {
 			expect(pingLog(host.event)).toEqual(["on", "once"]);
 			expect(pingLog(host.event)).toEqual(["on"]);
 
-			expect(() => (new (hierarchy().C)()).event.owned.on.ping(recording("not an owner"))).toThrow(TypeError);
+			const notOwner = new (hierarchy().C)();
+			expect(reportedBy(() => notOwner.event.owned.on.ping(recording("not an owner")))).toEqual([expect.any(TypeError)]);
+			expect(pingLog(notOwner.event)).toEqual([]);
 		});
 	});
 
@@ -1103,10 +1109,14 @@ describe("Emitter", () => {
 			expect(warnings.map(warning => warning.kind)).toEqual(["until-released"]);
 		});
 
-		it("rejects triggers it cannot end on", () => {
+		it("reports triggers it cannot end on, and ignores them", () => {
 			const instance = new (hierarchy().C)();
-			expect(() => instance.event.until(null as unknown as Owner)).toThrow(TypeError);
-			expect(() => instance.event.until({} as Owner)).toThrow(TypeError);
+			const owner = Owner();
+			expect(reportedBy(() => instance.event.until(null as unknown as Owner).on.ping(recording("null")))).toEqual([expect.any(TypeError)]);
+			expect(reportedBy(() => instance.event.until({} as Owner, owner).on.ping(recording("object")))).toEqual([expect.any(TypeError)]);
+			expect(pingLog(instance.event)).toEqual(["null", "object"]);
+			owner.dispose();
+			expect(pingLog(instance.event)).toEqual(["null"]);
 		});
 
 		describe("with an owner per subscription", () => {
@@ -1221,9 +1231,10 @@ describe("Emitter", () => {
 				expect(pingLog(closed.event)).toEqual([]);
 			});
 
-			it("rejects a value that is not an owner", () => {
+			it("reports a value that is not an owner, and subscribes nothing", () => {
 				const instance = new (hierarchy().C)();
-				expect(() => instance.event.until(never()).on.ping({} as Owner, recording("bad"))).toThrow(TypeError);
+				expect(reportedMessages(() => instance.event.until(never()).on.ping({} as Owner, recording("bad")))).toEqual(["An event handler must be a function or a state of one."]);
+				expect(pingLog(instance.event)).toEqual([]);
 			});
 		});
 	});

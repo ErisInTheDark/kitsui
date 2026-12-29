@@ -1,5 +1,6 @@
 import type { Emitter } from "../../event/Emitter";
 import { ATTACH, type AttachableTrigger } from "../../event/trigger";
+import { reportUncaught } from "../../utility/reportUncaught";
 import { State, type Owner } from "../State";
 
 /** Whether a change from `previous` to `next` fires a change trigger. */
@@ -61,7 +62,8 @@ export default function triggerExtension (): void {
 
 	prototype.when = function when (filter: ChangeFilter<unknown>): Emitter.ChangeTrigger {
 		if (typeof filter !== "function") {
-			throw new TypeError("when requires a filter function.");
+			reportUncaught(new TypeError("when requires a filter function."));
+			filter = () => false;
 		}
 
 		return new StateChangeTrigger(this, filter);

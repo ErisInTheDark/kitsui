@@ -2,6 +2,7 @@ import { Component, type ComponentBuilderFunction } from "./Component";
 import { DOMTree } from "./DOMTree";
 import type { ComponentEvent } from "./EventManipulator";
 import { State, type CleanupFunction } from "../state/State";
+import { reportUncaught } from "../utility/reportUncaught";
 
 export type DragPhase = "idle" | "pending" | "dragging";
 
@@ -226,24 +227,32 @@ function sanitizePreviewClone (element: HTMLElement): void {
 	makePreviewInert(element);
 }
 
-function defaultRenderPreview (context: DragPreviewContext): Component {
+function defaultRenderPreview (context: DragPreviewContext): Component | null {
 	const clone = context.component.element.cloneNode(true);
 
 	if (!(clone instanceof HTMLElement)) {
-		throw new TypeError("Draggable preview clone must be an HTMLElement.");
+		reportUncaught(new TypeError("Draggable preview clone must be an HTMLElement."));
+		return null;
 	}
 
 	sanitizePreviewClone(clone);
 	return Component(clone);
 }
 
-function validatePreviewComponent (component: unknown): Component {
+/** @returns The preview to show, or null, reported, when the renderer returned something unusable: the drag goes on without one. */
+function validatePreviewComponent (component: unknown): Component | null {
+	if (component === null) {
+		return null;
+	}
+
 	if (!isComponent(component)) {
-		throw new TypeError("Draggable preview must return a Component.");
+		reportUncaught(new TypeError("Draggable preview must return a Component."));
+		return null;
 	}
 
 	if (!isUnplacedOwnerlessComponent(component)) {
-		throw new Error("Draggable preview must return an ownerless, unplaced Component.");
+		reportUncaught(new Error("Draggable preview must return an ownerless, unplaced Component."));
+		return null;
 	}
 
 	return component;
@@ -683,6 +692,10 @@ class DraggableController implements Draggable {
 
 		const renderPreview = this.options.renderPreview ?? defaultRenderPreview;
 		const preview = validatePreviewComponent(renderPreview(context));
+		if (preview === null) {
+			return;
+		}
+
 		makePreviewInert(preview.element);
 		preview.owner.add(this.component, "drag-preview");
 		preview.element.style.boxSizing = "border-box";
@@ -750,7 +763,8 @@ Draggable.Input = function Input<TComponent extends Component = Component> (
 	input: DragInputAdapter<TComponent>,
 ): DragInputAdapter<TComponent> {
 	if (typeof input !== "function") {
-		throw new TypeError("Draggable.Input requires an input adapter function.");
+		reportUncaught(new TypeError("Draggable.Input requires an input adapter function."));
+		return () => noop;
 	}
 
 	return input;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Component, Draggable, type DragInputReceiver } from "../../src";
+import { reportedMessages } from "../utility/captureReported";
 
 function mountedComponent<NAME extends keyof HTMLElementTagNameMap = "div"> (tagName: NAME = "div" as NAME): Component<HTMLElementTagNameMap[NAME]> {
 	return Component(tagName).appendTo(document.body);
@@ -311,16 +312,19 @@ describe("Draggable", () => {
 		}
 	});
 
-	it("rejects placed custom drag previews", () => {
+	it("reports placed custom drag previews and drags without a preview", () => {
 		const placed = mountedComponent("strong");
 		const component = mountedComponent("button").and(Draggable, {
 			renderPreview: () => placed,
 		});
 
 		try {
-			expect(() => {
+			expect(reportedMessages(() => {
 				component.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
-			}).toThrow("Draggable preview must return an ownerless, unplaced Component.");
+			})).toEqual(["Draggable preview must return an ownerless, unplaced Component."]);
+			expect(component.draggable.preview.value).toBeNull();
+			expect([placed.disposed, placed.element.isConnected]).toEqual([false, true]);
+			component.draggable.cancel();
 		}
 		finally {
 			component.remove();
