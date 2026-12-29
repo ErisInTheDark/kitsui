@@ -34,12 +34,16 @@ export interface PullsCore {
 	propagate (host: FieldHost, key: string): void;
 	/** The host's pulling links changed: its observed `$x` must be classified again. */
 	reclassified (host: FieldHost): void;
+	/** For each dirty word slot of the host's lineage, the bits of the derived `pulling` reach. */
+	masks (host: FieldHost, pulling: readonly PullLink[]): Readonly<Record<string, number>>;
 }
 
 /** On each model prototype: for each key of the class, the derived a change to it dirties. A new map whenever the graph is rebuilt. */
 export const REACH_SLOT = "_$reach";
 
 type Reach = ReadonlyMap<string, ReadonlySet<string>> | null;
+
+const NO_MASKS: Readonly<Record<string, number>> = Object.freeze({});
 
 /** A host's pull links, kept in its {@link HostRecord}. */
 export class HostLinks {
@@ -49,6 +53,11 @@ export class HostLinks {
 	/** For each key asked about, the pulling links that reach it. Holds for `pulling` and the reach map `reach` only. */
 	reaching: Map<string, readonly PullLink[]> | null = null;
 	reach: Reach = null;
+	/**
+	 * By dirty word slot, the derived bits `pulling` reaches, so a derived getter calls pull only when a link reaches it. Set while
+	 * `pulling` has links; refilled when it changes or the class's graph is rebuilt.
+	 */
+	masks: Readonly<Record<string, number>> = NO_MASKS;
 	running = false;
 }
 
@@ -112,6 +121,10 @@ export class FieldPulls {
 		for (let index = 0; index < all.length; index++) {
 			this.sort(host, record, links, all[index]);
 		}
+		// The graph may have changed what the pulling links reach.
+		if (links.pulling.length !== 0) {
+			links.masks = this.core.masks(host, links.pulling);
+		}
 	}
 
 	/**
@@ -141,6 +154,7 @@ export class FieldPulls {
 
 	private pullingChanged (host: FieldHost, record: HostRecord, links: HostLinks): void {
 		links.reaching = null;
+		links.masks = links.pulling.length === 0 ? NO_MASKS : this.core.masks(host, links.pulling);
 		record.pulls = links.pulling.length === 0 ? null : links;
 		this.core.reclassified(host);
 	}

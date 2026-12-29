@@ -135,7 +135,7 @@ function generate (Base: Constructor, layout: Layout, runtime: AccessorRuntime):
 		const compare = snapshots.map((snapshot, at) => ` && ${snapshot} === this.${p}s_${key}_${at}`).join("");
 		const store = snapshots.map((snapshot, at) => `this.${p}s_${key}_${at} = ${snapshot};`).join(" ");
 		// Pulls first, so a change found unpushed dirties this before the bit is trusted.
-		members.push(`get ${key} () { const l = this.${p}l_${key}; const k = this.${HOST_SLOT}; if (l !== null || k !== null && k.pulls !== null) F.pull(this, l, "${key}"); ${reads} return ((this.${word} ^ F.generation) & ${bit | GEN}) === 0${compare} ? this.${p}v_${key} : this.${p}r_${key}(${snapshots.join(", ")}); }`);
+		members.push(`get ${key} () { const l = this.${p}l_${key}; const k = this.${HOST_SLOT}; if (l !== null || k !== null && k.pulls !== null && (k.pulls.masks.${word} & ${bit}) !== 0) F.pull(this, l, "${key}"); ${reads} return ((this.${word} ^ F.generation) & ${bit | GEN}) === 0${compare} ? this.${p}v_${key} : this.${p}r_${key}(${snapshots.join(", ")}); }`);
 		// Settles its own value and bit before discovering, so readers reading back synchronously see the cached value.
 		members.push(`${p}r_${key} (${snapshots.join(", ")}) { if (((this.${word} ^ F.generation) & ${GEN}) !== 0) { this.${word} = ${ALL} | F.generation; F.regenerated(this); } F.enter(); let v; try { v = body_${key}(this); const c = this.${p}c_${key}; if (c !== null) v = F.chain(c, this, v); } finally { F.exit(); } ${store} const o = this.${p}v_${key}; this.${p}v_${key} = v; this.${word} = (this.${word} & ${~bit}) | (this.${volatileWord} & ${bit}); F.discover(this, "${key}", o, v); return v; }`);
 		members.push(`get $${key} () { return F.of(this, "${key}", false); }`);
@@ -305,7 +305,7 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 			get (this: Host) {
 				const pulled = this[pullSlot] as readonly string[] | null;
 				const record = recordOf(this);
-				if (pulled !== null || record !== null && record.pulls !== null) {
+				if (pulled !== null || record !== null && record.pulls !== null && ((record.pulls.masks[word] ?? 0) & bit) !== 0) {
 					F.pull(this, pulled, key);
 				}
 				const snapshots = checks.map(check => check(this));

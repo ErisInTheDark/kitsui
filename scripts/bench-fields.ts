@@ -38,6 +38,7 @@ function doodads (): DoodadHost[] {
 interface EquipmentHost {
 	items: readonly Record<string, State<number>>[];
 	readonly total: number;
+	readonly count: number;
 }
 
 /**
@@ -54,7 +55,10 @@ function holders (pushless: boolean): EquipmentHost[] {
 	const Holder = class extends Fields.define(Owner, "Equipment", {
 		state: { items: [] as readonly Record<string, State<number>>[] },
 		forward: { qualities: (host: EquipmentHost & { $items: State<EquipmentHost["items"]> }) => host.$items.lazyForward(host as unknown as Owner, items => items.map(item => item[key])) },
-		derived: { total: { get: (host: { qualities: readonly number[] }) => host.qualities.reduce((sum, each) => sum + each, 0), reads: ["qualities"] } },
+		derived: {
+			total: { get: (host: { qualities: readonly number[] }) => host.qualities.reduce((sum, each) => sum + each, 0), reads: ["qualities"] },
+			count: { get: (host: { items: readonly unknown[] }) => host.items.length, reads: ["items"] },
+		},
 	}) { };
 	return Array.from({ length: HOSTS }, () => {
 		const host = new Holder() as unknown as EquipmentHost;
@@ -134,7 +138,9 @@ function measure (): Record<string, number> {
 
 	results["model derived read, cached"] = timeLoop(doodads(), "sink += item.worth");
 	results["model derived read, settled lazy list forward"] = timeLoop(holders(false), "sink += item.total");
-	results["model derived read, pushless lazy list forward"] = timeLoop(holders(true), "sink += item.total");
+	const pulling = holders(true);
+	results["model derived read, pushless lazy list forward"] = timeLoop(pulling, "sink += item.total");
+	results["model derived read, pushed, host pulls another key"] = timeLoop(pulling, "sink += item.count");
 
 	const states = Array.from({ length: HOSTS }, () => State(owner, 0));
 	results["State.set, no listeners"] = setStates(states);

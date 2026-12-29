@@ -3,7 +3,7 @@ import { type ForwardAdder, type ForwardChain, type ForwardEntry, FieldForwards 
 import { type WriteAdder, type WriteListener, writeAdders, writeWriteSlots, written } from "./field-writes";
 import { HOST_SLOT, recordOf } from "./field-host";
 import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from "./field-inputs";
-import { FieldPulls, REACH_SLOT } from "./field-pulls";
+import { FieldPulls, type PullLink, REACH_SLOT } from "./field-pulls";
 import { isOwner, State, type Owner, type StateLink } from "./State";
 
 const BITS_PER_WORD = 22;
@@ -467,7 +467,27 @@ const pulls = new FieldPulls({
 	reclassified (host) {
 		runtime.reclassify(host);
 	},
+	masks: pullMasks,
 });
+
+/** By each dirty word slot of the host's lineage, the derived bits the links reach: each link's key and the derived it dirties. */
+function pullMasks (host: FieldHost, pulling: readonly PullLink[]): Readonly<Record<string, number>> {
+	const fields = fieldsOf(host.constructor)!;
+	const reached = new Set<string>();
+	for (const link of pulling) {
+		reached.add(link.key);
+		for (const key of fields.reach.get(link.key) ?? []) {
+			reached.add(key);
+		}
+	}
+	const masks: Record<string, number> = {};
+	for (const each of fields.lineage()) {
+		maskWords(each, reached).forEach((mask, word) => {
+			masks[`_$${each.table.name}$d${word}`] = mask;
+		});
+	}
+	return masks;
+}
 
 const forwards = new FieldForwards({
 	changed,
