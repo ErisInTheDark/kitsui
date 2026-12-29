@@ -1,3 +1,4 @@
+import { fieldReader } from "./field-accessors";
 import { Fields, runtime } from "./Fields";
 import { hostRecord, recordOf, selection } from "./field-host";
 import { attachLink, createStateGraph, detachLink, flushGraph, isOwner, scheduleGraphFlush, State, type CleanupFunction, type Owner, type StateLink, type StateOptions } from "./State";
@@ -128,14 +129,16 @@ class LazyStateClass extends StateBase {
 	isObserved = false;
 	/** Whether this has links, as counted in its host record's `live`. */
 	private linked = false;
+	private readonly read: (host: object) => unknown;
 
 	/** A transient one has no owner and isn't kept in the host record. */
 	constructor (readonly host: Host, readonly key: string, protected readonly writable: boolean, transient = false) {
 		super(transient ? null : host, toStateValue(host[key]), { equals: Fields.equals, graph } as StateOptions<unknown>, !transient);
+		this.read = fieldReader(key);
 	}
 
 	get value (): unknown {
-		return toStateValue(this.host[this.key]);
+		return toStateValue(this.read(this.host));
 	}
 
 	get _field (): { readonly host: object; readonly key: string } {

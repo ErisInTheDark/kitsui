@@ -75,6 +75,22 @@ function canGenerate (): boolean {
 	return codegen;
 }
 
+const readers = new Map<string, (host: object) => unknown>();
+
+/**
+ * Reads `host[key]` through code naming the key, shared by every host with a field of that name: a keyed read of an accessor with a
+ * key that varies per caller is several times slower. A plain keyed read where code generation is refused.
+ */
+export function fieldReader (key: string): (host: object) => unknown {
+	let reader = readers.get(key);
+	if (reader === undefined) {
+		// eslint-disable-next-line @typescript-eslint/no-implied-eval
+		reader = IDENTIFIER.test(key) && canGenerate() ? new Function("host", `return host.${key};`) as (host: object) => unknown : (host: object) => (host as Host)[key];
+		readers.set(key, reader);
+	}
+	return reader;
+}
+
 /** Builds the model class over `Base`, generated where allowed. `closures` forces the fallback, for tests. */
 export function buildModel (Base: Constructor, layout: Layout, runtime: AccessorRuntime, closures = !canGenerate()): Constructor {
 	return closures ? assemble(Base, layout, runtime) : generate(Base, layout, runtime);

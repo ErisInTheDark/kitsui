@@ -115,6 +115,11 @@ class ForwardState extends DerivedState {
 	 */
 	private told = false;
 	private toldAt = -1;
+	/** The value last read, trusted while {@link settledAt} is the current {@link pushlessEpoch}: lazily linked and nothing read pushless. */
+	private settled: unknown = undefined;
+	private settledAt = -1;
+	/** The epoch this last found itself pushless in: until it moves or an input notifies, reads skip asking again. */
+	private pushlessAt = -1;
 	// Unset while super() runs; a disposed owner disposes the state before construction finishes.
 	private readonly sourceDisposal: DisposeLink | undefined;
 
@@ -135,8 +140,22 @@ class ForwardState extends DerivedState {
 	}
 
 	get value (): unknown {
+		if (this.settledAt === pushlessEpoch()) {
+			return this.settled;
+		}
+
 		const picks = this.pick();
-		return this.list ? this.read(picks) : picks[0].value;
+		const value = this.list ? this.read(picks) : picks[0].value;
+		// Lazily linked, every input write invalidates this at once, so while nothing read is pushless the value holds until then.
+		if (this.linking === "lazy" && !this.disposed && this.pushlessAt !== pushlessEpoch()) {
+			if (this._pushless) {
+				this.pushlessAt = pushlessEpoch();
+			} else {
+				this.settled = value;
+				this.settledAt = pushlessEpoch();
+			}
+		}
+		return value;
 	}
 
 	isMutable (): boolean {
@@ -148,6 +167,7 @@ class ForwardState extends DerivedState {
 			return this.value;
 		}
 
+		this.settledAt = this.pushlessAt = -1;
 		const selected = this.list ? null : this.pick()[0];
 		if (selected === null || !selected.isMutable()) {
 			throw new TypeError("forward: the selected state is readonly.");
@@ -177,6 +197,7 @@ class ForwardState extends DerivedState {
 
 	/** The source or a pick notified: follow the pick, then deliver what this reads now. */
 	inputChanged (): void {
+		this.settledAt = this.pushlessAt = -1;
 		const value = this.value;
 		this.announced = this.version;
 		super.set(value);
@@ -196,6 +217,7 @@ class ForwardState extends DerivedState {
 	 * and picks when one reads.
 	 */
 	inputInvalidated (input: AnyState): void {
+		this.settledAt = this.pushlessAt = -1;
 		if (this.pickOnRead && this.linking === "lazy") {
 			if (!this.told || this.toldAt !== pushlessEpoch()) {
 				this.told = true;
@@ -225,6 +247,7 @@ class ForwardState extends DerivedState {
 	 */
 	protected linksChanged (): void {
 		this.told = false;
+		this.settledAt = this.pushlessAt = -1;
 		if (!this.pickOnRead && this.linking === "none" && !this.disposed) {
 			this.pick();
 		}

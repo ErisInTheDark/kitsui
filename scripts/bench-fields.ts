@@ -69,6 +69,30 @@ function holders (pushless: boolean): EquipmentHost[] {
 	});
 }
 
+interface ConcernHost {
+	readonly options: number;
+	readonly $concern: State<unknown>;
+}
+
+/** Hosts forwarding `options` through the concern a state of theirs holds, as `-> this.concern?.$options ?? none` lowers, read settled. */
+function concernHolders (): ConcernHost[] {
+	const none = State(Owner(), 0);
+	const Concern = class extends Fields.define(Owner, "Concern", {
+		state: { base: 3 },
+		derived: { options: { get: (host: { base: number }) => host.base * 2, reads: ["base"] } },
+	}) { };
+	const Holder = class extends Fields.define(Owner, "Concerned", {
+		state: { concern: null as object | null },
+		forward: { options: (host: { $concern: State<{ $options: State<number> } | null> }) => host.$concern.lazyForward(host as unknown as Owner, concern => concern?.$options ?? none) },
+	}) { };
+	return Array.from({ length: HOSTS }, () => {
+		const host = new Holder() as unknown as ConcernHost & { concern: object };
+		host.concern = new Concern();
+		void host.options;
+		return host;
+	});
+}
+
 let sink = 0;
 
 function fastestNanoseconds (run: () => void): number {
@@ -141,6 +165,10 @@ function measure (): Record<string, number> {
 	const pulling = holders(true);
 	results["model derived read, pushless lazy list forward"] = timeLoop(pulling, "sink += item.total");
 	results["model derived read, pushed, host pulls another key"] = timeLoop(pulling, "sink += item.count");
+
+	const concerned = concernHolders();
+	results["forward field read, settled holder lazyForward"] = timeLoop(concerned, "sink += item.options");
+	results["$x.value read, model state"] = timeLoop(concerned.map(host => host.$concern), "sink += item.value === null ? 0 : 1");
 
 	const states = Array.from({ length: HOSTS }, () => State(owner, 0));
 	results["State.set, no listeners"] = setStates(states);

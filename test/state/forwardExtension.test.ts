@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import forwardExtension from "../../src/state/extensions/forwardExtension";
+import { Fields } from "../../src/state/Fields";
+import "../../src/state/LazyState";
 import { Owner, State, StateLink } from "../../src/state/State";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
 
 forwardExtension();
 
+let clocks = 0;
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 const linksOf = (state: State.Readonly<unknown>) => (state as unknown as { immediateLinks: unknown[] | null }).immediateLinks?.filter(link => link !== null) ?? null;
 
@@ -240,6 +243,34 @@ describe("State.forward", () => {
 			const reader = link(parts);
 			return { ...parts, reader, selected: parts.selects() };
 		}
+
+		it.each([false, true])("stays exact read after read across pick and source writes (lazy %s)", lazy => {
+			const { a, b, forward, key } = lazilyRead(lazy);
+			expect([forward.value, forward.value]).toEqual([1, 1]);
+			a.set(5);
+			expect([forward.value, forward.value]).toEqual([5, 5]);
+			key.set("b");
+			expect([forward.value, forward.value]).toEqual([2, 2]);
+			b.set(7);
+			a.set(8);
+			expect(forward.value).toBe(7);
+			key.set("a");
+			expect(forward.value).toBe(8);
+		});
+
+		it("reads a pick that changes unpushed afresh every time", () => {
+			let now = 1;
+			const Clock = Fields.define(Owner, `ForwardClock${clocks++}`, { derived: { now: { checks: { now: () => now }, get: () => now } } }) as unknown as new () => { readonly $now: State<number> };
+			const parts = setup();
+			const clock = new Clock();
+			const forward = parts.key.forward(parts.owner, (value: string) => value === "a" ? clock.$now : parts.b);
+			(forward as unknown as { _link (owner: Owner, link: StateLink<unknown>): void })._link(parts.owner, new LazyReader());
+			expect([forward.value, forward.value]).toEqual([1, 1]);
+			now = 2;
+			expect(forward.value).toBe(2);
+			now = 3;
+			expect(forward.value).toBe(3);
+		});
 
 		it("picks at each source write, so writes to the new pick reach its readers before any read", () => {
 			const { b, key, reader, selected, selects } = lazilyRead();
