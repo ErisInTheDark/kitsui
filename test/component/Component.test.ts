@@ -2354,6 +2354,28 @@ describe("Component", () => {
 		errorSpy.mockRestore();
 	});
 
+	it("rejects placing a shadow host inside its own shadow content", () => {
+		const root = mountedComponent("div");
+		const host = Component("section");
+		root.append(host);
+		const shadowRoot = host.element.attachShadow({ mode: "open" });
+		const inner = Component("article");
+		shadowRoot.append(inner.element);
+		const nested = Component("span").appendTo(inner);
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => { });
+
+		expect(() => {
+			inner.append(host);
+			nested.append(host);
+		}).not.toThrow();
+
+		expect(host.element.parentNode).toBe(root.element);
+		expect(inner.element.parentNode).toBe(shadowRoot);
+		expect(errorSpy).toHaveBeenCalled();
+
+		errorSpy.mockRestore();
+	});
+
 	it("does not dispatch Mount when a recursive append move is blocked", () => {
 		const root = mountedComponent("div");
 		const parent = Component("section");

@@ -136,18 +136,16 @@ export function isDOMParent (value: Node | ParentNode | null): value is DOMParen
 }
 
 function physicalParentOf (node: Node): DOMParent | null {
-	return isDOMParent(node.parentNode) ? node.parentNode : null;
+	// Only elements, documents and fragments can be a parentNode, and each has insertBefore.
+	return node.parentNode as DOMParent | null;
 }
 
 function physicalContains (node: Node, candidate: Node): boolean {
-	// The physical composed tree is acyclic, so walking ancestors needs no visited set.
-	let current: Node | null = candidate;
-	while (current) {
-		if (current === node) {
+	// Native contains covers each tree; only shadow boundaries need a hop to their host. The composed tree is acyclic.
+	for (let current: Node | null = candidate; current; current = shadowHostOf(current.getRootNode())) {
+		if (node.contains(current)) {
 			return true;
 		}
-
-		current = resolveComposedParent(current);
 	}
 	return false;
 }

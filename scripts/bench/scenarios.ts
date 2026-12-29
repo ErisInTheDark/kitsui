@@ -47,6 +47,8 @@ const SPARSE_HOSTS = 5000;
 const SPARSE_HANDLED_TYPES = 3;
 const SPARSE_TICKS = 10;
 const TOOLTIP_ROWS = 12;
+/** Raw ancestors above each tooltip, like a game UI's nesting. */
+const TOOLTIP_HOST_DEPTH = 20;
 const CHURN_WRITER_STRIDE = 20;
 
 type Slots = Record<string, unknown>;
@@ -271,15 +273,19 @@ export const scenarios: Scenario[] = [
 	},
 	{
 		name: "small component churn",
-		description: `${CHURN_DIALOGS} tooltip-sized trees of ${TOOLTIP_ROWS} rows (class, inline style, attribute and mapped text each) built, then removed`,
+		description: `${CHURN_DIALOGS} tooltip-sized trees of ${TOOLTIP_ROWS} rows (class, inline style, attribute and mapped text each) built under a ${TOOLTIP_HOST_DEPTH}-deep host, then removed`,
 		create ({ Component, State, Style }) {
 			const rowStyle = Style.Class("bench-tooltip-row", { display: "flex", gap: 4 });
 			let tooltips: KitsuiModule.Component[] = [];
+			let host: HTMLElement = document.body;
+			for (let depth = 0; depth < TOOLTIP_HOST_DEPTH; depth++) {
+				host = host.appendChild(document.createElement("div"));
+			}
 
 			return {
 				build () {
 					for (let index = 0; index < CHURN_DIALOGS; index++) {
-						const tooltip = Component("div").class.add(rowStyle).appendTo(document.body);
+						const tooltip = Component("div").class.add(rowStyle).appendTo(host);
 						const level = State(tooltip, index);
 						for (let row = 0; row < TOOLTIP_ROWS; row++) {
 							const line = Component("div")
