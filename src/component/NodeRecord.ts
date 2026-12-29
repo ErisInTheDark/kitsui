@@ -11,12 +11,12 @@ import type { AuthorityRecord } from "./PlacementAuthority";
  */
 export interface NodeRecord {
 	/**
-	 * The component wrapping this element; set by its constructor, cleared when it disposes. Weak, as the DOM owns the tree: an
-	 * unreferenced live wrapper can be collected while its element stays.
+	 * The component wrapping this element; set by its constructor, cleared when it disposes. Strong, so a live wrapper nothing else
+	 * references keeps its cleanups until it disposes; it goes with its element when the tree is dropped.
 	 */
-	component: WeakRef<Component> | null;
-	/** The marker wrapping this comment, weak for the same reason; set by its constructor, cleared when it disposes. */
-	marker: WeakRef<Marker> | null;
+	component: Component | null;
+	/** The marker wrapping this comment, strong for the same reason; set by its constructor, cleared when it disposes. */
+	marker: Marker | null;
 	/** The latest DOM tree registration, kept as an inactive tombstone after its owner disposes until a rewrap replaces it. */
 	registration: DOMTreeNodeRegistration | null;
 	/** Who may place this node now; set by each claim, cleared when released. */

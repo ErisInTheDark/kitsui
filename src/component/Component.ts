@@ -331,7 +331,7 @@ function moveKnownComponent (
 }
 
 function getLiveComponent (element: HTMLElement): ComponentClass<HTMLElement> | undefined {
-	return existingRecord(element)?.component?.deref();
+	return existingRecord(element)?.component ?? undefined;
 }
 
 function getWrappedNodeOwner (node: Node): Owner | null {
@@ -353,12 +353,9 @@ function installNodeComponentAccessor (): void {
 	Object.defineProperty(Node.prototype, "component", {
 		configurable: true,
 		enumerable: false,
+		// Only element records ever hold a component, so no element check is needed.
 		get (this: Node): Component | undefined {
-			if (!(this instanceof HTMLElement)) {
-				return undefined;
-			}
-
-			return getLiveComponent(this);
+			return existingRecord(this)?.component ?? undefined;
 		},
 	});
 }
@@ -715,7 +712,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		}
 
 		const registration = registerDOMTreeNode<ComponentClass<HTMLElement>>(this.element, this);
-		recordOf(this.element).component = registration.owner;
+		recordOf(this.element).component = this as unknown as Component;
 		this.domTreeRegistration = registration;
 		this.refreshOrphanCheck();
 	}
@@ -1421,7 +1418,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		}
 		finally {
 			const record = existingRecord(this.element);
-			if (record?.component?.deref() === this) {
+			if (record?.component === (this as unknown as Component)) {
 				record.component = null;
 			}
 		}

@@ -84,7 +84,7 @@ type OwnerWithNode = Owner & Partial<{
 }>;
 
 function getLiveMarker (node: Comment): MarkerClass | undefined {
-	return existingRecord(node)?.marker?.deref();
+	return (existingRecord(node)?.marker ?? undefined) as MarkerClass | undefined;
 }
 
 function installNodeMarkerAccessor (): void {
@@ -212,7 +212,7 @@ class MarkerClass extends Owner {
 		installNodeMarkerAccessor();
 		this.node = document.createComment(id);
 		const registration = registerDOMTreeNode<MarkerClass>(this.node, this);
-		recordOf(this.node).marker = registration.owner;
+		recordOf(this.node).marker = this as unknown as Marker;
 		this.domTreeRegistration = registration;
 		this.refreshOrphanCheck();
 	}
@@ -287,7 +287,7 @@ class MarkerClass extends Owner {
 			() => this.clearOrphanCheck(),
 			() => {
 				const record = existingRecord(this.node);
-				if (record?.marker?.deref() === this) {
+				if (record?.marker === (this as unknown as Marker)) {
 					record.marker = null;
 				}
 			},

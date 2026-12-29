@@ -242,18 +242,48 @@ async function leakProbe (
 			};
 		});
 
-		it("late child placement through a collected wrapper", async ({ track }) => {
+		it("an unreferenced placed component still runs its cleanups when its tree is removed", async ({ hold, track }) => {
+			const source = hold(State(Owner(), 0));
 			const root = Component("section").appendTo(body);
-			let intermediate = track("collected live intermediate", Component("div").appendTo(root));
-			const target = Component("div").appendTo(intermediate);
-			intermediate = null as never;
+			let cleanups = 0;
+			for (let index = 0; index < 8; index++) {
+				const text = Component("span");
+				const drawn = Owner();
+				text.onCleanup(() => {
+					cleanups++;
+					drawn.dispose();
+				});
+				const bindings = track(`subscribed descendant ${index}`, Component("span"));
+				bindings.owner.add(drawn);
+				source.subscribe(bindings, () => { });
+				const raw = document.createElement("span");
+				raw.append(bindings.element);
+				text.append(raw);
+				Component("span").append(text).appendTo(root);
+			}
+			track("gc pulse", {});
 
 			return {
-				expected: ["collected live intermediate"],
+				expected: ["gc pulse"],
+				release () {
+					root.remove();
+					if (cleanups !== 8) {
+						throw new Error(`Only ${cleanups}/8 unreferenced placed components ran their cleanups.`);
+					}
+				},
+			};
+		});
+
+		it("late child placement under an unreferenced live wrapper", async () => {
+			const root = Component("section").appendTo(body);
+			const target = Component("div").appendTo(Component("div").appendTo(root));
+
+			return {
+				expected: [],
 				release () {
 					const lateChild = Component("span").appendTo(target);
 					if (lateChild.element.parentNode !== target.element || !lateChild.element.isConnected) {
-						throw new Error("A collected Component wrapper poisoned its connected DOM subtree.");
+						throw new Error("A live Component wrapper's connected DOM subtree rejected a late child.");
 					}
 
 					root.remove();
@@ -261,18 +291,18 @@ async function leakProbe (
 			};
 		});
 
-		it("live component after its ancestor watcher's owner disposes", async ({ track }) => {
+		it("removed component after its ancestor watcher's owner disposes", async ({ track }) => {
 			const Root = Tag("LeakLineageRoot");
 			const root = Component("section").and(Root).appendTo(body);
-			let watched = track("ancestor-watched live component", Component("span").appendTo(Component("div").appendTo(root)));
+			let watched = track("ancestor-watched removed component", Component("span").appendTo(Component("div").appendTo(root)));
 			const owner = Owner();
 			watched.ancestor(owner, Root);
 			owner.dispose();
 			watched = null as never;
+			root.remove();
 
 			return {
-				expected: ["ancestor-watched live component"],
-				release: () => root.remove(),
+				expected: ["ancestor-watched removed component"],
 			};
 		});
 
