@@ -26,6 +26,7 @@ export interface AccessorRuntime {
 	onWrite (host: object, key: string): void;
 	written (host: object, listeners: unknown, value: unknown, previous: unknown): void;
 	bindForward (host: object, key: string, state: unknown): ForwardSlot;
+	unbindForward (host: object, key: string, state: ForwardSlot): void;
 	forwardRead (host: object, key: string, chain: unknown, own: unknown): unknown;
 	forwardWrite (host: object, key: string, chain: unknown, value: unknown): boolean;
 	ownWrite (host: object, keys: unknown): void;
@@ -107,7 +108,8 @@ function generate (Base: Constructor, layout: Layout, runtime: AccessorRuntime):
 		layout.derived[key].checks.forEach((_, at) => init.push(`this.${p}s_${key}_${at} = undefined;`));
 	}
 	for (const key of forwardKeys) {
-		init.push(`this.${p}f_${key} = null;`);
+		const slot = `${p}f_${key}`;
+		init.push(`if (this.${slot} !== null) F.unbindForward(this, "${key}", this.${slot}); this.${slot} = null;`);
 	}
 
 	for (const key of stateKeys) {
@@ -155,7 +157,18 @@ function generate (Base: Constructor, layout: Layout, runtime: AccessorRuntime):
 	const factory = new Function("Base", "F", "state", "derived", "forward", source) as (...args: unknown[]) => Constructor;
 	const cls = factory(Base, runtime, layout.state, layout.derived, layout.forward);
 	Object.defineProperty(cls, "name", { value: name });
+	unboundForwards(cls, p, forwardKeys);
 	return cls;
+}
+
+/**
+ * A base constructor can read a forward field before the class's own constructor sets its slots: the prototype's null lets that read
+ * bind, and the constructor drops the binding, so the field selects again once the host is built.
+ */
+function unboundForwards (cls: Constructor, p: string, forwardKeys: readonly string[]): void {
+	for (const key of forwardKeys) {
+		(cls.prototype as Host)[`${p}f_${key}`] = null;
+	}
 }
 
 // ---- closures
@@ -174,7 +187,7 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 		layout.derived[key].checks.forEach((_, at) => emptySlots.push(`${p}s_${key}_${at}`));
 	}
 	const stateSlots = stateKeys.map(key => [`${p}${key}`, layout.state[key]] as const);
-	const forwardSlots = forwardKeys.map(key => `${p}f_${key}`);
+	const forwardSlots = forwardKeys.map(key => [key, `${p}f_${key}`] as const);
 
 	const cls = class extends (Base as unknown as new (...args: unknown[]) => object) {
 		constructor (...args: unknown[]) {
@@ -189,12 +202,17 @@ function assemble (Base: Constructor, layout: Layout, F: AccessorRuntime): Const
 			for (const slot of emptySlots) {
 				self[slot] = undefined;
 			}
-			for (const slot of forwardSlots) {
+			for (const [key, slot] of forwardSlots) {
+				const bound = self[slot] as ForwardSlot | null;
+				if (bound !== null) {
+					F.unbindForward(self, key, bound);
+				}
 				self[slot] = null;
 			}
 		}
 	};
 	Object.defineProperty(cls, "name", { value: name });
+	unboundForwards(cls as unknown as Constructor, p, forwardKeys);
 	const prototype = cls.prototype as Host;
 
 	for (const key of stateKeys) {

@@ -712,6 +712,10 @@ export const runtime = {
 		forwards.bind(host as FieldHost & Owner, key, state as State<unknown>);
 		return state as State<unknown>;
 	},
+	/** Drops a generated forward field's link to `state`, bound before the host's constructor set its slots. */
+	unbindForward (host: object, key: string, state: unknown): void {
+		forwards.unbind(host as FieldHost, key, state as State<unknown>);
+	},
 	/** What a plain state field reads while its class has forward contributors for it. */
 	forwardRead (host: object, key: string, chain: unknown, own: unknown): unknown {
 		return forwards.read(host as FieldHost, key, chain as ForwardChain, own);

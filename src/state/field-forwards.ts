@@ -305,6 +305,12 @@ export class FieldForwards {
 		this.attach(host, key, state, null);
 	}
 
+	/** Drops the link {@link bind} made from a generated forward field's state to its host. */
+	unbind (host: FieldHost, key: string, state: State<unknown>): void {
+		const link = recordOf(host)?.links?.all.find((each): each is FieldForward => each instanceof FieldForward && each.key === key && each.source === state);
+		link?.unsubscribe();
+	}
+
 	markStale (host: FieldHost, key: string): void {
 		const owner = recordOf(host);
 		if (owner === null) {

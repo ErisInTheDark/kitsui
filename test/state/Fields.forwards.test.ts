@@ -781,6 +781,46 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 		expect(recordOf(holder)?.pulls ?? null).toBeNull();
 	});
 
+	it("a forward field and a derived over it read during the host's own construction, then select again on the built host", () => {
+		const Doodad = makeDoodad();
+		const fallback = State(Owner(), -1);
+		class Built extends Owner {
+			seen: unknown;
+			constructor () {
+				super();
+				this.seen = this.probe();
+			}
+			probe (): unknown {
+				return undefined;
+			}
+		}
+		accessorMode.closures = closures;
+		const Model = F.define(Built as any, `FwdConstructed${serial++}`, {
+			derived: { kind: { reads: ["picked"], get: (self: Slots) => `kind ${self.picked}` } },
+			forward: { picked: (self: Slots) => self.held ? self.held.$quality : fallback },
+			state: { held: null as Slots | null },
+		}) as any;
+		accessorMode.closures = false;
+		const doodad = new Doodad();
+		doodad.quality = 4;
+		class Host extends Model {
+			constructor () {
+				super();
+				this.held = doodad;
+			}
+			probe (): unknown {
+				return [this.kind, this.picked];
+			}
+		}
+
+		const host = new Host();
+		expect(host.seen).toEqual(["kind -1", -1]);
+		expect(host.kind).toBe("kind 4");
+		expect(recordOf(host)?.links?.all.filter(link => link.key === "picked")).toHaveLength(1);
+		doodad.quality = 5;
+		expect(host.kind).toBe("kind 5");
+	});
+
 	const pullingKeys = (host: Slots) => recordOf(host)?.links?.pulling.map(link => link.key) ?? [];
 
 	/** An item whose `remaining` follows its timer, read by a holder's lazy list forward of each item's `amount`. */
