@@ -5,3 +5,4 @@ minimumReleaseAgeExclude:
   - typescript
   - "@typescript/typescript-*"
 runtime: false
+verifyDepsBeforeRun: warn
