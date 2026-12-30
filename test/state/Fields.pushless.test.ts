@@ -1,6 +1,7 @@
 /* eslint-disable */
 import { afterEach, describe, expect, it } from "vitest";
 import { accessorMode, Fields } from "../../src/state/Fields";
+import { recordOf } from "../../src/state/field-host";
 import { LazyState } from "../../src/state/LazyState";
 import forwardExtension from "../../src/state/extensions/forwardExtension";
 import mappingExtension from "../../src/state/extensions/mappingExtension";
@@ -215,5 +216,44 @@ describe("Fields: flushes that keep scheduling each other", () => {
 			owner.dispose();
 			capture.restore();
 		}
+	});
+});
+
+describe("Fields: a disposed host's pull links", () => {
+	const makeReader = () => {
+		const Item = Fields.define(Owner, `DisposedPulledItem${serial++}`, {
+			derived: {
+				base: {
+					checks: { "this.description.attack": (self: Slots) => self.description.attack },
+					get: (self: Slots) => self.description.attack,
+				},
+			},
+		}) as any;
+		const Reader = Fields.define(Owner, `DisposedPullingReader${serial++}`, { derived: { total: { get: () => 0 } } }) as any;
+		const mod = Owner();
+		Reader.compose.total(mod, (reader: Slots) => reader.item.$base, (_reader: Slots, total: number, base: number) => total + base);
+		const item = new Item();
+		item.description = { attack: 3 };
+		const reader = new Reader();
+		reader.item = item;
+		expect(reader.total).toBe(3);
+		expect(recordOf(reader)?.links?.all.length).toBe(1);
+		return { item, reader, mod };
+	};
+
+	it("are gone when the host is disposed first", () => {
+		const { item, reader, mod } = makeReader();
+		reader.dispose();
+		item.dispose();
+		expect(recordOf(reader)?.links?.all.length ?? 0).toBe(0);
+		mod.dispose();
+	});
+
+	it("are gone when the input's source was disposed first", () => {
+		const { item, reader, mod } = makeReader();
+		item.dispose();
+		reader.dispose();
+		expect(recordOf(reader)?.links?.all.length ?? 0).toBe(0);
+		mod.dispose();
 	});
 });

@@ -1,6 +1,7 @@
 import { hostRecord, recordOf, type HostRecord } from "./field-host";
 import type { FieldHost } from "./field-inputs";
 import { pushlessEpoch, pushlessMoved, type State } from "./State";
+import WeakIndex from "../utility/WeakIndex";
 
 /**
  * Something a host's key reads that can change with no write reaching the host, like a forward's pick of a checked derived. The host
@@ -59,6 +60,8 @@ export class HostLinks {
 	 */
 	masks: Readonly<Record<string, number>> = NO_MASKS;
 	running = false;
+	/** The host's entry in {@link FieldPulls}' registry, made on its first link. */
+	ref: WeakRef<FieldHost> | null = null;
 }
 
 const NO_LINKS: readonly PullLink[] = [];
@@ -69,8 +72,8 @@ function reaches (reach: Reach, from: string, key: string): boolean {
 }
 
 export class FieldPulls {
-	/** Every host with pull links: present exactly while its `links.all` is non-empty. */
-	private readonly linked = new Set<FieldHost>();
+	/** Every host with pull links, present while its `links.all` is non-empty. An index, never an owner: an unreachable host still collects. */
+	private readonly linked = new WeakIndex<FieldHost>();
 
 	constructor (private readonly core: PullsCore) { }
 
@@ -83,7 +86,9 @@ export class FieldPulls {
 		const record = hostRecord(host);
 		const links = record.links ??= new HostLinks();
 		links.all.push(link);
-		this.linked.add(host);
+		if (links.all.length === 1) {
+			this.linked.add(links.ref ??= new WeakRef(host));
+		}
 		this.sort(host, record, links, link);
 	}
 
@@ -113,8 +118,8 @@ export class FieldPulls {
 		}
 
 		links.all.splice(index, 1);
-		if (links.all.length === 0) {
-			this.linked.delete(host);
+		if (links.all.length === 0 && links.ref !== null) {
+			this.linked.delete(links.ref);
 		}
 		if (link.pulling) {
 			link.pulling = false;

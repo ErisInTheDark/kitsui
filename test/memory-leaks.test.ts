@@ -585,6 +585,90 @@ async function leakProbe (
 
 			return { expected: ["model host"] };
 		});
+
+		it("model host with a pull link dropped without disposal", async ({ hold, track }) => {
+			type Slots = Record<string, any>;
+			const Item = Fields.define(Owner, "LeakPulledItem", {
+				derived: {
+					base: {
+						checks: { "this.description.attack": (self: Slots) => self.description.attack },
+						get: (self: Slots) => self.description.attack,
+					},
+				},
+			}) as any;
+			const Reader = Fields.define(Owner, "LeakPullingReader", { derived: { total: { get: () => 0 } } }) as any;
+			const mod = hold(new TestOwner());
+			Reader.compose.total(mod, (reader: Slots) => reader.item.$base, (_reader: Slots, total: number, base: number) => total + base);
+			let item = track("pulled host", new Item());
+			item.description = { attack: 3 };
+			let reader = track("pulling host", new Reader());
+			reader.item = item;
+			if (reader.total !== 3) throw new Error("Reader did not compose over the item.");
+			await settle();
+			item = null;
+			reader = null;
+
+			return {
+				expected: ["pulled host", "pulling host"],
+				release: () => {
+					mod.dispose();
+				},
+			};
+		});
+
+		it("model host with a forward contributor's pick dropped without disposal", async ({ hold, track }) => {
+			type Slots = Record<string, any>;
+			const Item = Fields.define(Owner, "LeakForwardedItem", { state: { base: 3 } }) as any;
+			const Reader = Fields.define(Owner, "LeakForwardingReader", { state: { picked: 0 } }) as any;
+			const mod = hold(new TestOwner());
+			Reader.forward.picked(mod, (reader: Slots) => reader.item.$base);
+			let item = track("forwarded host", new Item());
+			let reader = track("forwarding host", new Reader());
+			reader.item = item;
+			if (reader.picked !== 3) throw new Error("Reader did not forward to the item.");
+			await settle();
+			item = null;
+			reader = null;
+
+			return {
+				expected: ["forwarded host", "forwarding host"],
+				release: () => {
+					mod.dispose();
+				},
+			};
+		});
+
+		it("disposed host with a pull link whose source was disposed first", async ({ hold, track }) => {
+			type Slots = Record<string, any>;
+			const Item = Fields.define(Owner, "LeakDisposedPulledItem", {
+				derived: {
+					base: {
+						checks: { "this.description.attack": (self: Slots) => self.description.attack },
+						get: (self: Slots) => self.description.attack,
+					},
+				},
+			}) as any;
+			const Reader = Fields.define(Owner, "LeakDisposedPullingReader", { derived: { total: { get: () => 0 } } }) as any;
+			const mod = hold(new TestOwner());
+			Reader.compose.total(mod, (reader: Slots) => reader.item.$base, (_reader: Slots, total: number, base: number) => total + base);
+			let item = track("disposed pulled host", new Item());
+			item.description = { attack: 3 };
+			let reader = track("disposed pulling host", new Reader());
+			reader.item = item;
+			if (reader.total !== 3) throw new Error("Reader did not compose over the item.");
+			await settle();
+			item.dispose();
+			reader.dispose();
+			item = null;
+			reader = null;
+
+			return {
+				expected: ["disposed pulled host", "disposed pulling host"],
+				release: () => {
+					mod.dispose();
+				},
+			};
+		});
 	});
 
 	describe("integration", () => {

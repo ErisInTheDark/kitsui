@@ -1,5 +1,6 @@
 import { attachLink, CleanupLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
 import { reportUncaught } from "../utility/reportUncaught";
+import WeakIndex from "../utility/WeakIndex";
 import { hostRecord, recordOf, selection } from "./field-host";
 import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
 
@@ -109,8 +110,13 @@ function bindingsOf (host: FieldHost): InputBindings | null {
  * writes reach it there, so the host keeps no state, record or binding for it.
  */
 export abstract class InputEntry {
-	/** The one hub on each input state some host reads. A hub leaves once its last record does or its state is disposed. */
-	private readonly hubs = new Map<AnyState, InputHub>();
+	/**
+	 * The one hub on each input state some host reads. A hub leaves once its last record does or its state is disposed. Weak: an
+	 * index, so a class's contributor never keeps the hosts it watched alive.
+	 */
+	private readonly hubs = new WeakMap<AnyState, InputHub>();
+	/** The hubs in `hubs`, for disposal. */
+	private readonly live = new WeakIndex<InputHub>();
 	/** Keys of the host itself that inputs have selected as `$x`, learned on bind. */
 	readonly ownReads = new Set<string>();
 	/**
@@ -285,6 +291,7 @@ export abstract class InputEntry {
 			hub = new InputHub(this, state);
 			if (hub.source !== null) {
 				this.hubs.set(state, hub);
+				this.live.add(hub.ref);
 			}
 		}
 		return new InputRecord(this, hub, host, target);
@@ -294,13 +301,12 @@ export abstract class InputEntry {
 	forget (hub: InputHub): void {
 		if (this.hubs.get(hub.state) === hub) {
 			this.hubs.delete(hub.state);
+			this.live.delete(hub.ref);
 		}
 	}
 
 	dispose (): void {
-		const hubs = [...this.hubs.values()];
-		this.hubs.clear();
-		for (const hub of hubs) {
+		for (const hub of [...this.live]) {
 			hub.unsubscribe();
 		}
 	}
@@ -309,6 +315,7 @@ export abstract class InputEntry {
 /** The one link an entry keeps on each input state, however many hosts read it. It leaves once its last record does. */
 class InputHub extends StateLink<unknown> {
 	head: InputRecord | null = null;
+	readonly ref = new WeakRef(this);
 	private running = false;
 
 	constructor (private readonly entry: InputEntry, readonly state: AnyState) {
@@ -414,7 +421,8 @@ class InputRecord extends CleanupLink implements PullLink {
 
 	/** The host was released or disposed. A released host can be reused: it must rebind and recompute, not keep a value nothing watches anymore. */
 	runCleanup (): void {
-		if (!this.attached || this.hub.source === null) {
+		// Leaves even when the source went first: the host's pulls would otherwise keep this.
+		if (!this.attached) {
 			return;
 		}
 

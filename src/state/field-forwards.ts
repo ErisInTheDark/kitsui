@@ -3,6 +3,7 @@ import { type DirtyTarget, type FieldHost, InputEntry, type InputSelector } from
 import { type FieldPulls, pullState, type PullLink } from "./field-pulls";
 import { anyWriteListeners, type WriteListener, written } from "./field-writes";
 import { attachLink, isOwner, linkCleanup, State, StateLink, type Owner } from "./State";
+import WeakIndex from "../utility/WeakIndex";
 import { reportUncaught } from "../utility/reportUncaught";
 
 type ForwardSelect = (host: FieldHost, input: unknown) => unknown;
@@ -69,7 +70,9 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 	/** The picked value the host's class-wide write listeners last heard, kept only while it has some. */
 	last: unknown = undefined;
 	/** The pick links of this key, while this is one: a removed contributor unlinks them. */
-	tracked: Set<FieldForward> | null = null;
+	tracked: WeakIndex<FieldForward> | null = null;
+	/** This link's entry in `tracked`, made when first tracked. */
+	ref: WeakRef<FieldForward> | null = null;
 
 	constructor (private readonly forwards: FieldForwards, readonly host: FieldHost, readonly key: string, private readonly target: DirtyTarget, private readonly record: ForwardRecord | null) {
 		super();
@@ -78,7 +81,14 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 	unsubscribe (): void {
 		super.unsubscribe();
 		this.forwards.core.pulls.remove(this.host, this);
-		this.tracked?.delete(this);
+		this.untrack();
+	}
+
+	untrack (): void {
+		if (this.tracked !== null) {
+			this.tracked.delete(this.ref!);
+			this.tracked = null;
+		}
 	}
 
 	get pushless (): boolean {
@@ -134,7 +144,7 @@ class FieldForward extends StateLink<unknown> implements PullLink {
 
 	sourceDisposed (): void {
 		this.forwards.core.pulls.remove(this.host, this);
-		this.tracked?.delete(this);
+		this.untrack();
 		this.lost();
 	}
 
@@ -204,8 +214,8 @@ export class ForwardEntry extends InputEntry {
 export class FieldForwards {
 	/** Bumped whenever any class's contributors change, so every host's kept pick is checked again. */
 	private epoch = 0;
-	/** Each key's live pick links, so a removed contributor's hosts stop being held by what they picked. */
-	private links = new Map<string, Set<FieldForward>>();
+	/** Each key's live pick links, so a removed contributor's hosts stop being held by what they picked. Weak: an index never keeps a host alive. */
+	private links = new Map<string, WeakIndex<FieldForward>>();
 	private serial = 0;
 
 	constructor (readonly core: FieldsCore) { }
@@ -556,9 +566,9 @@ export class FieldForwards {
 	private track (key: string, link: FieldForward): void {
 		let links = this.links.get(key);
 		if (!links) {
-			this.links.set(key, links = new Set());
+			this.links.set(key, links = new WeakIndex());
 		}
-		links.add(link);
+		links.add(link.ref ??= new WeakRef(link));
 		link.tracked = links;
 	}
 
@@ -570,7 +580,7 @@ export class FieldForwards {
 		}
 		this.links.delete(key);
 		for (const link of [...links]) {
-			link.tracked = null;
+			link.untrack();
 			link.unsubscribe();
 		}
 	}
