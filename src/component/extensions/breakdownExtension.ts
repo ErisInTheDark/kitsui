@@ -1,3 +1,5 @@
+import { collectionSource } from "../../state/collections/Collection";
+import { CollectionCore } from "../../state/collections/CollectionCore";
 import { isOwner, Owner, State, type CleanupFunction } from "../../state/State";
 import { cleanupAndRethrow, runCleanupSteps } from "../../utility/cleanup";
 import { rejectDisposed } from "../../utility/rejectDisposed";
@@ -23,6 +25,7 @@ type ComponentBreakdownRenderer<TValue, TComponent extends Component = Component
 
 type BreakdownConstructor = {
 	<TValue> (owner: Owner, state: State.Readonly<TValue>, breakdown: BreakdownRenderer<TValue>): CleanupFunction;
+	<TCollection extends CollectionCore<unknown>> (owner: Owner, collection: TCollection, breakdown: BreakdownRenderer<TCollection>): CleanupFunction;
 };
 
 type PartRecord<TPart = unknown> = {
@@ -62,6 +65,14 @@ declare module "../Component" {
 		 * A Part builder returning a non-Component, disposed, owned, or already placed root is reported, and Part returns a disposed stand-in.
 		 */
 		breakdown<TValue> (this: Component, state: State.Readonly<TValue>, breakdown: ComponentBreakdownRenderer<TValue>): this;
+		/**
+		 * Renders keyed Components from a live collection, as the State form does: the collection is the render value, and it
+		 * renders again once per flush after it changed.
+		 * @param collection The collection to render, like a `StateList` or one of its views.
+		 * @param breakdown The render callback.
+		 * @returns This Component for chaining.
+		 */
+		breakdown<TCollection extends CollectionCore<unknown>> (this: Component, collection: TCollection, breakdown: ComponentBreakdownRenderer<TCollection>): this;
 	}
 
 	interface ComponentStaticExtensions {
@@ -90,7 +101,8 @@ declare module "../Component" {
 		 * Nested Breakdown calls join the outer transaction.
 		 *
 		 * @param owner The Owner responsible for every keyed part.
-		 * @param state The State that supplies each render value.
+		 * @param state The State that supplies each render value, or a live collection, which is the render value itself and
+		 * renders again once per flush after it changed.
 		 * @param breakdown The render callback.
 		 * @returns A cleanup function that stops future renders and disposes all parts.
 		 * A Part builder returning a non-Component, disposed, owned, or already placed root is reported, and Part returns a disposed stand-in.
@@ -164,11 +176,12 @@ export default function breakdownExtension (): void {
 	patched = true;
 
 	const ComponentWithBreakdown = Component as typeof Component & ComponentStaticExtensions;
-	const Breakdown = function Breakdown<TValue> (owner: Owner, state: State.Readonly<TValue>, breakdown: BreakdownRenderer<TValue>): CleanupFunction {
+	const Breakdown = function Breakdown<TValue> (owner: Owner, source: State.Readonly<TValue> | CollectionCore<unknown>, breakdown: BreakdownRenderer<TValue>): CleanupFunction {
+		const state = source instanceof CollectionCore ? collectionSource(source) as unknown as State.Readonly<TValue> : source;
 		const misuse = !isOwner(owner)
 			? "Component.Breakdown requires an Owner as the first argument."
 			: !isStateLike<TValue>(state)
-				? "Component.Breakdown requires a State as the second argument."
+				? "Component.Breakdown requires a State or a collection as the second argument."
 				: typeof breakdown !== "function"
 					? "Component.Breakdown requires a breakdown function as the third argument."
 					: null;
@@ -359,18 +372,18 @@ export default function breakdownExtension (): void {
 	ComponentWithBreakdown.Breakdown = Breakdown;
 
 	const prototype = getComponentClass().prototype as Component;
-	prototype.breakdown = function breakdown<TValue> (
+	prototype.breakdown = function breakdown (
 		this: Component,
-		state: State.Readonly<TValue>,
-		breakdown: ComponentBreakdownRenderer<TValue>,
+		source: State.Readonly<unknown>,
+		breakdown: ComponentBreakdownRenderer<unknown>,
 	): Component {
 		if (rejectDisposed(this, "Disposed components cannot be modified.")) {
 			return this;
 		}
 
-		Breakdown(this, state, (Part, value) => {
+		Breakdown(this, source, (Part, value) => {
 			breakdown(this, Part, value);
 		});
 		return this;
-	};
+	} as Component["breakdown"];
 }

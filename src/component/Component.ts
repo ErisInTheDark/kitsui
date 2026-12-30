@@ -1,3 +1,4 @@
+import { collectionSource, isCollection, type Collection } from "../state/collections/Collection";
 import { Owner, State, type CleanupFunction } from "../state/State";
 import { cleanupAndRethrow, runCleanupSteps } from "../utility/cleanup";
 import { cancelNextTickCheck, scheduleNextTickSettle } from "../utility/nextTickCheck";
@@ -55,10 +56,11 @@ export type ComponentChild = Component | Node | string | Falsy;
 
 /**
  * One or more child nodes, optionally as an iterable or stateful selection.
+ * A live collection of components, like a `StateList<Component>`, renders as it changes, as a selection state does.
  * Used as the parameter type for {@link Component.append}, {@link Component.prepend},
  * and {@link Component.insert}.
  */
-export type ComponentChildren = ComponentChild | Iterable<ComponentChild> | ComponentSelectionState;
+export type ComponentChildren = ComponentChild | Iterable<ComponentChild> | ComponentSelectionState | Collection<Component | Falsy>;
 
 /**
  * A render function that responds to state changes.
@@ -1689,6 +1691,12 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 
 			if (isComponentSelectionState(child)) {
 				expanded.push(child);
+				continue;
+			}
+
+			// A live collection of components renders like a selection state, again after each flush it changed in.
+			if (isCollection(child)) {
+				expanded.push(collectionSource(child) as unknown as ComponentSelectionState);
 				continue;
 			}
 

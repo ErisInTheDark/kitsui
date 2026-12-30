@@ -5,6 +5,7 @@ import { DOMTree } from "../../src/component/DOMTree";
 import type { Place } from "../../src/component/extensions/placeExtension";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { Style } from "../../src/component/Style";
+import collectionExtension from "../../src/state/extensions/collectionExtension";
 import mappingExtension from "../../src/state/extensions/mappingExtension";
 import { Owner, State, type CleanupFunction } from "../../src/state/State";
 import { OrphanError, traceOrphans } from "../../src/utility/orphanCheck";
@@ -20,6 +21,7 @@ declare module "../../src/component/Component" {
 
 mappingExtension();
 placeExtension();
+collectionExtension();
 
 function mountedComponent<NAME extends keyof HTMLElementTagNameMap = "div">(tagName: NAME = "div" as NAME, configure?: (component: Component<HTMLElementTagNameMap[NAME]>) => void): Component<HTMLElementTagNameMap[NAME]> {
 	const component = Component(tagName);
@@ -3882,6 +3884,54 @@ describe("Component after disposal", () => {
 			expect(reported.errors).toHaveLength(1);
 		} finally {
 			reported.restore();
+		}
+	});
+});
+
+describe("appending a live collection of components", () => {
+	const texts = (host: Component) => Array.from(host.element.children).map(element => element.textContent);
+
+	it("renders it, and renders again once per flush after it changed", async () => {
+		const host = mountedComponent("div");
+		const items = State.List(host, [Component("span").text.set("a")]);
+
+		try {
+			host.append(Component("b").text.set("end"));
+			host.prepend(items);
+			expect(texts(host)).toEqual(["a", "end"]);
+
+			const b = Component("span").text.set("b");
+			items.push(b);
+			items.move(1, 0);
+			await flushEffects();
+			expect(texts(host)).toEqual(["b", "a", "end"]);
+
+			items.removeAt(1);
+			await flushEffects();
+			expect(texts(host)).toEqual(["b", "end"]);
+		}
+		finally {
+			host.remove();
+		}
+	});
+
+	it("disposes a component the list dropped before it rendered", async () => {
+		const host = mountedComponent("div");
+		const items = State.List<Component>(host);
+		const skipped = Component("span");
+
+		try {
+			host.append(items);
+			items.push(skipped);
+			items.clear();
+			const kept = Component("span");
+			items.push(kept);
+			await flushEffects();
+			expect([skipped.disposed, kept.element.parentNode]).toEqual([true, host.element]);
+		}
+		finally {
+			host.remove();
+			if (!skipped.disposed) skipped.remove();
 		}
 	});
 });

@@ -77,7 +77,7 @@ export interface StateOptions<T> {
  * @example
  * declare module "./State" {
  *   interface StateExtensions<T> {
- *     map<TMapped>(owner: Owner, fn: (val: T) => TMapped): State<TMapped>;
+ *     $map<TMapped>(owner: Owner, fn: (val: T) => TMapped): State<TMapped>;
  *   }
  * }
  */
@@ -193,6 +193,8 @@ interface StateNotification<T> {
 /** @hidden */
 type StateInternalOptions<T> = StateOptions<T> & {
 	graph?: StateGraph;
+	/** Needs no owner and never takes a subscriber's as its own, for states another object keeps alive, like a collection's aspects. */
+	detached?: boolean;
 };
 
 const noop: CleanupFunction = () => {
@@ -728,7 +730,7 @@ type OwnerConstructor = (abstract new () => Owner) & {
  * ```
  * const session = Owner();
  * const status = State(session, "connecting");
- * const label = status.map(session, value => `Status: ${value}`);
+ * const label = status.$map(session, value => `Status: ${value}`);
  *
  * label.subscribe(session, value => {
  *   console.log(value);
@@ -989,6 +991,9 @@ class StateClass<T> extends OwnerClass {
 		if (owner) {
 			this["ownerFlags"] |= REQUIRES_EXPLICIT_OWNER;
 			this.linkOwner(owner);
+		}
+		else if (options.detached) {
+			this["ownerFlags"] |= REQUIRES_EXPLICIT_OWNER;
 		}
 		else if (requiresOwner) {
 			this.refreshOrphanCheck();

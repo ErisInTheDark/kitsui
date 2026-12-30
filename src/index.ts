@@ -12,6 +12,7 @@ import compositionExtension from "./component/extensions/compositionExtension";
 import interactionExtension from "./component/extensions/interactionExtension";
 import lineageExtension from "./component/extensions/lineageExtension";
 import placeExtension from "./component/extensions/placeExtension";
+import collectionExtension from "./state/extensions/collectionExtension";
 import forwardExtension from "./state/extensions/forwardExtension";
 import groupExtension from "./state/extensions/groupExtension";
 import logicExtension from "./state/extensions/logicExtension";
@@ -26,6 +27,7 @@ compositionExtension();
 interactionExtension();
 lineageExtension();
 placeExtension();
+collectionExtension();
 forwardExtension();
 groupExtension();
 logicExtension();
@@ -142,6 +144,15 @@ export type {
 export { TextManipulator } from "./component/TextManipulator";
 export type { TextInput, TextSelection, TextValue } from "./component/TextManipulator";
 export { Emitter } from "./event/Emitter";
+export { Collection } from "./state/collections/Collection";
+export type { CollectionExtensions } from "./state/collections/Collection";
+export { CollectionCore } from "./state/collections/CollectionCore";
+export type { CollectionWatcher } from "./state/collections/CollectionCore";
+export { MapCollection } from "./state/collections/MapCollection";
+export type { MapCollectionExtensions } from "./state/collections/MapCollection";
+export { StateList } from "./state/collections/StateList";
+export { StateMap } from "./state/collections/StateMap";
+export { StateSet } from "./state/collections/StateSet";
 export { AsyncPending } from "./state/extensions/mappingExtension";
 export type {
     AsyncRejected,

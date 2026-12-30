@@ -244,6 +244,35 @@ const defenses = equipped.$forward(human, items => items.map(item => item.$defen
 const total = defenses.value.reduce((sum, defense) => sum + defense, 0)
 ```
 
+## Collections
+
+Use `State.List`, `State.Set` and `State.Map` for collections you change in place. A collection is not a State: plain reads (`at`, `length`, `get`, iterating) are exact and never reactive, and its `$` members are the reactive reads, each hearing only the changes that reach it.
+
+```ts
+const stats = State.Map<Stat, number>(owner)
+stats.set(Stat.Strength, 5)
+stats.$get(Stat.Strength) // State<number | null>: hears only Strength
+stats.$size // hears keys coming and going, not value changes
+
+const jobs = State.List<Job>(owner)
+jobs.push(job)
+jobs.move(0, 2)
+jobs.$length
+jobs.$at(0) // whatever is first, so it hears an insert before it
+```
+
+A change that leaves a collection as it was, like setting a key to the value it has, is no change. Nothing is kept for a collection nobody watches, so changing one then costs no more than changing the `Map`, `Set` or array under it. `$get(key)`, `$has(key)` and `$at(index)` return the same State for a key while anything links it.
+
+Render a collection with `breakdown`, which hands the collection itself to each pass, or append a list of components directly. Both render again once per flush after the collection changed:
+
+```ts
+list.breakdown(jobs, (list, Part, jobs) => {
+	for (const job of jobs) {
+		Part(job.id, () => Component("li").text.set(job.label)).appendTo(list)
+	}
+})
+```
+
 ## Standalone Owner Scopes
 
 Use `Owner()` when a living scope does not have an owning `Component`. Pass the owner to `State` and other owner-aware APIs so the whole scope shares one lifetime. Dispose the owner when the scope ends.
@@ -543,7 +572,8 @@ Use kitsui placement APIs inside the callback. If you need to inspect the physic
 - Manipulators: [`ClassManipulator`](./ClassManipulator.html), [`StyleManipulator`](./StyleManipulator.html), [`AttributeManipulator`](./AttributeManipulator.html), [`TextManipulator`](./TextManipulator.html), [`EventManipulator`](./EventManipulator.html), [`AriaManipulator`](./AriaManipulator.html).
 - [`Emitter`](./Emitter.html): non-DOM events with priorities, class-level subscriptions, and `emit`, `first`, `reduce`, `collect`, `async`, `parallel`, `next`, `until`.
 - [`Fields`](./Fields.html): reactive models, classes whose fields are plain slots with cached derived values and a `$x` State per field on demand, extensible through `compose` and `forward`, with class-wide write listeners through `written`, such as `Item.written.durability(owner, (item, durability, previous) => ...)`, which also hear a forwarded field's picked state change.
-- [`State`](./State.html): `set`, `update`, equality options, subscriptions, `$map`, `$debounce`, `$throttle`, `$mapAsync`, `$truthy`, `$falsy`, `or`, `Group`, `extend`.
+- [`State`](./State.html): `set`, `update`, equality options, subscriptions, `$map`, `$debounce`, `$throttle`, `$mapAsync`, `$truthy`, `$falsy`, `$or`, `Group`, `extend`.
+- Collections: `State.List`, `State.Set` and `State.Map`, changed in place, with `$length`, `$at`, `$has`, `$get` and `$size` States that hear only what reaches them.
 - [`Style`](./Style.html): fragments, classes, ordered classes with `after`, variables, nested selectors, media queries, pseudo selectors, animation helpers, and sticky helpers.
 - ARIA: typed helpers for roles, labels, references, booleans, `current`, and `live`.
 - Docs examples: [counter](./playground.html?example=counter.ts), [composition](./playground.html?example=composition.ts), [append-when](./playground.html?example=append-when.ts), [bind-manipulators](./playground.html?example=bind-manipulators.ts), [place-iframe](./playground.html?example=place-iframe.ts), [state-group](./playground.html?example=state-group.ts), [mount-dispose](./playground.html?example=mount-dispose.ts).

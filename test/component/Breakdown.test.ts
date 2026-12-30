@@ -3,11 +3,13 @@ import { Component } from "../../src/component/Component";
 import { DOMTree } from "../../src/component/DOMTree";
 import breakdownExtension from "../../src/component/extensions/breakdownExtension";
 import placeExtension from "../../src/component/extensions/placeExtension";
+import collectionExtension from "../../src/state/extensions/collectionExtension";
 import { State } from "../../src/state/State";
 import { captureReported, reportedMessages } from "../utility/captureReported";
 
 placeExtension();
 breakdownExtension();
+collectionExtension();
 
 /** Mounts a component into the document body for lifecycle-sensitive tests. */
 function mountedComponent<NAME extends keyof HTMLElementTagNameMap = "div"> (tagName: NAME = "div" as NAME): Component<HTMLElementTagNameMap[NAME]> {
@@ -1443,6 +1445,56 @@ describe("Component.Breakdown", () => {
 		}
 		finally {
 			alreadyPlaced.remove();
+			owner.remove();
+		}
+	});
+});
+
+describe("Component.Breakdown over a collection", () => {
+	const listItems = (host: Component) => Array.from(host.element.children).map(element => element.textContent);
+
+	it("renders the collection itself, again once per flush after it changed, reusing keyed parts", async () => {
+		const host = mountedComponent("ul");
+		const jobs = State.List(host, ["a", "b"]);
+		const built: string[] = [];
+		const passes: unknown[] = [];
+
+		try {
+			host.breakdown(jobs, (list, Part, items) => {
+				passes.push(items);
+				for (const item of items) {
+					Part(item, () => (built.push(item), Component("li").text.set(item))).appendTo(list);
+				}
+			});
+			expect([listItems(host), passes]).toEqual([["a", "b"], [jobs]]);
+
+			jobs.push("c");
+			jobs.move(0, 2);
+			jobs.remove("b");
+			await flushEffects();
+			expect([listItems(host), passes.length, built]).toEqual([["c", "a"], 2, ["a", "b", "c"]]);
+
+			await flushEffects();
+			expect(passes.length).toBe(2);
+		}
+		finally {
+			host.remove();
+		}
+	});
+
+	it("stops rendering after its cleanup", async () => {
+		const owner = mountedComponent("div");
+		const tags = State.Set(owner, ["x"]);
+		let passes = 0;
+
+		try {
+			const stop = Component.Breakdown(owner, tags, () => void passes++);
+			stop();
+			tags.add("y");
+			await flushEffects();
+			expect(passes).toBe(1);
+		}
+		finally {
 			owner.remove();
 		}
 	});
