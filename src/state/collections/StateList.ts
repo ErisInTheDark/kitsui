@@ -49,10 +49,12 @@ export class StateList<T> extends Collection<T> {
 			return this.items.length;
 		}
 
-		for (const item of items) {
-			this.items.push(item);
-			this.emitInsert(this.items.length - 1, item);
-		}
+		this.batch(() => {
+			for (const item of items) {
+				this.items.push(item);
+				this.emitInsert(this.items.length - 1, item);
+			}
+		});
 		return this.items.length;
 	}
 
@@ -73,10 +75,13 @@ export class StateList<T> extends Collection<T> {
 			return this;
 		}
 
-		this.items.splice(index, 0, ...items);
-		for (let offset = 0; offset < items.length; offset++) {
-			this.emitInsert(index + offset, items[offset]);
-		}
+		// One at a time, so each change record describes the list as it is when heard.
+		this.batch(() => {
+			for (let offset = 0; offset < items.length; offset++) {
+				this.items.splice(index + offset, 0, items[offset]);
+				this.emitInsert(index + offset, items[offset]);
+			}
+		});
 		return this;
 	}
 
@@ -114,10 +119,12 @@ export class StateList<T> extends Collection<T> {
 			return this;
 		}
 
-		const [item] = this.items.splice(from, 1);
-		this.items.splice(to, 0, item);
-		this.emitRemove(from, item);
-		this.emitInsert(to, item);
+		this.batch(() => {
+			const [item] = this.items.splice(from, 1);
+			this.emitRemove(from, item);
+			this.items.splice(to, 0, item);
+			this.emitInsert(to, item);
+		});
 		return this;
 	}
 

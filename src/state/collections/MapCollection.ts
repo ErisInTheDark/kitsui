@@ -40,17 +40,19 @@ export abstract class MapCollection<K, V> extends CollectionCore<MapCollection.C
 
 	/** Records that `key` now maps to `value`, for subclasses: call after the entries changed. */
 	protected emitSet (key: K, value: V, previous: V | undefined, added: boolean): void {
-		this.changed(() => ({ kind: "set", key, value, previous, added }));
+		if (this.watched) this.changed(() => ({ kind: "set", key, value, previous, added }));
+		else this.touch();
 	}
 
 	/** Records that `key`, which mapped to `value`, was deleted, for subclasses: call after the entries changed. */
 	protected emitDelete (key: K, value: V): void {
-		this.changed(() => ({ kind: "delete", key, value }));
+		if (this.watched) this.changed(() => ({ kind: "delete", key, value }));
+		else this.touch();
 	}
 
 	/** Records that the entries changed wholesale, for subclasses: call after the entries changed. */
 	protected emitReset (): void {
-		this.changed(() => RESET);
+		this.changed(RESET_CHANGE);
 	}
 
 	protected refreshAspects (change: MapCollection.Change<K, V>): void {
@@ -83,3 +85,4 @@ export namespace MapCollection {
 }
 
 const RESET: MapCollection.Change<never, never> = { kind: "reset" };
+const RESET_CHANGE = (): MapCollection.Change<never, never> => RESET;

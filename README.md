@@ -263,6 +263,15 @@ jobs.$at(0) // whatever is first, so it hears an insert before it
 
 A change that leaves a collection as it was, like setting a key to the value it has, is no change. Nothing is kept for a collection nobody watches, so changing one then costs no more than changing the `Map`, `Set` or array under it. `$get(key)`, `$has(key)` and `$at(index)` return the same State for a key while anything links it.
 
+Views are live, read-only collections computed from another: `$filter`, `$map`, `$sorted`, `$sortedBy`, `$distinct`, `$slice`, `$reverse`, `$flatMap` and `$groupBy`, plus a map's `$keys`, `$values` and `$entries`. While watched, a view applies each change to its source incrementally, never copying, and unwatched it keeps nothing awake and computes on read. A callback may return a State per item, which the view follows while watched, so a change to one item's State updates only that item:
+
+```ts
+const next = jobs.$filter(job => job.$urgent).$sortedBy(job => job.$deadline).$at(0)
+const titles = State(owner, ["b", "a"]).$items().$sorted((a, b) => a.localeCompare(b))
+```
+
+`state.$items()` turns a State holding an array into a list, so views work on it too. To write your own view, extend `CollectionView` and add it to every collection through `Collection.extend()`.
+
 Render a collection with `breakdown`, which hands the collection itself to each pass, or append a list of components directly. Both render again once per flush after the collection changed:
 
 ```ts
@@ -573,7 +582,7 @@ Use kitsui placement APIs inside the callback. If you need to inspect the physic
 - [`Emitter`](./Emitter.html): non-DOM events with priorities, class-level subscriptions, and `emit`, `first`, `reduce`, `collect`, `async`, `parallel`, `next`, `until`.
 - [`Fields`](./Fields.html): reactive models, classes whose fields are plain slots with cached derived values and a `$x` State per field on demand, extensible through `compose` and `forward`, with class-wide write listeners through `written`, such as `Item.written.durability(owner, (item, durability, previous) => ...)`, which also hear a forwarded field's picked state change.
 - [`State`](./State.html): `set`, `update`, equality options, subscriptions, `$map`, `$debounce`, `$throttle`, `$mapAsync`, `$truthy`, `$falsy`, `$or`, `Group`, `extend`.
-- Collections: `State.List`, `State.Set` and `State.Map`, changed in place, with `$length`, `$at`, `$has`, `$get` and `$size` States that hear only what reaches them.
+- Collections: `State.List`, `State.Set` and `State.Map`, changed in place, with `$length`, `$at`, `$has`, `$get` and `$size` States that hear only what reaches them, and incremental views like `$filter`, `$sortedBy` and `$groupBy`.
 - [`Style`](./Style.html): fragments, classes, ordered classes with `after`, variables, nested selectors, media queries, pseudo selectors, animation helpers, and sticky helpers.
 - ARIA: typed helpers for roles, labels, references, booleans, `current`, and `live`.
 - Docs examples: [counter](./playground.html?example=counter.ts), [composition](./playground.html?example=composition.ts), [append-when](./playground.html?example=append-when.ts), [bind-manipulators](./playground.html?example=bind-manipulators.ts), [place-iframe](./playground.html?example=place-iframe.ts), [state-group](./playground.html?example=state-group.ts), [mount-dispose](./playground.html?example=mount-dispose.ts).

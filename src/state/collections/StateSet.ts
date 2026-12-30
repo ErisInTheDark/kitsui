@@ -1,6 +1,6 @@
 import { rejectDisposed } from "../../utility/rejectDisposed";
 import type { Owner, State } from "../State";
-import { Collection } from "./Collection";
+import { Collection, sameValueZero } from "./Collection";
 
 const DISPOSED = "Disposed collections cannot be modified.";
 
@@ -127,7 +127,7 @@ export class StateSet<T> extends Collection<T> {
 
 		let index = 0;
 		for (const candidate of this.items) {
-			if (candidate === item || (candidate !== candidate && item !== item)) {
+			if (sameValueZero(candidate, item)) {
 				return index;
 			}
 			index++;

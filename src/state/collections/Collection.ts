@@ -47,7 +47,7 @@ export abstract class Collection<T> extends CollectionCore<Collection.Change<T>>
 	/** Whether the collection has `item`, by SameValueZero, as `Array.includes`. */
 	includes (item: T): boolean {
 		for (const candidate of this) {
-			if (candidate === item || (candidate !== candidate && item !== item)) {
+			if (sameValueZero(candidate, item)) {
 				return true;
 			}
 		}
@@ -78,24 +78,30 @@ export abstract class Collection<T> extends CollectionCore<Collection.Change<T>>
 		return this.aspect("index", "at", index, () => this.at(index) ?? null);
 	}
 
-	/** Records that `item` was inserted at `index`, for subclasses: call after the items changed. */
+	/**
+	 * Records that `item` was inserted at `index`, for subclasses: call right after that one change, before the next, so watchers
+	 * reading the collection while they hear it see it as the record describes. The same goes for every emitter.
+	 */
 	protected emitInsert (index: number, item: T): void {
-		this.changed(() => ({ kind: "insert", index, item }));
+		if (this.watched) this.changed(() => ({ kind: "insert", index, item }));
+		else this.touch();
 	}
 
 	/** Records that `item` was removed from `index`, for subclasses: call after the items changed. */
 	protected emitRemove (index: number, item: T): void {
-		this.changed(() => ({ kind: "remove", index, item }));
+		if (this.watched) this.changed(() => ({ kind: "remove", index, item }));
+		else this.touch();
 	}
 
 	/** Records that the item at `index` became `item`, for subclasses: call after the items changed. */
 	protected emitReplace (index: number, item: T, previous: T): void {
-		this.changed(() => ({ kind: "replace", index, item, previous }));
+		if (this.watched) this.changed(() => ({ kind: "replace", index, item, previous }));
+		else this.touch();
 	}
 
 	/** Records that the items changed wholesale, for subclasses: call after the items changed. */
 	protected emitReset (): void {
-		this.changed(() => RESET);
+		this.changed(RESET_CHANGE);
 	}
 
 	protected refreshAspects (change: Collection.Change<T>): void {
@@ -131,6 +137,12 @@ export namespace Collection {
 }
 
 const RESET: Collection.Change<never> = { kind: "reset" };
+const RESET_CHANGE = (): Collection.Change<never> => RESET;
+
+/** Equality as `Map` keys, `Set` items and `includes` use it: `===`, except that NaN equals NaN. @internal */
+export function sameValueZero (a: unknown, b: unknown): boolean {
+	return a === b || (a !== a && b !== b);
+}
 
 /** Whether `value` is a kitsui collection. @internal */
 export function isCollection (value: unknown): value is Collection<unknown> {

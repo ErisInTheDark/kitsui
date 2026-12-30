@@ -50,6 +50,8 @@ const TOOLTIP_ROWS = 12;
 /** Raw ancestors above each tooltip, like a game UI's nesting. */
 const TOOLTIP_HOST_DEPTH = 20;
 const CHURN_WRITER_STRIDE = 20;
+const VIEW_ITEMS = 10_000;
+const VIEW_CHANGES = 200;
 
 type Slots = Record<string, unknown>;
 
@@ -478,7 +480,81 @@ export const scenarios: Scenario[] = [
 	hostChurnWhereTick(),
 	mixedBookkeepingReads(),
 	emitViewCalls(),
+	collectionViews(),
 ];
+
+/**
+ * A watched `$filter().$sorted()` over a big list taking changes, against the native way: recomputing the filtered, sorted array
+ * after each change. Plus plain unwatched list writes against native array writes, which should cost about the same.
+ */
+function collectionViews (): Scenario {
+	return {
+		name: "collection views",
+		description: `${VIEW_ITEMS} items: a watched $filter().$sorted() over ${VIEW_CHANGES} changes vs recomputing arrays, and unwatched writes vs array writes`,
+		create ({ Owner, State }) {
+			let owner: KitsuiModule.Owner | null = null;
+			let list: KitsuiModule.StateList<number> | null = null;
+			let quiet: KitsuiModule.StateList<number> | null = null;
+			let native: number[] = [];
+			let nativeQuiet: number[] = [];
+			let seed = 1;
+			let sink = 0;
+			const next = (below: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % below;
+			const isEven = (item: number) => item % 2 === 0;
+			const ascending = (a: number, b: number) => a - b;
+
+			return {
+				build () {
+					owner = Owner();
+					const items = Array.from({ length: VIEW_ITEMS }, (_, index) => (index * 7919) % VIEW_ITEMS);
+					list = State.List(owner, items);
+					quiet = State.List(owner, items);
+					native = [...items];
+					nativeQuiet = [...items];
+					list.$filter(isEven).$sorted(ascending).$at(0).subscribeImmediate(owner, value => { sink += value ?? 0; });
+				},
+				steps: {
+					"watched view, changes": () => {
+						for (let change = 0; change < VIEW_CHANGES; change++) {
+							const index = next(list!.length);
+							if (change % 3 === 0) list!.removeAt(index);
+							else if (change % 3 === 1) list!.insert(index, next(VIEW_ITEMS));
+							else list!.set(index, next(VIEW_ITEMS));
+						}
+					},
+					"recomputed arrays, changes": () => {
+						for (let change = 0; change < VIEW_CHANGES; change++) {
+							const index = next(native.length);
+							if (change % 3 === 0) native.splice(index, 1);
+							else if (change % 3 === 1) native.splice(index, 0, next(VIEW_ITEMS));
+							else native[index] = next(VIEW_ITEMS);
+							sink += native.filter(isEven).sort(ascending)[0] ?? 0;
+						}
+					},
+					"unwatched list writes": () => {
+						for (let index = 0; index < VIEW_ITEMS; index++) {
+							quiet!.set(index, quiet!.at(index)! + 1);
+						}
+					},
+					"array writes": () => {
+						for (let index = 0; index < VIEW_ITEMS; index++) {
+							nativeQuiet[index] = nativeQuiet[index] + 1;
+						}
+					},
+				},
+				dispose () {
+					owner?.dispose();
+					owner = null;
+					list = null;
+					quiet = null;
+					native = [];
+					nativeQuiet = [];
+					if (sink < 0) console.log(sink);
+				},
+			};
+		},
+	};
+}
 
 /** Many links on one state, each released alone, as thousands of same-type entities following one shared state are torn down one by one. */
 function linkChurn (): Scenario {

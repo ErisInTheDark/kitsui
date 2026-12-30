@@ -104,7 +104,11 @@ export abstract class CollectionCore<CHANGE> extends Owner {
 		return this.aspects.aspect(reach, tag, key, read, equals);
 	}
 
-	/** Counts a change, and delivers it if anything watches; `change` is only called then, so an unwatched change allocates nothing. */
+	/**
+	 * Counts a change, and delivers it if anything watches; `change` is only called then, so an unwatched change allocates nothing.
+	 * Watchers hear it at once, and views pass it on to theirs. The `$` States it reaches refresh only once every view has, so no
+	 * listener ever sees a view behind its source.
+	 */
 	protected changed (change: () => CHANGE): void {
 		this.version++;
 		if (this.watchCount === 0) {
@@ -119,6 +123,7 @@ export abstract class CollectionCore<CHANGE> extends Owner {
 		}
 
 		this.delivering = true;
+		deliveries++;
 		try {
 			let next: CHANGE | undefined = record;
 			while (next !== undefined) {
@@ -128,7 +133,25 @@ export abstract class CollectionCore<CHANGE> extends Owner {
 		} finally {
 			this.delivering = false;
 			this.queued = null;
+			deliveries--;
 		}
+
+		if (deliveries === 0) {
+			refreshPending();
+		}
+	}
+
+	/**
+	 * Runs `run`, holding back `$` State refreshes until it's done, so one change made of several records, like a move, is heard
+	 * as a whole and never half done.
+	 */
+	protected batch (run: () => void): void {
+		batchChanges(run);
+	}
+
+	/** Counts a change nobody needs to hear, like a view rebuilding itself while unwatched. */
+	protected touch (): void {
+		this.version++;
 	}
 
 	protected refreshWhole (): void {
@@ -172,6 +195,12 @@ export abstract class CollectionCore<CHANGE> extends Owner {
 			}
 		}
 
+		if (this.aspects !== null) {
+			pending.push(this, change);
+		}
+	}
+
+	private refreshAfter (change: CHANGE): void {
 		this.refreshAspects(change);
 		// Every change reaches it, including ones that reach no other whole State, like a map key's new value.
 		this.aspects?.refreshWholeKey(CHANGED);
@@ -189,3 +218,44 @@ export abstract class CollectionCore<CHANGE> extends Owner {
 const noop = (): void => {
 	// Intentionally empty.
 };
+
+/** Deliveries in progress, across every collection. */
+let deliveries = 0;
+/** Pairs of a collection and a change whose `$` States still need refreshing, in order. */
+const pending: unknown[] = [];
+let refreshing = false;
+
+/** Runs `run` as one delivery, so `$` States refresh only after it. @internal */
+export function batchChanges (run: () => void): void {
+	deliveries++;
+	try {
+		run();
+	} finally {
+		deliveries--;
+	}
+
+	if (deliveries === 0) {
+		refreshPending();
+	}
+}
+
+/** Refreshes `$` States once no delivery is in progress. A listener changing a collection appends to the same run. */
+function refreshPending (): void {
+	if (refreshing) {
+		return;
+	}
+
+	refreshing = true;
+	try {
+		for (let index = 0; index < pending.length; index += 2) {
+			try {
+				(pending[index] as CollectionCore<unknown>)["refreshAfter"](pending[index + 1]);
+			} catch (error) {
+				reportUncaught(error);
+			}
+		}
+	} finally {
+		pending.length = 0;
+		refreshing = false;
+	}
+}
