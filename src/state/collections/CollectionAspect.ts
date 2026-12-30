@@ -88,7 +88,12 @@ export class AspectRegistry {
 	/** The live aspect of this tag and key, or a new one: the same State for a key while anything links it. */
 	aspect<T> (reach: AspectReach, tag: string, key: unknown, read: () => T, equals?: StateEqualityFunction<T>): State.Readonly<T> {
 		const live = this[reach]?.get(key)?.find(aspect => aspect.tag === tag);
-		return (live ?? new CollectionAspect(this, reach, tag, key, read, equals)) as unknown as State.Readonly<T>;
+		return (live as State.Readonly<T> | undefined) ?? this.fresh(reach, tag, key, read, equals);
+	}
+
+	/** A new aspect, never shared, even with live ones of the same tag and key. */
+	fresh<T> (reach: AspectReach, tag: string, key: unknown, read: () => T, equals?: StateEqualityFunction<T>): State.Readonly<T> {
+		return new CollectionAspect(this, reach, tag, key, read, equals) as unknown as State.Readonly<T>;
 	}
 
 	setLive (aspect: CollectionAspect<unknown>, live: boolean): void {

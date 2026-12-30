@@ -1,6 +1,6 @@
 import { rejectDisposed } from "../../utility/rejectDisposed";
 import { reportUncaught } from "../../utility/reportUncaught";
-import { isOwner, Owner, type State, type StateEqualityFunction } from "../State";
+import { isOwner, Owner, State, type StateEqualityFunction } from "../State";
 import { AspectRegistry } from "./CollectionAspect";
 
 /** Hears every change record of a collection, in order, while it watches. */
@@ -56,6 +56,36 @@ export abstract class CollectionCore<CHANGE> extends Owner {
 		return this.aspect("whole", "changed", CHANGED, () => this.version);
 	}
 
+	/**
+	 * One value worked out from the whole collection, as a read-only State. `read` runs only when something reads or listens
+	 * after a change, at most once per change: a change made of several records, like a move, runs it once, after every view
+	 * caught up. Item States are followed through views, like `$map(item => item.$title).$compute(titles => titles.toArray())`;
+	 * a State read inside `read` is not.
+	 *
+	 * @param read Works out the value from this collection's current items.
+	 * @param equals Decides whether a new value is a change listeners hear.
+	 */
+	$compute<R> (read: (collection: this) => R, equals?: StateEqualityFunction<R>): State.Readonly<R> {
+		if (typeof read !== "function") {
+			reportUncaught(new TypeError("$compute needs a function."));
+			return State.Readonly(null) as State.Readonly<unknown> as State.Readonly<R>;
+		}
+
+		let seen = -1;
+		let value: R;
+		const compute = (): R => {
+			const version = this._version;
+			if (version !== seen) {
+				value = read(this);
+				seen = version;
+			}
+			return value;
+		};
+
+		// Under the key every change refreshes, so a map hears value-only changes too; each call is its own State.
+		return this.registry().fresh("whole", "compute", CHANGED, compute, equals);
+	}
+
 	/** Whether anything watches this: a watcher, or a linked `$` State. */
 	protected get watched (): boolean {
 		return this.watchCount > 0;
@@ -100,8 +130,11 @@ export abstract class CollectionCore<CHANGE> extends Owner {
 	 * {@link refreshWhole}, `index` ones, keyed by index, by {@link refreshIndexes}, and `key` ones by {@link refreshKey}.
 	 */
 	protected aspect<T> (reach: "whole" | "index" | "key", tag: string, key: unknown, read: () => T, equals?: StateEqualityFunction<T>): State.Readonly<T> {
-		this.aspects ??= new AspectRegistry(this, delta => this.countWatch(delta));
-		return this.aspects.aspect(reach, tag, key, read, equals);
+		return this.registry().aspect(reach, tag, key, read, equals);
+	}
+
+	private registry (): AspectRegistry {
+		return this.aspects ??= new AspectRegistry(this, delta => this.countWatch(delta));
 	}
 
 	/**

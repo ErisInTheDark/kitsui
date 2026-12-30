@@ -270,6 +270,8 @@ const next = jobs.$filter(job => job.$urgent).$sortedBy(job => job.$deadline).$a
 const titles = State(owner, ["b", "a"]).$items().$sorted((a, b) => a.localeCompare(b))
 ```
 
+`$compute(read)` works out one value from a whole collection as a State, at most once per change and only while something reads or listens, like `jobs.$filter(job => job.$urgent).$compute(urgent => urgent.toArray())`. Item States reach it through views, not by reading them inside `read`.
+
 `state.$items()` turns a State holding an array into a list, so views work on it too. To write your own view, extend `CollectionView` and add it to every collection through `Collection.extend()`.
 
 Render a collection with `breakdown`, which hands the collection itself to each pass, or append a list of components directly. Both render again once per flush after the collection changed:
