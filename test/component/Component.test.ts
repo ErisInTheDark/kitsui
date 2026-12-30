@@ -5,6 +5,7 @@ import { DOMTree } from "../../src/component/DOMTree";
 import type { Place } from "../../src/component/extensions/placeExtension";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import { Style } from "../../src/component/Style";
+import mappingExtension from "../../src/state/extensions/mappingExtension";
 import { Owner, State, type CleanupFunction } from "../../src/state/State";
 import { OrphanError, traceOrphans } from "../../src/utility/orphanCheck";
 import { captureOrphanCheck } from "../utility/captureOrphanCheck";
@@ -17,6 +18,7 @@ declare module "../../src/component/Component" {
 	}
 }
 
+mappingExtension();
 placeExtension();
 
 function mountedComponent<NAME extends keyof HTMLElementTagNameMap = "div">(tagName: NAME = "div" as NAME, configure?: (component: Component<HTMLElementTagNameMap[NAME]>) => void): Component<HTMLElementTagNameMap[NAME]> {
@@ -2908,6 +2910,95 @@ describe("Component", () => {
 			explicitOwner.remove();
 
 			expect(child.disposed, "child should be disposed when explicit owner is removed").toBe(true);
+		});
+	});
+
+	describe("components a selection state changes to before it renders", () => {
+		const place = (api: "ordinary" | "conditional", host: Component, selection: ComponentSelectionState) =>
+			api === "ordinary" ? host.append(selection) : host.appendWhen(State(host, true), selection);
+
+		function mappedParts (host: Component) {
+			const live = State(host, 0);
+			const built: Component[][] = [];
+			const parts = live.map(host, () => {
+				const components = [Component("span"), Component("b")];
+				built.push(components);
+				return components;
+			});
+			return { built, live, parts };
+		}
+
+		it.each(["ordinary", "conditional"] as const)("disposes %s components mapped for a value replaced before it rendered", async (api) => {
+			const host = mountedComponent("section");
+			const { built, live, parts } = mappedParts(host);
+			try {
+				place(api, host, parts);
+				live.set(1);
+				live.set(2);
+				await flushEffects();
+				await flushEffects();
+				const [initial, skipped, latest] = built;
+				expect(built).toHaveLength(3);
+				expect.soft(skipped.map(component => component.disposed)).toEqual([true, true]);
+				expect.soft(initial.map(component => component.disposed)).toEqual([true, true]);
+				expect(nonCommentNodes(host.element)).toEqual(latest.map(component => component.element));
+			} finally {
+				host.remove();
+				for (const component of built.flat()) if (!component.disposed) component.remove();
+			}
+		});
+
+		it.each(["ordinary", "conditional"] as const)("disposes %s components mapped for a value whose placement went away before it rendered", async (api) => {
+			const host = mountedComponent("section");
+			const { built, live, parts } = mappedParts(host);
+			try {
+				place(api, host, parts);
+				live.set(1);
+				host.remove();
+				await flushEffects();
+				expect(built.flat().map(component => component.disposed)).toEqual([true, true, true, true]);
+			} finally {
+				for (const component of built.flat()) if (!component.disposed) component.remove();
+			}
+		});
+
+		it.each(["ordinary", "conditional"] as const)("keeps a %s rendered component when the selection returns to it before rendering", async (api) => {
+			const host = mountedComponent("section");
+			const rendered = Component("span");
+			const passing = Component("b");
+			const selection = State<Component[]>(host, [rendered]);
+			try {
+				place(api, host, selection);
+				selection.set([passing]);
+				selection.set([rendered]);
+				await flushEffects();
+				await flushEffects();
+				expect.soft(passing.disposed).toBe(true);
+				expect.soft(rendered.disposed).toBe(false);
+				expect(nonCommentNodes(host.element)).toEqual([rendered.element]);
+			} finally {
+				host.remove();
+				if (!passing.disposed) passing.remove();
+			}
+		});
+
+		it.each(["ordinary", "conditional"] as const)("leaves a %s component mounted elsewhere alone when a skipped value names it", async (api) => {
+			const host = mountedComponent("section");
+			const elsewhere = mountedComponent("aside");
+			const kept = Component("i").appendTo(elsewhere);
+			const selection = State<Component[]>(host, []);
+			try {
+				place(api, host, selection);
+				selection.set([kept]);
+				selection.set([]);
+				await flushEffects();
+				await flushEffects();
+				expect.soft(kept.disposed).toBe(false);
+				expect(kept.element.parentElement).toBe(elsewhere.element);
+			} finally {
+				host.remove();
+				elsewhere.remove();
+			}
 		});
 	});
 

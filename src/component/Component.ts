@@ -282,6 +282,90 @@ function claimStatefulChildComponentSelection (
 	return controlledComponents;
 }
 
+/**
+ * Claims the fresh components a selection state changes to before its queued render picks them up, so they aren't orphans
+ * while they wait. A held component the selection moves past, or still held when the placement goes, is released, which
+ * disposes it unless something else keeps it. Components already managed elsewhere are never claimed early.
+ */
+class PendingSelectionHold {
+	private held: Set<ComponentClass<HTMLElement>> | null = null;
+
+	constructor (
+		private readonly owner: ComponentClass<HTMLElement>,
+		private readonly controller: StatefulChildController,
+		private readonly getPhysicalOwnershipBoundary: () => Node | null,
+		private readonly isTracked: (component: ComponentClass<HTMLElement>) => boolean,
+	) { }
+
+	/** Follows `state` synchronously when it supports it, holding each new value's fresh components until the render takes them. */
+	follow (state: ComponentSelectionState): CleanupFunction {
+		if (!("subscribeImmediate" in state) || typeof state.subscribeImmediate !== "function") {
+			return noop;
+		}
+		return (state as State.Readonly<ComponentSelection>).subscribeImmediate(this.owner, selection => this.hold(selection));
+	}
+
+	/** The render took responsibility for everything held. */
+	clear (): void {
+		this.held?.clear();
+	}
+
+	forget (component: ComponentClass<HTMLElement>): void {
+		this.held?.delete(component);
+	}
+
+	/** Releases everything still held; for placement teardown. */
+	releaseAll (): void {
+		if (!this.held?.size) return;
+		const held = [...this.held];
+		this.held.clear();
+		runCleanupSteps(held.map(component => () => this.release(component)));
+	}
+
+	private hold (selection: ComponentSelection): void {
+		const selected = scannableSelectionComponents(selection);
+		if (!selected || !this.controller.active) return;
+
+		if (this.held?.size) {
+			const kept = new Set(selected);
+			const dropped = [...this.held].filter(component => !kept.has(component));
+			for (const component of dropped) this.held.delete(component);
+			runCleanupSteps(dropped
+				.filter(component => !this.isTracked(component))
+				.map(component => () => this.release(component)));
+		}
+
+		const fresh = selected.filter(component => !component.disposed
+			&& !this.held?.has(component)
+			&& !this.isTracked(component)
+			&& !this.controller.authorities.has(component.element)
+			&& !component["isManaged"]());
+		if (!fresh.length) return;
+		this.held ??= new Set();
+		for (const component of claimStatefulChildComponentSelection(fresh, this.owner, this.controller)) {
+			this.held.add(component);
+		}
+	}
+
+	private release (component: ComponentClass<HTMLElement>): void {
+		releaseStatefulChildComponent(component, this.owner, this.controller, this.getPhysicalOwnershipBoundary());
+	}
+}
+
+/** The components in a selection, or null for a one-shot iterable that reading now would use up before its render. */
+function scannableSelectionComponents (selection: ComponentSelection): ComponentClass<HTMLElement>[] | null {
+	if (!selection) return [];
+	if (selection instanceof ComponentClass) return [selection];
+	if (typeof selection !== "object" || !(Symbol.iterator in selection)) return null;
+	const iterator = selection[Symbol.iterator]();
+	if ((iterator as unknown) === selection) return null;
+	const components: ComponentClass<HTMLElement>[] = [];
+	for (let next = iterator.next(); !next.done; next = iterator.next()) {
+		if (next.value instanceof ComponentClass) components.push(next.value);
+	}
+	return components;
+}
+
 function claimStatefulNode (node: Node, owner: ComponentClass<HTMLElement>, token: StatefulChildController): void {
 	if (!token.active || token.authorities.get(node)?.isCurrent()) return;
 	const authority = token.author.claim(node, owner);
@@ -1076,9 +1160,13 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		let renderedComponents: Component[] = [];
 		let releaseVisibleSubscription: CleanupFunction = noop;
 		let releaseSelectionSubscription: CleanupFunction = noop;
+		let releaseHold: CleanupFunction = noop;
 		const retainedHiddenComponents = new Set<Component>();
 		const getPhysicalOwnershipBoundary = () => DOMTree.parentOf(marker.node);
+		const pending = new PendingSelectionHold(this, controller, getPhysicalOwnershipBoundary,
+			component => retainedHiddenComponents.has(component) || renderedComponents.includes(component));
 		controller.onSuppressed = (component) => {
+			pending.forget(component);
 			renderedComponents = renderedComponents.filter(rendered => rendered !== component);
 			retainedHiddenComponents.delete(component);
 		};
@@ -1145,6 +1233,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			}
 
 			rendering = true;
+			pending.clear();
 			try {
 				const nextComponents = claimStatefulChildComponentSelection(
 					this.resolveComponentSelection(selectionState.value),
@@ -1256,6 +1345,8 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			runCleanupSteps([
 				releaseVisibleSubscription,
 				releaseSelectionSubscription,
+				releaseHold,
+				() => pending.releaseAll(),
 				...[...cleanupComponents].map(component => () => preservePosition
 					? releaseStatefulChildController(component, controller)
 					: releaseStatefulChildComponent(component, this, controller, getPhysicalOwnershipBoundary())),
@@ -1277,6 +1368,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 				releaseSelectionSubscription();
 				return cleanup;
 			}
+			releaseHold = pending.follow(selectionState);
 
 			render();
 		} catch (error) {
@@ -1959,7 +2051,9 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		let renderedComponents: Component[] = [];
 		let markerWasInserted = false;
 		let stateCleanup: CleanupFunction = noop;
+		let holdCleanup: CleanupFunction = noop;
 		const getPhysicalOwnershipBoundary = () => DOMTree.parentOf(marker.node);
+		const pending = new PendingSelectionHold(this, controller, getPhysicalOwnershipBoundary, component => renderedComponents.includes(component));
 		/** Deselected components still playing their exit; released when it ends. */
 		const exitingComponents = new Set<Component>();
 		const stopExiting = (component: Component) => {
@@ -1969,6 +2063,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 		};
 		controller.onSuppressed = (component) => {
 			stopExiting(component);
+			pending.forget(component);
 			renderedComponents = renderedComponents.filter(rendered => rendered !== component);
 		};
 		renderedComponents = claimStatefulChildComponentSelection(initialComponents, this, controller);
@@ -2008,6 +2103,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			}
 
 			rendering = true;
+			pending.clear();
 			try {
 				const nextComponents = claimStatefulChildComponentSelection(
 					this.resolveComponentSelection(selection),
@@ -2084,6 +2180,8 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			active = false;
 			runCleanupSteps([
 				stateCleanup,
+				holdCleanup,
+				() => pending.releaseAll(),
 				...cleanupComponents.map(component => () => preservePosition
 					? releaseStatefulChildController(component, controller)
 					: releaseStatefulChildComponent(component, this, controller, getPhysicalOwnershipBoundary())),
@@ -2098,6 +2196,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 				stateCleanup();
 				return cleanup;
 			}
+			holdCleanup = pending.follow(state);
 
 			renderSelection(state.value);
 		} catch (error) {
