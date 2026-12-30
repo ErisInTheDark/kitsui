@@ -20,7 +20,7 @@ function Widget (log: State<string[]>): Component {
 		.appendTo(widget)
 
 	Component("p")
-		.text.set(ticks.map(value => `Ticks while mounted: ${value}`))
+		.text.set(ticks.$map(value => `Ticks while mounted: ${value}`))
 		.appendTo(widget)
 
 	widget.event.owned.on.Mount(() => {
@@ -52,7 +52,7 @@ export default function MountDisposeExample (): Component {
 
 	Component("button")
 		.attribute.set("type", "button")
-		.text.set(widget.map(current => current ? "Dispose widget" : "Mount widget"))
+		.text.set(widget.$map(current => current ? "Dispose widget" : "Mount widget"))
 		.event.owned.on.click(() => {
 			if (widget.value) {
 				widget.value.remove()
@@ -66,7 +66,7 @@ export default function MountDisposeExample (): Component {
 		.appendTo(root)
 
 	Component("pre")
-		.text.set(log.map(entries => entries.length > 0 ? entries.join("\n") : "Event log is empty."))
+		.text.set(log.$map(entries => entries.length > 0 ? entries.join("\n") : "Event log is empty."))
 		.appendTo(root)
 
 	return root

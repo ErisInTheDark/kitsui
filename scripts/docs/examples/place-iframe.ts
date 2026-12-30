@@ -72,7 +72,7 @@ export default function PlaceIframeExample (): Component {
 			const leftPlace = Place().appendTo(left)
 			const rightPlace = Place().appendTo(right)
 
-			return destination.map(root, (value) => {
+			return destination.$map(root, (value) => {
 				if (value === "left") {
 					return leftPlace
 				}

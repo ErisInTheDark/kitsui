@@ -28,8 +28,8 @@ describe("State logic combinators", () => {
 		const visible = State<Mixed>(lifetime, 1);
 		const enabled = State<Mixed>(lifetime, "yes");
 		const ready = State<Mixed>(lifetime, {});
-		const every = State.every(lifetime, visible, enabled, ready);
-		const and = visible.and(lifetime, enabled, ready);
+		const every = State.$every(lifetime, visible, enabled, ready);
+		const and = visible.$and(lifetime, enabled, ready);
 
 		expect([every.value, and.value]).toEqual([true, true]);
 		enabled.set("");
@@ -45,8 +45,8 @@ describe("State logic combinators", () => {
 		const lifetime = owner();
 		const hovered = State(lifetime, false);
 		const focused = State(lifetime, 0);
-		const some = State.some(lifetime, hovered, focused);
-		const or = hovered.or(lifetime, focused);
+		const some = State.$some(lifetime, hovered, focused);
+		const or = hovered.$or(lifetime, focused);
 
 		expect([some.value, or.value]).toEqual([false, false]);
 		focused.set(1);
@@ -62,7 +62,7 @@ describe("State logic combinators", () => {
 		const lifetime = owner();
 		const hovered = State(lifetime, true);
 		const focused = State(lifetime, false);
-		const some = State.some(lifetime, hovered, focused);
+		const some = State.$some(lifetime, hovered, focused);
 		const listener = vi.fn();
 		some.subscribeImmediate(lifetime, listener);
 
@@ -83,7 +83,7 @@ describe("State logic combinators", () => {
 		const lifetime = owner();
 		const a = State(lifetime, true);
 		const b = State(lifetime, true);
-		const both = a.and(lifetime, b);
+		const both = a.$and(lifetime, b);
 
 		b.set(false);
 		expect(both.value).toBe(false);
@@ -96,8 +96,8 @@ describe("State logic combinators", () => {
 		const lifetime = owner();
 		const a = State(inputs, true);
 		const b = State(inputs, false);
-		const and = a.and(lifetime, b);
-		const or = b.or(lifetime, a);
+		const and = a.$and(lifetime, b);
+		const or = b.$or(lifetime, a);
 
 		expect(and.owner.get()).toBe(lifetime);
 		lifetime.dispose();
@@ -109,7 +109,7 @@ describe("State logic combinators", () => {
 		const subscriber = owner();
 		const a = State(inputs, true);
 		const b = State(inputs, false);
-		const or = a.or(b);
+		const or = a.$or(b);
 		or.subscribeImmediate(subscriber, () => {});
 
 		expect(or.owner.get()).toBe(subscriber);
@@ -121,7 +121,7 @@ describe("State logic combinators", () => {
 		const capture = captureOrphanCheck();
 		try {
 			const lifetime = owner();
-			State(lifetime, true).and(State(lifetime, false));
+			State(lifetime, true).$and(State(lifetime, false));
 			expect(capture.orphanError()).toBeInstanceOf(OrphanError);
 		} finally {
 			capture.restore();
@@ -131,7 +131,7 @@ describe("State logic combinators", () => {
 	it("disposes static combinators with their explicit owner", () => {
 		const inputs = owner();
 		const lifetime = owner();
-		const every = State.every(lifetime, State(inputs, true));
+		const every = State.$every(lifetime, State(inputs, true));
 
 		lifetime.dispose();
 		expect(every.disposed).toBe(true);
@@ -141,7 +141,7 @@ describe("State logic combinators", () => {
 		const lifetime = owner();
 		const a = State(lifetime, false);
 		const b = State(lifetime, true);
-		const some = State.some(a, b);
+		const some = State.$some(a, b);
 		some.subscribeImmediate(lifetime, () => {});
 
 		expect(some.value).toBe(true);
@@ -155,7 +155,7 @@ describe("State logic combinators", () => {
 		const subscriber = owner();
 		const a = State(true);
 		const b = State(false);
-		const or = State.some(a, b);
+		const or = State.$some(a, b);
 		or.subscribeImmediate(subscriber, () => {});
 
 		subscriber.dispose();
@@ -166,10 +166,10 @@ describe("State logic combinators", () => {
 		const lifetime = owner();
 		const alone = State(lifetime, 0);
 
-		expect(State.every(lifetime).value).toBe(true);
-		expect(State.some(lifetime).value).toBe(false);
-		expect(alone.and(lifetime).value).toBe(false);
+		expect(State.$every(lifetime).value).toBe(true);
+		expect(State.$some(lifetime).value).toBe(false);
+		expect(alone.$and(lifetime).value).toBe(false);
 		alone.set(1);
-		expect(alone.or(lifetime).value).toBe(true);
+		expect(alone.$or(lifetime).value).toBe(true);
 	});
 });

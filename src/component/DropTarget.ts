@@ -14,9 +14,9 @@ export interface DropTargetExtensions {
 }
 
 export interface DropTarget {
-	readonly accepting: State.Readonly<boolean>;
-	readonly draggable: State.Readonly<DraggableComponent | null>;
-	readonly hovering: State.Readonly<boolean>;
+	readonly $accepting: State.Readonly<boolean>;
+	readonly $draggable: State.Readonly<DraggableComponent | null>;
+	readonly $hovering: State.Readonly<boolean>;
 	dispose (): void;
 }
 
@@ -296,9 +296,9 @@ export function handleDropTargetDrop (
 }
 
 export class DropTargetController implements DropTarget {
-	readonly accepting: State<boolean>;
-	readonly draggable: State<DraggableComponent | null>;
-	readonly hovering: State<boolean>;
+	readonly $accepting: State<boolean>;
+	readonly $draggable: State<DraggableComponent | null>;
+	readonly $hovering: State<boolean>;
 
 	private cleanupRegistration: CleanupFunction = noop;
 	private disposedValue = false;
@@ -307,9 +307,9 @@ export class DropTargetController implements DropTarget {
 		readonly component: Component & DropTargetExtensions,
 		private readonly options: DropTargetOptions,
 	) {
-		this.accepting = State(component, false);
-		this.draggable = State<DraggableComponent | null>(component, null);
-		this.hovering = State(component, false);
+		this.$accepting = State(component, false);
+		this.$draggable = State<DraggableComponent | null>(component, null);
+		this.$hovering = State(component, false);
 
 		const documentRef = component.element.ownerDocument;
 		const targets = getRegisteredTargets(documentRef);
@@ -354,20 +354,20 @@ export class DropTargetController implements DropTarget {
 	}
 
 	setAccepting (accepting: boolean): void {
-		if (this.accepting.disposed) {
+		if (this.$accepting.disposed) {
 			return;
 		}
 
-		this.accepting.set(accepting);
+		this.$accepting.set(accepting);
 	}
 
 	setHovering (hovering: boolean, draggable: DraggableComponent | null): void {
-		if (this.hovering.disposed || this.draggable.disposed) {
+		if (this.$hovering.disposed || this.$draggable.disposed) {
 			return;
 		}
 
-		this.hovering.set(hovering);
-		this.draggable.set(hovering ? draggable : null);
+		this.$hovering.set(hovering);
+		this.$draggable.set(hovering ? draggable : null);
 	}
 
 	toResolved (

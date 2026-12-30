@@ -38,9 +38,9 @@ describe("DropTarget", () => {
 
 		try {
 			expect(composed.dropTarget).toBe(first);
-			expect(first.accepting.value).toBe(false);
-			expect(first.hovering.value).toBe(false);
-			expect(first.draggable.value).toBeNull();
+			expect(first.$accepting.value).toBe(false);
+			expect(first.$hovering.value).toBe(false);
+			expect(first.$draggable.value).toBeNull();
 		}
 		finally {
 			component.remove();
@@ -80,9 +80,9 @@ describe("DropTarget", () => {
 				target,
 			});
 
-			expect(target.dropTarget.accepting.value).toBe(true);
-			expect(target.dropTarget.hovering.value).toBe(true);
-			expect(target.dropTarget.draggable.value).toBe(drag.component);
+			expect(target.dropTarget.$accepting.value).toBe(true);
+			expect(target.dropTarget.$hovering.value).toBe(true);
+			expect(target.dropTarget.$draggable.value).toBe(drag.component);
 		}
 		finally {
 			drag.component.remove();
@@ -102,15 +102,15 @@ describe("DropTarget", () => {
 				position: { x: 0, y: 0 },
 				source: { type: "external" },
 			});
-			expect(target.dropTarget.accepting.value).toBe(false);
+			expect(target.dropTarget.$accepting.value).toBe(false);
 
 			drag.receiver.move({
 				position: { x: 10, y: 0 },
 				target,
 			});
 
-			expect(target.dropTarget.accepting.value).toBe(true);
-			expect(target.dropTarget.hovering.value).toBe(true);
+			expect(target.dropTarget.$accepting.value).toBe(true);
+			expect(target.dropTarget.$hovering.value).toBe(true);
 		}
 		finally {
 			drag.component.remove();

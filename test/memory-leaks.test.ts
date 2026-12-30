@@ -296,7 +296,7 @@ async function leakProbe (
 			const root = Component("section").and(Root).appendTo(body);
 			let watched = track("ancestor-watched removed component", Component("span").appendTo(Component("div").appendTo(root)));
 			const owner = Owner();
-			watched.ancestor(owner, Root);
+			watched.$ancestor(owner, Root);
 			owner.dispose();
 			watched = null as never;
 			root.remove();
@@ -492,17 +492,17 @@ async function leakProbe (
 			const mapValue = track("mapped callback", (value: number) => {
 				return value + 1;
 			});
-			let mapped = track("mapped state", source.map(mappedOwner, mapValue));
+			let mapped = track("mapped state", source.$map(mappedOwner, mapValue));
 			const temporalListener = track("temporal listener", () => undefined);
-			let debounced = track("debounced state", source.debounce(1_000));
-			let throttled = track("throttled state", source.throttle(1_000));
+			let debounced = track("debounced state", source.$debounce(1_000));
+			let throttled = track("throttled state", source.$throttle(1_000));
 			const operationSignals: AbortSignal[] = [];
 			const asyncMapper = track("async mapper", (_value: number, signal: AbortSignal) => {
 				operationSignals.push(track("async signal", signal));
 				return new Promise<number>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
 			});
-			let asyncState = track("async state", source.mapAsync(mappedOwner, asyncMapper));
-			let lastSettled = track("last settled", asyncState.lastSettled);
+			let asyncState = track("async state", source.$mapAsync(mappedOwner, asyncMapper));
+			let lastSettled = track("last settled", asyncState.$lastSettled);
 
 			debounced.subscribe(mappedOwner, temporalListener);
 			throttled.subscribe(mappedOwner, temporalListener);
@@ -536,14 +536,14 @@ async function leakProbe (
 		it("self-owned derived state cleanup", async ({ track }) => {
 			let owner = track("derived owner", new TestOwner());
 			let source = track("derived source", State(owner, null as string | null));
-			let truthy = track("truthy derived", source.truthy);
-			let falsy = track("falsy derived", source.falsy);
+			let truthy = track("truthy derived", source.$truthy);
+			let falsy = track("falsy derived", source.$falsy);
 			const fallbackToken = track("fallback callback token", {});
 			const fallback = track("fallback callback", () => {
 				void fallbackToken;
 				return "fallback";
 			});
-			let elseState = track("else derived", source.else(owner, fallback));
+			let elseState = track("else derived", source.$else(owner, fallback));
 
 			source.set("value");
 			await settle();

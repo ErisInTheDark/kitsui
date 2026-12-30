@@ -24,7 +24,7 @@ export default function AppendWhenExample (): Component {
 
 	Component("button")
 		.attribute.set("type", "button")
-		.text.set(visible.map(v => v ? "Hide" : "Show"))
+		.text.set(visible.$map(v => v ? "Hide" : "Show"))
 		.event.owned.on.click(() => visible.set(!visible.value))
 		.appendTo(root)
 

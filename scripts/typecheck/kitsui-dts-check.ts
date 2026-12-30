@@ -28,7 +28,7 @@ class FieldsFixture extends F.define(Owner, "FieldsFixture", {
 		attack: { reads: ["quality"], get: (host: FixtureHost) => host.quality * 2 },
 		described: { checks: { "this.label": (host: FixtureHost) => host.label }, get: (host: FixtureHost) => `${host.label}: ${host.attack}` },
 	},
-	forward: { heldQuality: (host: FixtureHost) => host.$held.forward(host, held => held?.$quality ?? host.$quality) },
+	forward: { heldQuality: (host: FixtureHost) => host.$held.$forward(host, held => held?.$quality ?? host.$quality) },
 }) {
 	readonly extra = "own member";
 }
@@ -75,17 +75,17 @@ void F.generation;
 
 const forwardHost = new FieldsFixture();
 const forwardHeld = State<FieldsFixture | null>(fixtureMod, null);
-const forwardWritable: State<number> = forwardHeld.forward(fixtureMod, held => held?.$quality ?? forwardHost.$quality);
+const forwardWritable: State<number> = forwardHeld.$forward(fixtureMod, held => held?.$quality ?? forwardHost.$quality);
 forwardWritable.set(2);
-const forwardReadonly = forwardHeld.forward(fixtureMod, held => held?.$attack ?? State.Readonly(0));
+const forwardReadonly = forwardHeld.$forward(fixtureMod, held => held?.$attack ?? State.Readonly(0));
 const forwardReadonlyValue: number = forwardReadonly.value;
 void forwardReadonlyValue;
 // @ts-expect-error a forward to a readonly pick can't be set.
 forwardReadonly.set(1);
-const forwardList = forwardHeld.forward(fixtureMod, held => [forwardHost.$quality, held?.$attack ?? State.Readonly("none")] as const);
+const forwardList = forwardHeld.$forward(fixtureMod, held => [forwardHost.$quality, held?.$attack ?? State.Readonly("none")] as const);
 const forwardListValue: readonly [number, number | string] = forwardList.value;
 void forwardListValue;
-const forwardMapped: readonly number[] = State<readonly FieldsFixture[]>(fixtureMod, []).forward(fixtureMod, hosts => hosts.map(host => host.$quality)).value;
+const forwardMapped: readonly number[] = State<readonly FieldsFixture[]>(fixtureMod, []).$forward(fixtureMod, hosts => hosts.map(host => host.$quality)).value;
 void forwardMapped;
 // @ts-expect-error a forward to a list is readonly.
 forwardList.set([1, 2]);
@@ -285,16 +285,16 @@ Owner.create();
 
 const host = Component("div");
 const state = State(host, 0);
-const mapped = state.map(value => value + 1);
+const mapped = state.$map(value => value + 1);
 const staticReadonly = State.Readonly({ count: 1 });
 const readonlySource: State.Readonly<number> = state;
-const debounced: State.Readonly<number> = readonlySource.debounce(100);
-const throttled: State.Readonly<number> = readonlySource.throttle(100);
-const ownedDebounced: State.Readonly<number> = readonlySource.debounce(standaloneOwner, 100);
-const ownedThrottled: State.Readonly<number> = readonlySource.throttle(standaloneOwner, 100);
-const asyncValue: AsyncState<string, unknown> = readonlySource.mapAsync(host, async value => String(value));
-const typedError: AsyncState<string, TypeError> = readonlySource.mapAsync<string, TypeError>(host, async value => String(value));
-const lastSettled: State.Readonly<AsyncSettled<string, unknown> | null> = asyncValue.lastSettled;
+const debounced: State.Readonly<number> = readonlySource.$debounce(100);
+const throttled: State.Readonly<number> = readonlySource.$throttle(100);
+const ownedDebounced: State.Readonly<number> = readonlySource.$debounce(standaloneOwner, 100);
+const ownedThrottled: State.Readonly<number> = readonlySource.$throttle(standaloneOwner, 100);
+const asyncValue: AsyncState<string, unknown> = readonlySource.$mapAsync(host, async value => String(value));
+const typedError: AsyncState<string, TypeError> = readonlySource.$mapAsync<string, TypeError>(host, async value => String(value));
+const lastSettled: State.Readonly<AsyncSettled<string, unknown> | null> = asyncValue.$lastSettled;
 const publicTypes: {
 	child: ComponentChild;
 	cleanup: CleanupFunction;
@@ -329,15 +329,15 @@ mapped.subscribe(host, value => value.toFixed());
 mapped.set(2);
 // @ts-expect-error mapped state should not expose public update
 mapped.update(value => value + 1);
-state.truthy.recompute();
-state.falsy.recompute();
-state.else(() => 1).recompute();
-const combined: boolean = state.and(state.truthy).value || state.or(state).value || State.every(host, state, state.falsy).value || State.some(state).value;
+state.$truthy.recompute();
+state.$falsy.recompute();
+state.$else(() => 1).recompute();
+const combined: boolean = state.$and(state.$truthy).value || state.$or(state).value || State.$every(host, state, state.$falsy).value || State.$some(state).value;
 void combined;
 // @ts-expect-error combined boolean states should not expose public set
-state.and(state).set(true);
-state.equals(0).recompute();
-state.notEquals(0).recompute();
+state.$and(state).set(true);
+state.$equals(0).recompute();
+state.$notEquals(0).recompute();
 staticReadonly.value.count.toFixed();
 staticReadonly.subscribe(host, value => value.count.toFixed());
 // @ts-expect-error static readonly state should not expose recompute
@@ -463,7 +463,7 @@ directButton.press().attribute.set("type", "button");
 const draggableHost = Component("div").and(Draggable, {
 	threshold: 4,
 });
-draggableHost.draggable.phase.subscribe(draggableHost, phase => {
+draggableHost.draggable.$phase.subscribe(draggableHost, phase => {
 	phase satisfies "idle" | "pending" | "dragging";
 });
 const plainDragEventHost = Component();
@@ -488,7 +488,7 @@ const dropTargetHost = Component("div").and(DropTarget, {
 		position.x satisfies number;
 	},
 });
-dropTargetHost.dropTarget.hovering.subscribe(dropTargetHost, hovering => {
+dropTargetHost.dropTarget.$hovering.subscribe(dropTargetHost, hovering => {
 	hovering satisfies boolean;
 });
 

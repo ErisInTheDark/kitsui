@@ -15,9 +15,9 @@ interface Holder<T extends {} | null> {
 	/** Holds `value`: a State as-is, or a plain value as a new State owned by the component. To change held data, hold your own State. */
 	(this: Component, value: T | State.Readonly<T>): Holder.Marked<Holder<T>>;
 	/** The State held for a component this holder marked. */
-	of (component: Holder.Marked<Holder<T>>): State.Readonly<T>;
+	$of (component: Holder.Marked<Holder<T>>): State.Readonly<T>;
 	/** The State held for a component, or undefined when this holder never marked it. */
-	of (component: Component): State.Readonly<T> | undefined;
+	$of (component: Component): State.Readonly<T> | undefined;
 }
 
 namespace Holder {
@@ -44,7 +44,7 @@ function Holder<T extends {} | null> (name = "Holder"): Holder<T> {
 	}[name];
 
 	return Object.assign(holder, {
-		of: (component: Component) => held.get(component),
+		$of: (component: Component) => held.get(component),
 	}) as Holder<T>;
 }
 

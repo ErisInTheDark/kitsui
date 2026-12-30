@@ -11,7 +11,7 @@ declare module "../State" {
 		 *
 		 * `value` is exact on every read, even mid-tick over lazy states whose listeners hear on the next flush.
 		 * The forward links its source and pick only while something listens to it, so an unwatched forward keeps neither awake.
-		 * For a source written in bursts that nothing reads in between, see {@link StateExtensions.lazyForward}.
+		 * For a source written in bursts that nothing reads in between, see {@link StateExtensions.$lazyForward}.
 		 * @param owner The owner responsible for the forward's lifecycle. Disposing this state disposes it too.
 		 * @param select Picks the state to forward to. Runs only when this state's value changes, so it should return existing states.
 		 * @returns A state reading and writing through the current pick.
@@ -21,13 +21,13 @@ declare module "../State" {
 		 * quality.set(3); // writes the held doodad's quality, or the item's own when it holds none
 		 * ```
 		 */
-		forward<U> (owner: Owner, select: (value: T) => State<U>): State<U>;
+		$forward<U> (owner: Owner, select: (value: T) => State<U>): State<U>;
 
 		/**
-		 * Like {@link StateExtensions.forward} with an owner, for a forward consumed at once: it must gain an owner before the next tick,
-		 * which the first owner to subscribe to it becomes, as with `map`. That owner never owns the picked states.
+		 * Like {@link StateExtensions.$forward} with an owner, for a forward consumed at once: it must gain an owner before the next tick,
+		 * which the first owner to subscribe to it becomes, as with `$map`. That owner never owns the picked states.
 		 */
-		forward<U> (select: (value: T) => State<U>): State<U>;
+		$forward<U> (select: (value: T) => State<U>): State<U>;
 
 		/**
 		 * Creates a readonly state that forwards to whichever state `select` picks for this state's value.
@@ -36,10 +36,10 @@ declare module "../State" {
 		 * @param select Picks the state to forward to. Runs only when this state's value changes, so it should return existing states.
 		 * @returns A readonly state reading through the current pick.
 		 */
-		forward<U> (owner: Owner, select: (value: T) => State.Readonly<U>): State.Readonly<U>;
+		$forward<U> (owner: Owner, select: (value: T) => State.Readonly<U>): State.Readonly<U>;
 
-		/** The readonly {@link StateExtensions.forward}, without an owner: it must gain one before the next tick, as with `map`. */
-		forward<U> (select: (value: T) => State.Readonly<U>): State.Readonly<U>;
+		/** The readonly {@link StateExtensions.$forward}, without an owner: it must gain one before the next tick, as with `$map`. */
+		$forward<U> (select: (value: T) => State.Readonly<U>): State.Readonly<U>;
 
 		/**
 		 * Creates a readonly state that forwards to the list of states `select` picks for this state's value, reading their values
@@ -56,16 +56,16 @@ declare module "../State" {
 		 * defenses.value; // each equipped item's defense, exact mid-tick
 		 * ```
 		 */
-		forward<const U extends readonly State.Readonly<unknown>[]> (owner: Owner, select: (value: T) => U): State.Readonly<ForwardValues<U>>;
+		$forward<const U extends readonly State.Readonly<unknown>[]> (owner: Owner, select: (value: T) => U): State.Readonly<ForwardValues<U>>;
 
-		/** The list {@link StateExtensions.forward}, without an owner: it must gain one before the next tick, as with `map`. */
-		forward<const U extends readonly State.Readonly<unknown>[]> (select: (value: T) => U): State.Readonly<ForwardValues<U>>;
+		/** The list {@link StateExtensions.$forward}, without an owner: it must gain one before the next tick, as with `$map`. */
+		$forward<const U extends readonly State.Readonly<unknown>[]> (select: (value: T) => U): State.Readonly<ForwardValues<U>>;
 
 		/**
-		 * Like {@link StateExtensions.forward}, but while only lazy readers (other derived states and model fields) read it, `select`
+		 * Like {@link StateExtensions.$forward}, but while only lazy readers (other derived states and model fields) read it, `select`
 		 * waits for the next read instead of running on each change of this state. A burst of writes nothing reads in between costs no
 		 * `select`, and one undone before a read costs none at all. Its readers can't know the new pick without it, so a change of this
-		 * state tells them even when it keeps the pick, and they read again. With listeners it picks on each change, as `forward` does.
+		 * state tells them even when it keeps the pick, and they read again. With listeners it picks on each change, as `$forward` does.
 		 * @param owner The owner responsible for the forward's lifecycle. Disposing this state disposes it too.
 		 * @param select Picks the state to forward to. Should return existing states.
 		 * @example
@@ -74,17 +74,17 @@ declare module "../State" {
 		 * human.tile = probe; human.tile = home; // no select ran
 		 * ```
 		 */
-		lazyForward<U> (owner: Owner, select: (value: T) => State<U>): State<U>;
-		/** The {@link StateExtensions.lazyForward} without an owner: it must gain one before the next tick, as with `map`. */
-		lazyForward<U> (select: (value: T) => State<U>): State<U>;
-		/** The readonly {@link StateExtensions.lazyForward}. */
-		lazyForward<U> (owner: Owner, select: (value: T) => State.Readonly<U>): State.Readonly<U>;
-		/** The readonly {@link StateExtensions.lazyForward}, without an owner. */
-		lazyForward<U> (select: (value: T) => State.Readonly<U>): State.Readonly<U>;
-		/** The list {@link StateExtensions.lazyForward}, reading the picked states' values as one array like the list `forward`. */
-		lazyForward<const U extends readonly State.Readonly<unknown>[]> (owner: Owner, select: (value: T) => U): State.Readonly<ForwardValues<U>>;
-		/** The list {@link StateExtensions.lazyForward}, without an owner. */
-		lazyForward<const U extends readonly State.Readonly<unknown>[]> (select: (value: T) => U): State.Readonly<ForwardValues<U>>;
+		$lazyForward<U> (owner: Owner, select: (value: T) => State<U>): State<U>;
+		/** The {@link StateExtensions.$lazyForward} without an owner: it must gain one before the next tick, as with `$map`. */
+		$lazyForward<U> (select: (value: T) => State<U>): State<U>;
+		/** The readonly {@link StateExtensions.$lazyForward}. */
+		$lazyForward<U> (owner: Owner, select: (value: T) => State.Readonly<U>): State.Readonly<U>;
+		/** The readonly {@link StateExtensions.$lazyForward}, without an owner. */
+		$lazyForward<U> (select: (value: T) => State.Readonly<U>): State.Readonly<U>;
+		/** The list {@link StateExtensions.$lazyForward}, reading the picked states' values as one array like the list `$forward`. */
+		$lazyForward<const U extends readonly State.Readonly<unknown>[]> (owner: Owner, select: (value: T) => U): State.Readonly<ForwardValues<U>>;
+		/** The list {@link StateExtensions.$lazyForward}, without an owner. */
+		$lazyForward<const U extends readonly State.Readonly<unknown>[]> (select: (value: T) => U): State.Readonly<ForwardValues<U>>;
 	}
 }
 
@@ -355,7 +355,7 @@ function samePicks (a: readonly AnyState[], b: readonly AnyState[]): boolean {
 }
 
 /**
- * Extends the State class with {@link StateExtensions.forward} and {@link StateExtensions.lazyForward}.
+ * Extends the State class with {@link StateExtensions.$forward} and {@link StateExtensions.$lazyForward}.
  * Safe to call multiple times; subsequent calls are no-ops.
  */
 export default function forwardExtension (): void {
@@ -365,10 +365,10 @@ export default function forwardExtension (): void {
 
 	patched = true;
 	const prototype = State.extend<unknown>().prototype;
-	prototype.forward = function forward (this: State<unknown>, ownerOrSelect: Owner | Select, maybeSelect?: Select): State<unknown> {
+	prototype.$forward = function forward (this: State<unknown>, ownerOrSelect: Owner | Select, maybeSelect?: Select): State<unknown> {
 		return createForward(this, ownerOrSelect, maybeSelect, false);
 	} as never;
-	prototype.lazyForward = function lazyForward (this: State<unknown>, ownerOrSelect: Owner | Select, maybeSelect?: Select): State<unknown> {
+	prototype.$lazyForward = function lazyForward (this: State<unknown>, ownerOrSelect: Owner | Select, maybeSelect?: Select): State<unknown> {
 		return createForward(this, ownerOrSelect, maybeSelect, true);
 	} as never;
 }

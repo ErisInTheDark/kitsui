@@ -61,8 +61,8 @@ export default function DropTargetExample (): Component {
 				equipped.set(dropped.itemLabel)
 			},
 		})
-		.use(slot => slot.class.bind(slot.dropTarget.hovering, hoveringStyle))
-		.text.set(equipped.else(() => "Drop an item here"))
+		.use(slot => slot.class.bind(slot.dropTarget.$hovering, hoveringStyle))
+		.text.set(equipped.$else(() => "Drop an item here"))
 		.appendTo(root)
 
 	return root

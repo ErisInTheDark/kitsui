@@ -38,10 +38,10 @@ describe("State async mapping extension", () => {
 			expect(signal.aborted).toBe(false);
 			return String(value);
 		});
-		const result = source.mapAsync(asyncOwner, mapper);
+		const result = source.$mapAsync(asyncOwner, mapper);
 
 		expect(result.value).toBe(AsyncPending);
-		expect(result.lastSettled.value).toBeNull();
+		expect(result.$lastSettled.value).toBeNull();
 		expect(Object.isFrozen(AsyncPending)).toBe(true);
 		expect(mapper).not.toHaveBeenCalled();
 		await flushMicrotasks();
@@ -56,11 +56,11 @@ describe("State async mapping extension", () => {
 		const sourceOwner = Owner();
 		const asyncOwner = Owner();
 		const source = State(sourceOwner, 1);
-		const result = source.mapAsync(asyncOwner, async value => value + 1);
+		const result = source.$mapAsync(asyncOwner, async value => value + 1);
 
 		await flushMicrotasks();
 		const settled = result.value as AsyncResolved<number>;
-		expect(settled).toBe(result.lastSettled.value);
+		expect(settled).toBe(result.$lastSettled.value);
 		expect(settled).toEqual({ type: "resolved", value: 2 });
 
 		asyncOwner.dispose();
@@ -74,8 +74,8 @@ describe("State async mapping extension", () => {
 		const source = State(sourceOwner, 1);
 		const rejection = new TypeError("rejected");
 		const thrown = new Error("thrown");
-		const rejectedResult = source.mapAsync<number, TypeError>(rejectedOwner, async () => Promise.reject(rejection));
-		const thrownResult = source.mapAsync<number>(thrownOwner, (() => {
+		const rejectedResult = source.$mapAsync<number, TypeError>(rejectedOwner, async () => Promise.reject(rejection));
+		const thrownResult = source.$mapAsync<number>(thrownOwner, (() => {
 			throw thrown;
 		}) as (value: number, signal: AbortSignal) => Promise<number>);
 
@@ -83,9 +83,9 @@ describe("State async mapping extension", () => {
 		const rejectedSettled = rejectedResult.value as AsyncRejected<TypeError>;
 		const thrownSettled = thrownResult.value as AsyncRejected<unknown>;
 		expect(rejectedSettled.error).toBe(rejection);
-		expect(rejectedSettled).toBe(rejectedResult.lastSettled.value);
+		expect(rejectedSettled).toBe(rejectedResult.$lastSettled.value);
 		expect(thrownSettled.error).toBe(thrown);
-		expect(thrownSettled).toBe(thrownResult.lastSettled.value);
+		expect(thrownSettled).toBe(thrownResult.$lastSettled.value);
 
 		rejectedOwner.dispose();
 		thrownOwner.dispose();
@@ -99,7 +99,7 @@ describe("State async mapping extension", () => {
 		const evaluations = [deferred<string>(), deferred<string>(), deferred<string>()];
 		const signals: AbortSignal[] = [];
 		let call = 0;
-		const result = source.mapAsync(asyncOwner, (_value, signal) => {
+		const result = source.$mapAsync(asyncOwner, (_value, signal) => {
 			signals.push(signal);
 			return evaluations[call++].promise;
 		});
@@ -111,13 +111,13 @@ describe("State async mapping extension", () => {
 		source.set(2);
 		await flushMicrotasks();
 		expect(result.value).toBe(AsyncPending);
-		expect(result.lastSettled.value).toBe(firstSettled);
+		expect(result.$lastSettled.value).toBe(firstSettled);
 
 		source.set(3);
 		await flushMicrotasks();
 		expect(signals[1].aborted).toBe(true);
 		expect(signals[2].aborted).toBe(false);
-		expect(result.lastSettled.value).toBe(firstSettled);
+		expect(result.$lastSettled.value).toBe(firstSettled);
 
 		evaluations[1].reject(new Error("aborted"));
 		evaluations[2].resolve("third");
@@ -135,7 +135,7 @@ describe("State async mapping extension", () => {
 		const first = deferred<string>();
 		const second = deferred<string>();
 		const mapper = vi.fn((value: number) => value === 1 ? first.promise : second.promise);
-		const result = source.mapAsync(asyncOwner, mapper);
+		const result = source.$mapAsync(asyncOwner, mapper);
 
 		await flushMicrotasks();
 		source.set(2);
@@ -146,7 +146,7 @@ describe("State async mapping extension", () => {
 		await flushMicrotasks();
 
 		expect(result.value).toEqual({ type: "resolved", value: "new" });
-		expect(result.lastSettled.value).toBe(result.value);
+		expect(result.$lastSettled.value).toBe(result.value);
 
 		asyncOwner.dispose();
 		sourceOwner.dispose();
@@ -157,7 +157,7 @@ describe("State async mapping extension", () => {
 		const asyncOwner = Owner();
 		const source = State(sourceOwner, 0);
 		const mapper = vi.fn(async (value: number) => value);
-		const result = source.mapAsync(asyncOwner, mapper);
+		const result = source.$mapAsync(asyncOwner, mapper);
 
 		await flushMicrotasks();
 		source.set(1);
@@ -179,7 +179,7 @@ describe("State async mapping extension", () => {
 		const source = State(sourceOwner, 0);
 		const evaluations = [deferred<number>(), deferred<number>()];
 		let call = 0;
-		const result = source.mapAsync(asyncOwner, () => evaluations[call++].promise);
+		const result = source.$mapAsync(asyncOwner, () => evaluations[call++].promise);
 		const listener = vi.fn();
 		result.subscribeImmediateUnbound(listener);
 
@@ -202,14 +202,14 @@ describe("State async mapping extension", () => {
 		const asyncOwner = Owner();
 		const source = State(sourceOwner, 0);
 		const mapper = vi.fn(async (value: number) => value);
-		const result = source.mapAsync(asyncOwner, mapper);
+		const result = source.$mapAsync(asyncOwner, mapper);
 
 		asyncOwner.dispose();
 		await flushMicrotasks();
 
 		expect(mapper).not.toHaveBeenCalled();
 		expect(result.disposed).toBe(true);
-		expect(result.lastSettled.disposed).toBe(true);
+		expect(result.$lastSettled.disposed).toBe(true);
 		sourceOwner.dispose();
 	});
 
@@ -219,7 +219,7 @@ describe("State async mapping extension", () => {
 		const source = State(sourceOwner, 0);
 		const evaluation = deferred<number>();
 		const operationSignals: AbortSignal[] = [];
-		const result = source.mapAsync(asyncOwner, (_value, signal) => {
+		const result = source.$mapAsync(asyncOwner, (_value, signal) => {
 			operationSignals.push(signal);
 			return evaluation.promise;
 		});
@@ -230,8 +230,8 @@ describe("State async mapping extension", () => {
 		evaluation.resolve(1);
 		await flushMicrotasks();
 		expect(result.value).toBe(AsyncPending);
-		expect(result.lastSettled.value).toBeNull();
-		expect(result.lastSettled.disposed).toBe(true);
+		expect(result.$lastSettled.value).toBeNull();
+		expect(result.$lastSettled.disposed).toBe(true);
 
 		sourceOwner.dispose();
 	});
@@ -242,7 +242,7 @@ describe("State async mapping extension", () => {
 		const source = State(sourceOwner, 0);
 		const evaluation = deferred<number>();
 		const operationSignals: AbortSignal[] = [];
-		const result = source.mapAsync(asyncOwner, (_value, signal) => {
+		const result = source.$mapAsync(asyncOwner, (_value, signal) => {
 			operationSignals.push(signal);
 			return evaluation.promise;
 		});
@@ -264,7 +264,7 @@ describe("State async mapping extension", () => {
 		const asyncOwner = Owner();
 		const source = State(sourceOwner, 0);
 		const abortError = new DOMException("mapper rejected", "AbortError");
-		const result = source.mapAsync(asyncOwner, async () => Promise.reject(abortError));
+		const result = source.$mapAsync(asyncOwner, async () => Promise.reject(abortError));
 
 		await flushMicrotasks();
 		expect(result.value).toEqual({ error: abortError, type: "rejected" });
@@ -277,15 +277,15 @@ describe("State async mapping extension", () => {
 		const sourceOwner = Owner();
 		const asyncOwner = Owner();
 		const source = State(sourceOwner, 0);
-		const result = source.mapAsync(asyncOwner, async value => value);
-		const descriptor = Object.getOwnPropertyDescriptor(result, "lastSettled");
+		const result = source.$mapAsync(asyncOwner, async value => value);
+		const descriptor = Object.getOwnPropertyDescriptor(result, "$lastSettled");
 
 		expect(descriptor).toMatchObject({
 			configurable: false,
 			enumerable: false,
 			writable: false,
 		});
-		expect(Object.keys(result)).not.toContain("lastSettled");
+		expect(Object.keys(result)).not.toContain("$lastSettled");
 
 		asyncOwner.dispose();
 		sourceOwner.dispose();
@@ -295,7 +295,7 @@ describe("State async mapping extension", () => {
 		const sourceOwner = Owner();
 		const asyncOwner = Owner();
 		const source = State(sourceOwner, 0);
-		const result = source.mapAsync(asyncOwner, async value => value + 1);
+		const result = source.$mapAsync(asyncOwner, async value => value + 1);
 
 		result.subscribeImmediateUnbound(value => {
 			if (value.type === "resolved") {
@@ -305,7 +305,7 @@ describe("State async mapping extension", () => {
 
 		await expect(flushMicrotasks()).resolves.toBeUndefined();
 		expect(result.disposed).toBe(true);
-		expect(result.lastSettled.disposed).toBe(true);
+		expect(result.$lastSettled.disposed).toBe(true);
 		sourceOwner.dispose();
 	});
 });

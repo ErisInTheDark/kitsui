@@ -607,8 +607,8 @@ describe("Fields: forward fields on a disposed host", () => {
 		const Host = F.define(Owner, `FwdDisposed${serial++}`, {
 			derived: { doubled: { reads: ["slots"], get: (self: Slots) => (self.slots ?? 0) * 2 } },
 			forward: {
-				bonus: (self: Slots) => self.$doubled.forward(self, () => self.$own),
-				slots: (self: Slots) => self.$standing.forward(self, () => self.$own),
+				bonus: (self: Slots) => self.$doubled.$forward(self, () => self.$own),
+				slots: (self: Slots) => self.$standing.$forward(self, () => self.$own),
 			},
 			state: { own: 1, standing: null as number | null },
 		}) as any;
@@ -675,7 +675,7 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 		expect(insulation.heat).toBe(0.5);
 	});
 
-	const forwardKind = (lazy: boolean) => lazy ? "lazyForward" : "forward";
+	const forwardKind = (lazy: boolean) => lazy ? "$lazyForward" : "$forward";
 
 	const listHolder = (lazy = true) => {
 		let selects = 0;
@@ -764,7 +764,7 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 		const Doodad = makeDoodad();
 		const Holder = define("FwdHolderSettled", {
 			derived: { effects: { reads: ["qualities"], get: (self: Slots) => self.qualities.join() } },
-			forward: { qualities: (self: Slots) => self.$items.lazyForward(self, (items: Slots[]) => items.map(item => item.$quality)) },
+			forward: { qualities: (self: Slots) => self.$items.$lazyForward(self, (items: Slots[]) => items.map(item => item.$quality)) },
 			state: { items: [] as Slots[] },
 		});
 		const holder = new Holder();
@@ -850,16 +850,16 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 				glow: { reads: ["remaining", "holderTotal"], get: (self: Slots) => `${self.holderTotal}/${self.remaining}` },
 			},
 			forward: {
-				remaining: (self: Slots) => self.$timer.lazyForward(self, (timer: Slots | null) => timer?.$swimming),
-				holderTotal: (self: Slots) => self.$holder.lazyForward(self, (holder: Slots | null) => holder?.$total),
+				remaining: (self: Slots) => self.$timer.$lazyForward(self, (timer: Slots | null) => timer?.$swimming),
+				holderTotal: (self: Slots) => self.$holder.$lazyForward(self, (holder: Slots | null) => holder?.$total),
 			},
 			state: { timer: null as Slots | null, holder: null as Slots | null },
 		});
 		const Holder = define("FwdTimedHolder", {
 			derived: { total: { reads: ["amounts", "external"], get: (self: Slots) => self.amounts.reduce((sum: number, amount: number) => sum + amount, 0) + (self.external ? 100 : 0) } },
 			forward: {
-				amounts: (self: Slots) => self.$items.lazyForward(self, (items: Slots[]) => items.map(item => item.$amount)),
-				external: (self: Slots) => self.$outside.lazyForward(self, (outside: Slots | null) => outside?.$swimming),
+				amounts: (self: Slots) => self.$items.$lazyForward(self, (items: Slots[]) => items.map(item => item.$amount)),
+				external: (self: Slots) => self.$outside.$lazyForward(self, (outside: Slots | null) => outside?.$swimming),
 			},
 			state: { items: [] as Slots[], outside: null as Slots | null },
 		});
@@ -937,7 +937,7 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 		const { body, mover } = moverWith();
 		const Holder = define("FwdHolderList", {
 			derived: { effects: { reads: ["picked"], get: (self: Slots) => (computes++, self.picked.join()) } },
-			forward: { picked: (self: Slots) => self.$mover.forward(self, (held: Slots | null) => held ? [held.$swimming] : []) },
+			forward: { picked: (self: Slots) => self.$mover.$forward(self, (held: Slots | null) => held ? [held.$swimming] : []) },
 			state: { mover: null as Slots | null },
 		});
 		const holder = new Holder();
@@ -1021,7 +1021,7 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 				doodad: { reads: ["lookedUp"], get: (self: Slots) => self.lookedUp },
 			},
 			forward: {
-				lookedUp: (self: Slots) => self.$key.forward(self, (key: [string, number] | null) => key ? lookup(key.join(":")) : none),
+				lookedUp: (self: Slots) => self.$key.$forward(self, (key: [string, number] | null) => key ? lookup(key.join(":")) : none),
 			},
 			state: { doodadId: 1 as number | undefined },
 		});
@@ -1039,7 +1039,7 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 	it("stays exact when the pick moves off the checked derived and back", () => {
 		const { body, mover } = moverWith();
 		const Insulation = heatOf(
-			{ swimming: (self: Slots) => self.$useOwn.forward(self, (own: boolean) => own ? self.$ownSwimming : self.mover.$swimming) },
+			{ swimming: (self: Slots) => self.$useOwn.$forward(self, (own: boolean) => own ? self.$ownSwimming : self.mover.$swimming) },
 			{ ownSwimming: true, useOwn: false },
 		);
 		const insulation = new Insulation();
@@ -1108,7 +1108,7 @@ describe.each([false, true])("Fields: forwards to a derived with checks (closure
 
 	it("pulls a link that starts reaching a pushless state after the derived was read", () => {
 		const { a, b, pair } = pairOf(
-			self => self.$useOwn.forward(self, (own: boolean) => own ? self.$ownSwim : self.a.$swimming),
+			self => self.$useOwn.$forward(self, (own: boolean) => own ? self.$ownSwim : self.a.$swimming),
 			{ ownSwim: true, useOwn: true },
 		);
 		expect([pair.heatA, pair.heatB]).toEqual([1, 1]);
@@ -1366,7 +1366,7 @@ describe("Fields: picks first made inside an input selection", () => {
 			try {
 				Human = F.define(Owner, `FwdHuman${serial++}`, {
 					derived: { strength: { get: () => 10 } },
-					forward: { bonus: (self: Slots) => self.$concern.forward(self, (concern: Slots | null) => concern?.$bonus ?? none) },
+					forward: { bonus: (self: Slots) => self.$concern.$forward(self, (concern: Slots | null) => concern?.$bonus ?? none) },
 					state: { concern: null as Slots | null },
 				});
 			} finally {
@@ -1394,7 +1394,7 @@ describe("Fields: picks first made inside an input selection", () => {
 			derived: { total: { get: () => 0 } },
 			state: { held: null as Slots | null, quality: 0 },
 		}) as any;
-		Holder.forward.quality(mod, (holder: Slots) => holder.$held.forward(holder, (held: Slots | null) => held?.$quality ?? none));
+		Holder.forward.quality(mod, (holder: Slots) => holder.$held.$forward(holder, (held: Slots | null) => held?.$quality ?? none));
 		Holder.compose.total(mod, (holder: Slots) => (void holder.quality, holder.$quality), (_holder: Slots, total: number, quality: number) => total + quality);
 		const holder = new Holder();
 		expect(holder.total).toBe(0);
@@ -1411,7 +1411,7 @@ describe("Fields: picks first made inside an input selection", () => {
 	it("a compose input selecting a state built over an own `$x` hears writes to that field", () => {
 		const mod = Owner();
 		const Human = F.define(Owner, `FwdBuiltInput${serial++}`, { derived: { strength: { get: () => 10 } }, state: { bonus: 0 } }) as any;
-		Human.compose.strength(mod, (human: Slots) => human.$bonus.map(human, (bonus: number) => bonus * 2), (_human: Slots, strength: number, bonus: number) => strength + bonus);
+		Human.compose.strength(mod, (human: Slots) => human.$bonus.$map(human, (bonus: number) => bonus * 2), (_human: Slots, strength: number, bonus: number) => strength + bonus);
 		const human = new Human();
 		expect(human.strength).toBe(10);
 
@@ -1428,7 +1428,7 @@ describe("Fields: picks first made inside an input selection", () => {
 		const doubledOf = (human: Slots) => {
 			let state = doubled.get(human);
 			if (state === undefined) {
-				doubled.set(human, state = human.$bonus.map(human, (bonus: number) => bonus * 2) as State.Readonly<number>);
+				doubled.set(human, state = human.$bonus.$map(human, (bonus: number) => bonus * 2) as State.Readonly<number>);
 			}
 			return state;
 		};

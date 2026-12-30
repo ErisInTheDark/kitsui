@@ -54,7 +54,7 @@ function holders (pushless: boolean): EquipmentHost[] {
 	const key = pushless ? "$live" : "$quality";
 	const Holder = class extends Fields.define(Owner, "Equipment", {
 		state: { items: [] as readonly Record<string, State<number>>[] },
-		forward: { qualities: (host: EquipmentHost & { $items: State<EquipmentHost["items"]> }) => host.$items.lazyForward(host as unknown as Owner, items => items.map(item => item[key])) },
+		forward: { qualities: (host: EquipmentHost & { $items: State<EquipmentHost["items"]> }) => host.$items.$lazyForward(host as unknown as Owner, items => items.map(item => item[key])) },
 		derived: {
 			total: { get: (host: { qualities: readonly number[] }) => host.qualities.reduce((sum, each) => sum + each, 0), reads: ["qualities"] },
 			count: { get: (host: { items: readonly unknown[] }) => host.items.length, reads: ["items"] },
@@ -83,7 +83,7 @@ function concernHolders (): ConcernHost[] {
 	}) { };
 	const Holder = class extends Fields.define(Owner, "Concerned", {
 		state: { concern: null as object | null },
-		forward: { options: (host: { $concern: State<{ $options: State<number> } | null> }) => host.$concern.lazyForward(host as unknown as Owner, concern => concern?.$options ?? none) },
+		forward: { options: (host: { $concern: State<{ $options: State<number> } | null> }) => host.$concern.$lazyForward(host as unknown as Owner, concern => concern?.$options ?? none) },
 	}) { };
 	return Array.from({ length: HOSTS }, () => {
 		const host = new Holder() as unknown as ConcernHost & { concern: object };

@@ -126,7 +126,7 @@ declare module "../State" {
 
 		/**
 		 * Creates a grouped state like {@link StateStaticExtensions.Group}, except that its immediate listeners hear each member change
-		 * at once, inside the member's `set`, like a `map`'s. Several members changed in one call chain are heard one by one, each with the
+		 * at once, inside the member's `set`, like a `$map`'s. Several members changed in one call chain are heard one by one, each with the
 		 * snapshot of that moment; queued `subscribe` listeners still hear once per tick.
 		 * @group Group
 		 */

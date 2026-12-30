@@ -29,7 +29,7 @@ function placed (): Component {
 describe("Holder", () => {
 	it("holds a plain value as a State owned by the component", () => {
 		const component = placed().and(Level, 3);
-		const held = Level.of(component);
+		const held = Level.$of(component);
 
 		expect(component.is(Level)).toBe(true);
 		expect(held.value).toBe(3);
@@ -44,19 +44,19 @@ describe("Holder", () => {
 		const level = State(owner, 1);
 		const component = placed().and(Level, level);
 
-		expect(Level.of(component)).toBe(level);
+		expect(Level.$of(component)).toBe(level);
 	});
 
 	it("holds a readonly State as-is", () => {
 		const owner = Owner();
 		cleanups.push(() => owner.dispose());
 		const level = State(owner, 1);
-		const doubled = level.map(owner, value => value * 2);
+		const doubled = level.$map(owner, value => value * 2);
 		const component = placed().and(Level, doubled);
 
-		expect(Level.of(component)).toBe(doubled);
+		expect(Level.$of(component)).toBe(doubled);
 		level.set(3);
-		expect(Level.of(component).value).toBe(6);
+		expect(Level.$of(component).value).toBe(6);
 	});
 
 	it("skips a second application, so data changes through the caller's State", () => {
@@ -65,24 +65,24 @@ describe("Holder", () => {
 		const level = State(owner, 1);
 		const component = placed().and(Level, level).and(Level, 2);
 
-		expect(Level.of(component).value).toBe(1);
+		expect(Level.$of(component).value).toBe(1);
 
 		level.set(2);
-		expect(Level.of(component).value).toBe(2);
+		expect(Level.$of(component).value).toBe(2);
 	});
 
 	it("returns undefined for components it never marked, even ones another holder marked", () => {
 		const Other = Holder<string>("Other");
 		const component = placed().and(Other, "x");
 
-		expect(Level.of(component)).toBeUndefined();
+		expect(Level.$of(component)).toBeUndefined();
 	});
 
 	it("types lineage results so held States read without undefined", () => {
 		const host = placed();
 		const owner = Owner();
 		cleanups.push(() => owner.dispose());
-		const $levels = host.descendants(owner, Level).map(owner, parts => parts.map(part => Level.of(part).value));
+		const $levels = host.$descendants(owner, Level).$map(owner, parts => parts.map(part => Level.$of(part).value));
 
 		Component("span").and(Level, 4).appendTo(host);
 		Component("span").and(Level, 7).appendTo(host);
@@ -96,7 +96,7 @@ describe("Holder", () => {
 		cleanups.push(() => owner.dispose());
 		const level = State(owner, 1);
 		Component("span").and(Level, level).appendTo(host);
-		const $levels = host.descendants(owner, Level).forward(owner, parts => parts.map(part => Level.of(part)));
+		const $levels = host.$descendants(owner, Level).$forward(owner, parts => parts.map(part => Level.$of(part)));
 		const heard: (readonly number[])[] = [];
 		$levels.subscribeImmediate(owner, value => heard.push(value));
 

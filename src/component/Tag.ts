@@ -11,7 +11,7 @@ interface Tag {
  * @example
  * const NestedTooltipText = Tag("NestedTooltipText");
  * span.and(NestedTooltipText);
- * tooltip.descendants(owner, NestedTooltipText);
+ * tooltip.$descendants(owner, NestedTooltipText);
  */
 function Tag (name = "Tag"): Tag {
 	return {

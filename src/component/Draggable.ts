@@ -90,11 +90,11 @@ export interface DraggableExtensions {
 }
 
 export interface Draggable {
-	readonly active: State.Readonly<boolean>;
-	readonly pending: State.Readonly<boolean>;
-	readonly phase: State.Readonly<DragPhase>;
-	readonly position: State.Readonly<DragPosition | null>;
-	readonly preview: State.Readonly<Component | null>;
+	readonly $active: State.Readonly<boolean>;
+	readonly $pending: State.Readonly<boolean>;
+	readonly $phase: State.Readonly<DragPhase>;
+	readonly $position: State.Readonly<DragPosition | null>;
+	readonly $preview: State.Readonly<Component | null>;
 	cancel (): void;
 	dispose (): void;
 	end (): void;
@@ -292,7 +292,7 @@ function defaultPointerInput (component: DraggableComponent, receiver: DragInput
 			return;
 		}
 
-		if (component.draggable.phase.value === "idle") {
+		if (component.draggable.$phase.value === "idle") {
 			return;
 		}
 
@@ -396,11 +396,11 @@ function defaultPointerInput (component: DraggableComponent, receiver: DragInput
 }
 
 class DraggableController implements Draggable {
-	readonly active: State.Readonly<boolean>;
-	readonly pending: State.Readonly<boolean>;
-	readonly phase: State<DragPhase>;
-	readonly position: State<DragPosition | null>;
-	readonly preview: State<Component | null>;
+	readonly $active: State.Readonly<boolean>;
+	readonly $pending: State.Readonly<boolean>;
+	readonly $phase: State<DragPhase>;
+	readonly $position: State<DragPosition | null>;
+	readonly $preview: State<Component | null>;
 
 	private activePreview: ActiveDragPreview | null = null;
 	private cleanupDisposeEvent: CleanupFunction = noop;
@@ -412,15 +412,15 @@ class DraggableController implements Draggable {
 		private readonly component: DraggableComponent,
 		private readonly options: DraggableOptions,
 	) {
-		this.phase = createOwnedState<DragPhase>(component, "idle");
-		this.position = createOwnedState<DragPosition | null>(component, null);
-		this.preview = createOwnedState<Component | null>(component, null);
+		this.$phase = createOwnedState<DragPhase>(component, "idle");
+		this.$position = createOwnedState<DragPosition | null>(component, null);
+		this.$preview = createOwnedState<Component | null>(component, null);
 		const active = createOwnedState(component, false);
 		const pending = createOwnedState(component, false);
-		this.active = active;
-		this.pending = pending;
+		this.$active = active;
+		this.$pending = pending;
 
-		this.phase.subscribeImmediate(component, (phase) => {
+		this.$phase.subscribeImmediate(component, (phase) => {
 			active.set(phase === "dragging");
 			pending.set(phase === "pending");
 		});
@@ -451,7 +451,7 @@ class DraggableController implements Draggable {
 		this.cleanupDisposeEvent();
 		this.cleanupDisposeEvent = noop;
 
-		if (!this.phase.disposed && !this.position.disposed) {
+		if (!this.$phase.disposed && !this.$position.disposed) {
 			this.cancelWith({});
 		}
 		else {
@@ -483,7 +483,7 @@ class DraggableController implements Draggable {
 	}
 
 	private startWith (input: DragInputStart): boolean {
-		if (!this.canUseState() || this.phase.value !== "idle") {
+		if (!this.canUseState() || this.$phase.value !== "idle") {
 			return false;
 		}
 
@@ -513,7 +513,7 @@ class DraggableController implements Draggable {
 		}
 
 		activeDragsByDocument.set(documentRef, this);
-		this.position.set({
+		this.$position.set({
 			current: input.position,
 			delta: { x: 0, y: 0 },
 			initial: input.position,
@@ -521,7 +521,7 @@ class DraggableController implements Draggable {
 			previous: null,
 			source: input.source,
 		});
-		this.phase.set("pending");
+		this.$phase.set("pending");
 
 		if ((this.options.threshold ?? 0) <= 0) {
 			this.startDragging(input);
@@ -535,16 +535,16 @@ class DraggableController implements Draggable {
 			return;
 		}
 
-		const current = this.position.value;
+		const current = this.$position.value;
 
-		if (!current || this.phase.value === "idle") {
+		if (!current || this.$phase.value === "idle") {
 			return;
 		}
 
 		const next = this.nextPosition(input.position, input.source ?? current.source);
-		this.position.set(next);
+		this.$position.set(next);
 
-		if (this.phase.value === "pending") {
+		if (this.$phase.value === "pending") {
 			if (distance(next.offset) < (this.options.threshold ?? 0)) {
 				return;
 			}
@@ -552,7 +552,7 @@ class DraggableController implements Draggable {
 			this.startDragging(input);
 		}
 
-		if (!this.canUseState() || this.phase.value !== "dragging") {
+		if (!this.canUseState() || this.$phase.value !== "dragging") {
 			return;
 		}
 
@@ -566,16 +566,16 @@ class DraggableController implements Draggable {
 	}
 
 	private endWith (input: DragInputEnd): void {
-		if (this.phase.value === "idle") {
+		if (this.$phase.value === "idle") {
 			return;
 		}
 
 		if (input.position) {
-			this.position.set(this.nextPosition(input.position, input.source ?? this.position.value!.source));
+			this.$position.set(this.nextPosition(input.position, input.source ?? this.$position.value!.source));
 		}
 
-		const position = this.position.value;
-		const wasDragging = this.phase.value === "dragging";
+		const position = this.$position.value;
+		const wasDragging = this.$phase.value === "dragging";
 
 		if (wasDragging && position) {
 			this.positionPreview(position);
@@ -599,15 +599,15 @@ class DraggableController implements Draggable {
 	}
 
 	private cancelWith (input: DragInputCancel): void {
-		if (this.phase.value === "idle") {
+		if (this.$phase.value === "idle") {
 			return;
 		}
 
-		if (input.position && this.position.value) {
-			this.position.set(this.nextPosition(input.position, input.source ?? this.position.value.source));
+		if (input.position && this.$position.value) {
+			this.$position.set(this.nextPosition(input.position, input.source ?? this.$position.value.source));
 		}
 
-		const position = this.position.value;
+		const position = this.$position.value;
 		if (position) {
 			this.positionPreview(position);
 			this.component.event.emit.DragCancel({
@@ -622,10 +622,10 @@ class DraggableController implements Draggable {
 	}
 
 	private startDragging (input: { readonly event?: Event; readonly target?: Component }): void {
-		const position = this.position.value;
+		const position = this.$position.value;
 		const context = this.startContext;
 
-		if (!position || !context || this.phase.value === "dragging") {
+		if (!position || !context || this.$phase.value === "dragging") {
 			return;
 		}
 
@@ -637,7 +637,7 @@ class DraggableController implements Draggable {
 			throw error;
 		}
 
-		this.phase.set("dragging");
+		this.$phase.set("dragging");
 		this.component.event.emit.DragStart({
 			component: this.component,
 			event: input.event,
@@ -647,7 +647,7 @@ class DraggableController implements Draggable {
 	}
 
 	private nextPosition (point: DragPoint, source: DragInputSource): DragPosition {
-		const current = this.position.value!;
+		const current = this.$position.value!;
 		const previous = current.current;
 
 		return {
@@ -665,13 +665,13 @@ class DraggableController implements Draggable {
 		this.removePreview();
 		this.startContext = null;
 
-		if (this.phase.disposed || this.position.disposed || this.preview.disposed) {
+		if (this.$phase.disposed || this.$position.disposed || this.$preview.disposed) {
 			return;
 		}
 
-		this.phase.set("idle");
-		this.position.set(null);
-		this.preview.set(null);
+		this.$phase.set("idle");
+		this.$position.set(null);
+		this.$preview.set(null);
 	}
 
 	private releaseActiveDrag (): void {
@@ -682,7 +682,7 @@ class DraggableController implements Draggable {
 	}
 
 	private canUseState (): boolean {
-		return !this.disposedValue && !this.phase.disposed && !this.position.disposed && !this.preview.disposed;
+		return !this.disposedValue && !this.$phase.disposed && !this.$position.disposed && !this.$preview.disposed;
 	}
 
 	private createPreview (context: DragStartContext, position: DragPosition): void {
@@ -715,7 +715,7 @@ class DraggableController implements Draggable {
 			component: preview,
 			localPosition: context.localPosition,
 		};
-		this.preview.set(preview);
+		this.$preview.set(preview);
 		this.positionPreview(position);
 	}
 

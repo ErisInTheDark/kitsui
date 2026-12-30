@@ -62,8 +62,8 @@ function measure (): Record<string, number> {
 	results["State(owner, 0)"] = bytesEach(() => State(owner, 0));
 	results["immediate link (subscribeImmediate)"] = bytesEach(() => shared.subscribeImmediate(owner, () => { }));
 	results["queued link (subscribe)"] = bytesEach(() => shared.subscribe(owner, () => { }));
-	results["unwatched map"] = bytesEach(() => shared.map(owner, value => value));
-	results["unwatched forward"] = bytesEach(() => shared.forward(owner, () => noHeld));
+	results["unwatched map"] = bytesEach(() => shared.$map(owner, value => value));
+	results["unwatched forward"] = bytesEach(() => shared.$forward(owner, () => noHeld));
 
 	const Plain = model("SizesPlain");
 	results["model host, 9 keys"] = bytesEach(() => readAll(new Plain()));
@@ -72,9 +72,9 @@ function measure (): Record<string, number> {
 		void host.$key0;
 		return host;
 	});
-	results["model host + $x.forward"] = bytesEach(() => {
+	results["model host + $x.$forward"] = bytesEach(() => {
 		const host = new Plain();
-		host.$holds.forward(host, (holds: Host | null) => holds === null ? noHeld : holds.$held);
+		host.$holds.$forward(host, (holds: Host | null) => holds === null ? noHeld : holds.$held);
 		return host;
 	});
 
@@ -90,7 +90,7 @@ function measure (): Record<string, number> {
 		if (known !== undefined) {
 			return known;
 		}
-		const slot: State.Readonly<unknown> = host.$holds.forward(host, (holds: Host | null) => holds === null ? noHeld : holds.$held);
+		const slot: State.Readonly<unknown> = host.$holds.$forward(host, (holds: Host | null) => holds === null ? noHeld : holds.$held);
 		slots.set(host, slot);
 		return slot;
 	};

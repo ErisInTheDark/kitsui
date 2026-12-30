@@ -21,7 +21,7 @@ export default function Counter (): Component {
 
 	Component("p")
 		.class.add(countStyle)
-		.text.set(count.map((n: number) => String(n)))
+		.text.set(count.$map((n: number) => String(n)))
 		.appendTo(counter)
 
 	Component("button")

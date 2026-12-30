@@ -498,7 +498,7 @@ describe("Fields: inheritance", () => {
 		const Holder = F.define(Owner, "DeclHolder", {
 			state: { held: null as Slots | null, own: 0 },
 			derived: { score: { reads: ["quality"], get: (self: Slots) => (computes++, self.quality * 10) } },
-			forward: { quality: (self: Slots) => self.$held.forward(self, (held: Slots | null) => held?.$quality ?? self.$own) },
+			forward: { quality: (self: Slots) => self.$held.$forward(self, (held: Slots | null) => held?.$quality ?? self.$own) },
 		}) as any;
 		const holder = new Holder();
 		const doodad = new Doodad();
@@ -878,7 +878,7 @@ describe("Fields: compose", () => {
 			get (this: Slots) {
 				let forward = forwards.get(this);
 				if (forward === undefined) {
-					forward = this.$held.forward(this, (held: Slots | null) => held?.$magic ?? this.$own) as State.Readonly<number>;
+					forward = this.$held.$forward(this, (held: Slots | null) => held?.$magic ?? this.$own) as State.Readonly<number>;
 					runtime.bindForward(this, "magic", forward);
 					forwards.set(this, forward);
 				}
@@ -1209,7 +1209,7 @@ describe("LazyState", () => {
 	it("drives a real component across entities", async () => {
 		const human = new Human();
 		human.mainHand = new Item({ attack: 10 });
-		const label = Component("span").appendTo(document.body).text.set(human.$attack.map(human, (value: number) => `atk ${value}`));
+		const label = Component("span").appendTo(document.body).text.set(human.$attack.$map(human, (value: number) => `atk ${value}`));
 		expect(label.element.textContent).toBe("atk 10");
 		human.mainHand.quality = 2;
 		await tick();
@@ -1476,7 +1476,7 @@ describe.each([["generated", false], ["closures", true]] as const)("LazyState: w
 	it("keeps a map over an unlinked $x exact, then hearing once it listens", async () => {
 		const owner = Owner();
 		const stock = new Stock();
-		const label = (stock.$decay as State<number>).map(owner, (value: number) => `decay ${value}`);
+		const label = (stock.$decay as State<number>).$map(owner, (value: number) => `decay ${value}`);
 		stock.decay = 3;
 		expect(label.value).toBe("decay 3");
 		stock.decay = 4;
@@ -1563,7 +1563,7 @@ describe("Fields: forward", () => {
 	});
 	// A `state quality forwards ...` field, the way a compiler would emit one: created on first access, then declared to Fields.
 	const forwarded = (self: Slots): State<number> => self._fwd ??= (() => {
-		const forward = self.$held.forward(self, (held: Slots | null) => held?.$quality ?? self.$ownQuality);
+		const forward = self.$held.$forward(self, (held: Slots | null) => held?.$quality ?? self.$ownQuality);
 		runtime.bindForward(self, "quality", forward);
 		return forward;
 	})();
@@ -1678,7 +1678,7 @@ describe("Fields: forward", () => {
 				return known.value;
 			}
 
-			const forward: State.Readonly<readonly number[]> = self.$equipped.forward(self, (items: readonly Slots[] | null) => (items ?? []).map(item => item.$quality as State<number>));
+			const forward: State.Readonly<readonly number[]> = self.$equipped.$forward(self, (items: readonly Slots[] | null) => (items ?? []).map(item => item.$quality as State<number>));
 			runtime.bindForward(self, "qualities", forward);
 			lists.set(self, forward);
 			return forward.value;
@@ -1734,7 +1734,7 @@ describe("Fields: forward", () => {
 			get (this: Slots) {
 				let forward = lists.get(this);
 				if (forward === undefined) {
-					forward = this.$equipped.forward(this, (items: readonly Slots[] | null) => (items ?? []).map(item => item.$attack as State<number>)) as State.Readonly<readonly number[]>;
+					forward = this.$equipped.$forward(this, (items: readonly Slots[] | null) => (items ?? []).map(item => item.$attack as State<number>)) as State.Readonly<readonly number[]>;
 					runtime.bindForward(this, "attacks", forward);
 					lists.set(this, forward);
 				}
@@ -1802,7 +1802,7 @@ describe("Fields: forward", () => {
 		const power = (self: Slots) => {
 			let forward = forwards.get(self);
 			if (forward === undefined) {
-				forward = self.$held.forward(self, (held: Slots | null) => held?.$power ?? self.$own) as State.Readonly<number>;
+				forward = self.$held.$forward(self, (held: Slots | null) => held?.$power ?? self.$own) as State.Readonly<number>;
 				runtime.bindForward(self, "power", forward);
 				forwards.set(self, forward);
 			}
@@ -1843,7 +1843,7 @@ describe("Fields: forward", () => {
 		const mod = Owner();
 		const bonuses = State(mod, new Map<string, number>());
 		let maps = 0;
-		const skill = State.Group(mod, { bonuses, power: source.$power as State<number> }).map(mod, ({ bonuses, power }) => (maps++, power + (bonuses.get("archery") ?? 0)));
+		const skill = State.Group(mod, { bonuses, power: source.$power as State<number> }).$map(mod, ({ bonuses, power }) => (maps++, power + (bonuses.get("archery") ?? 0)));
 		Reader.compose.total(mod, () => skill, (_reader: unknown, value: number, level: number) => value + level);
 		const reader = new Reader();
 		expect(reader.total).toBe(2);

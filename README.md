@@ -26,7 +26,7 @@ function Counter (): Component {
 	const count = State(root, 0)
 
 	Component("output")
-		.text.set(count.map(value => `Count: ${value}`))
+		.text.set(count.$map(value => `Count: ${value}`))
 		.appendTo(root)
 
 	Component("button")
@@ -128,11 +128,11 @@ const bar = StatRow().and(TemperatureBar, 3) // StatRow & TemperatureBar
 Component("div").and(TemperatureBar, 3) // type error: not a StatRow
 ```
 
-`Tag(name?)` makes a builder that only marks, and `Holder<T>(name?)` one that marks and holds a typed State, read back with `holder.of(component)`.
+`Tag(name?)` makes a builder that only marks, and `Holder<T>(name?)` one that marks and holds a typed State, read back with `holder.$of(component)`.
 
 ### Lineage
 
-Builder marks double as live lineage queries. `descendants(owner, builder)` is a State of every component below that the builder marked, in tree order. `ancestor(owner, builder)` is the nearest one above, or `null`, and `ancestors(owner, builder)` all of them, nearest first. The caller's `owner` owns each State. They follow marks, appends, removals, moves of any subtree and disposal, as long as kitsui makes the moves. Detached trees count, and updates land once the DOM operation finishes, before its `Mount` callbacks. A mark on its own publishes on the next microtask.
+Builder marks double as live lineage queries. `$descendants(owner, builder)` is a State of every component below that the builder marked, in tree order. `$ancestor(owner, builder)` is the nearest one above, or `null`, and `$ancestors(owner, builder)` all of them, nearest first. The caller's `owner` owns each State. They follow marks, appends, removals, moves of any subtree and disposal, as long as kitsui makes the moves. Detached trees count, and updates land once the DOM operation finishes, before its `Mount` callbacks. A mark on its own publishes on the next microtask.
 
 ```ts
 const NestedTooltipText = Tag("NestedTooltipText")
@@ -143,14 +143,14 @@ span.and(NestedTooltipText)
 part.and(LevelBand, $shownAt)
 
 // the tooltip derives what it needs
-const $needsDialog = tooltip.descendants(owner, NestedTooltipText)
-	.map(owner, spans => spans.length > 0)
-const $levels = tooltip.descendants(owner, LevelBand, { until: Tooltip })
-	.forward(owner, parts => parts.map(part => LevelBand.of(part)))
-const $tooltip = span.ancestor(owner, Tooltip)
+const $needsDialog = tooltip.$descendants(owner, NestedTooltipText)
+	.$map(owner, spans => spans.length > 0)
+const $levels = tooltip.$descendants(owner, LevelBand, { until: Tooltip })
+	.$forward(owner, parts => parts.map(part => LevelBand.$of(part)))
+const $tooltip = span.$ancestor(owner, Tooltip)
 ```
 
-`until` leaves out components inside a nested one that another builder marked, such as a tooltip inside a tooltip. A list `forward` follows both the list and each picked State, so `$levels` also changes when one part's `$shownAt` does; a `map` reading `.value` would miss that. Any builder works in place of `Holder`, including one that puts several States on its component.
+`until` leaves out components inside a nested one that another builder marked, such as a tooltip inside a tooltip. A list `$forward` follows both the list and each picked State, so `$levels` also changes when one part's `$shownAt` does; a `$map` reading `.value` would miss that. Any builder works in place of `Holder`, including one that puts several States on its component.
 
 ### Component-Specific Events
 
@@ -204,16 +204,16 @@ Keep behavior and UI state consistent. A disabled button should not be the only 
 ```ts
 const root = Component("section")
 const count = State(root, 0)
-const atLimit = count.map(root, value => value >= 10)
+const atLimit = count.$map(root, value => value >= 10)
 
 Component("output")
-	.text.set(count.map(value => `Count: ${value}`))
+	.text.set(count.$map(value => `Count: ${value}`))
 	.appendTo(root)
 
 Component("button")
 	.attribute.set("type", "button")
 	.attribute.bind(atLimit, "disabled")
-	.text.set(atLimit.map(value => value ? "Limit reached" : "Increment"))
+	.text.set(atLimit.$map(value => value ? "Limit reached" : "Increment"))
 	.event.owned.on.click(() => {
 		count.update(value => Math.min(value + 1, 10))
 	})
@@ -224,14 +224,14 @@ Component("p")
 	.appendTo(root)
 ```
 
-Use `State.Group(owner, states)` when one derived value needs a coherent snapshot of multiple states. Use `truthy`, `falsy`, and `else(...)` instead of writing repetitive boolean or nullish mapping by hand. Combine states by truthiness with `a.and(b)`, `a.or(b)`, `State.every(...states)` and `State.some(...states)`.
+Use `State.Group(owner, states)` when one derived value needs a coherent snapshot of multiple states. Use `$truthy`, `$falsy`, and `$else(...)` instead of writing repetitive boolean or nullish mapping by hand. Combine states by truthiness with `a.$and(b)`, `a.$or(b)`, `State.$every(...states)` and `State.$some(...states)`.
 
-Derived states (`map`, `State.Group`, `forward` and the helpers above) read exact values every time, even mid-tick, and count in-place `update()`s of their sources. They link their sources only while something listens: an unwatched one maps on read and keeps nothing awake. A watched `map` maps each change at once; a watched group's listeners hear once per tick.
+Derived states (`$map`, `State.Group`, `$forward` and the helpers above) read exact values every time, even mid-tick, and count in-place `update()`s of their sources. They link their sources only while something listens: an unwatched one maps on read and keeps nothing awake. A watched `$map` maps each change at once; a watched group's listeners hear once per tick.
 
-Use `forward(owner, select)` when a value lives in whichever state another state currently points at. It reads and writes the picked state, follows a new pick when the source changes, and uses the picked state's equality. Like `map`, `forward(select)` without an owner suits a forward consumed at once; the picked states keep their own owners. `select` must return a state, so pass your own fallback:
+Use `$forward(owner, select)` when a value lives in whichever state another state currently points at. It reads and writes the picked state, follows a new pick when the source changes, and uses the picked state's equality. Like `$map`, `$forward(select)` without an owner suits a forward consumed at once; the picked states keep their own owners. `select` must return a state, so pass your own fallback:
 
 ```ts
-const quality = heldDoodad.forward(item, doodad => doodad?.quality ?? ownQuality)
+const quality = heldDoodad.$forward(item, doodad => doodad?.quality ?? ownQuality)
 quality.set(3) // writes the held doodad's quality, or ownQuality while none is held
 ```
 
@@ -240,7 +240,7 @@ A forward links its source and pick only while something listens to it; unwatche
 `select` can also return a list of states. The forward is then a readonly array of their values, exact on every read, re-linked when the source picks a new list and notifying only when some value changed by its own state's equality. Prefer it over `State.Group` when the list of states itself changes:
 
 ```ts
-const defenses = equipped.forward(human, items => items.map(item => item.$defense))
+const defenses = equipped.$forward(human, items => items.map(item => item.$defense))
 const total = defenses.value.reduce((sum, defense) => sum + defense, 0)
 ```
 
@@ -251,7 +251,7 @@ Use `Owner()` when a living scope does not have an owning `Component`. Pass the 
 ```ts
 const session = Owner()
 const status = State(session, "connecting")
-const label = status.map(session, value => `Status: ${value}`)
+const label = status.$map(session, value => `Status: ${value}`)
 
 label.subscribe(session, value => {
 	console.log(value)
@@ -311,7 +311,7 @@ Emitter.of(Human).self.getDefense(null, (human, defense) => human.applyArmor(def
 `where` limits class-level subscriptions to the instances whose state is `true`. It is called once per instance, and again only after the class's subscriptions change. The states it returns are followed, so when one changes only the instances that returned it pick again, and a state per instance, such as one forwarded from the instance's own type, stays cheap.
 
 ```ts
-Emitter.of(Doodad).where(doodad => doodad.$type.forward(doodad, type => handlesType(type))).on.specialTick(owner, handler)
+Emitter.of(Doodad).where(doodad => doodad.$type.$forward(doodad, type => handlesType(type))).on.specialTick(owner, handler)
 ```
 
 `close()` drops every instance subscription and stops the emitter firing, for an object that is removed but may come back; `open()` brings it back with none. Class-level subscriptions stay through both. `Emitter.warnings(handler)` receives misuse reports, such as an event passing its `limit`, for the whole process.
@@ -355,7 +355,7 @@ const expanded = State(panel, false)
 Component("button")
 	.attribute.set("type", "button")
 	.aria.expanded(expanded)
-	.text.set(expanded.map(value => value ? "Collapse" : "Expand"))
+	.text.set(expanded.$map(value => value ? "Collapse" : "Expand"))
 	.event.owned.on.click(() => {
 		expanded.update(value => !value)
 	})
@@ -364,8 +364,8 @@ Component("button")
 Component("div")
 	.class.bind(expanded, expandedStyle)
 	.attribute.bind(expanded, "data-expanded")
-	.aria.hidden(expanded.falsy)
-	.text.set(expanded.map(value => value ? "Expanded" : "Collapsed"))
+	.aria.hidden(expanded.$falsy)
+	.text.set(expanded.$map(value => value ? "Expanded" : "Collapsed"))
 	.appendTo(panel)
 ```
 
@@ -400,7 +400,7 @@ badge.place(root, (Place) => {
 	const leftPlace = Place().appendTo(left)
 	const rightPlace = Place().appendTo(right)
 
-	return side.map(value => value === "left" ? leftPlace : rightPlace)
+	return side.$map(value => value === "left" ? leftPlace : rightPlace)
 })
 ```
 
@@ -422,7 +422,7 @@ Component("button")
 	.event.owned.on.click(() => view.set("details"))
 	.appendTo(root)
 
-root.append(view.map(root, value => {
+root.append(view.$map(root, value => {
 	if (value === "summary") {
 		return Component("p").text.set("Short summary")
 	}
@@ -457,7 +457,7 @@ const card = Component("button")
 card
 	.attribute.set("type", "button")
 	.class.add(cardStyle)
-	.class.bind(card.hovered, raisedStyle)
+	.class.bind(card.$hovered, raisedStyle)
 	.style.set({
 		$panelAccent: "#0a7",
 		borderColor: "$panelAccent",
@@ -467,10 +467,10 @@ card
 
 ### Interaction States
 
-`component.hovered`, `active`, `focused` and `focusVisible` are States following CSS `:hover`, `:active`, `:focus-within` and `:focus-visible` (on the element or inside it). Bind a class on the element a condition changes instead of styling it through another element's `:hover` or `:has(...)`, so style recalculation stays on that element. Each is made on first read and owned by the component. One set of document listeners serves them all, and components whose states were never read cost nothing.
+`component.$hovered`, `$active`, `$focused` and `$focusVisible` are States following CSS `:hover`, `:active`, `:focus-within` and `:focus-visible` (on the element or inside it). Bind a class on the element a condition changes instead of styling it through another element's `:hover` or `:has(...)`, so style recalculation stays on that element. Each is made on first read and owned by the component. One set of document listeners serves them all, and components whose states were never read cost nothing.
 
 ```ts
-row.class.bind(row.hovered.or(row, row.focused), expandedStyle)
+row.class.bind(row.$hovered.$or(row, row.$focused), expandedStyle)
 ```
 
 String style values support calculation shorthand. Kitsui compiles `[expression]` to `calc(expression)` and expands variable shorthand inside the expression. Double the square brackets when CSS needs literal brackets, such as named grid lines.
@@ -539,11 +539,11 @@ Use kitsui placement APIs inside the callback. If you need to inspect the physic
 - [`Component`](./Component.html): `append`, `prepend`, `insert`, conditional variants, `clear`, `use`, `and`, `is`, `as`, `remove`, `extend`.
 - Breakdown: `component.breakdown(...)` and `Component.Breakdown(...)` for stable keyed rendering from State values.
 - Placement extensions: `appendTo`, `prependTo`, `insertTo`, conditional variants, and `place`.
-- Interaction states: `hovered`, `active`, `focused` and `focusVisible`, as States for binding classes.
+- Interaction states: `$hovered`, `$active`, `$focused` and `$focusVisible`, as States for binding classes.
 - Manipulators: [`ClassManipulator`](./ClassManipulator.html), [`StyleManipulator`](./StyleManipulator.html), [`AttributeManipulator`](./AttributeManipulator.html), [`TextManipulator`](./TextManipulator.html), [`EventManipulator`](./EventManipulator.html), [`AriaManipulator`](./AriaManipulator.html).
 - [`Emitter`](./Emitter.html): non-DOM events with priorities, class-level subscriptions, and `emit`, `first`, `reduce`, `collect`, `async`, `parallel`, `next`, `until`.
 - [`Fields`](./Fields.html): reactive models, classes whose fields are plain slots with cached derived values and a `$x` State per field on demand, extensible through `compose` and `forward`, with class-wide write listeners through `written`, such as `Item.written.durability(owner, (item, durability, previous) => ...)`, which also hear a forwarded field's picked state change.
-- [`State`](./State.html): `set`, `update`, equality options, subscriptions, `map`, `debounce`, `throttle`, `mapAsync`, `truthy`, `falsy`, `or`, `Group`, `extend`.
+- [`State`](./State.html): `set`, `update`, equality options, subscriptions, `$map`, `$debounce`, `$throttle`, `$mapAsync`, `$truthy`, `$falsy`, `or`, `Group`, `extend`.
 - [`Style`](./Style.html): fragments, classes, ordered classes with `after`, variables, nested selectors, media queries, pseudo selectors, animation helpers, and sticky helpers.
 - ARIA: typed helpers for roles, labels, references, booleans, `current`, and `live`.
 - Docs examples: [counter](./playground.html?example=counter.ts), [composition](./playground.html?example=composition.ts), [append-when](./playground.html?example=append-when.ts), [bind-manipulators](./playground.html?example=bind-manipulators.ts), [place-iframe](./playground.html?example=place-iframe.ts), [state-group](./playground.html?example=state-group.ts), [mount-dispose](./playground.html?example=mount-dispose.ts).

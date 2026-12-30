@@ -17,7 +17,7 @@ export default function BindManipulatorsExample (): Component {
 	const active = new State(root, false)
 
 	Component("button")
-		.text.set(active.map(v => v ? "Turn state off" : "Turn state on"))
+		.text.set(active.$map(v => v ? "Turn state off" : "Turn state on"))
 		.event.owned.on.click(() => active.set(!active.value))
 		.appendTo(root)
 

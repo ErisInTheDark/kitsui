@@ -64,7 +64,7 @@ describe("Emitter where keyed by a host's own state", () => {
 		const { Doodad, filter, key, pingLog, recording } = doodads();
 		Emitter.of(Doodad).on.ping(null, recording("first"));
 		Emitter.of(Doodad).where(key, filter).on.ping(null, recording("keyed"));
-		Emitter.of(Doodad).where(doodad => doodad.$type.map(doodad, type => type === "rock")).on.ping(null, recording("rocks"));
+		Emitter.of(Doodad).where(doodad => doodad.$type.$map(doodad, type => type === "rock")).on.ping(null, recording("rocks"));
 		Emitter.of(Doodad).on.ping(null, recording("last"));
 		const torch = new Doodad("torch");
 		const rock = new Doodad("rock");
@@ -219,7 +219,7 @@ function tickers () {
 	const filter = (type: string): State.Readonly<boolean> => {
 		let state = shared.get(type);
 		if (state === undefined) {
-			state = handled.map(owner, handledType => handledType === type);
+			state = handled.$map(owner, handledType => handledType === type);
 			shared.set(type, state);
 		}
 		return state;

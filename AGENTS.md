@@ -7,6 +7,7 @@
 
 - kitsui never throws into a caller while components and states are used. Disposed targets: `rejectDisposed` (report once, no-op). Fan-out of others' listeners/cleanups: catch each, `reportUncaught`, keep going (hot loops: one try per loop, resume past the failed index). Misuse, typed or not: `reportUncaught(new TypeError(...))`, then a skip that leaves nothing half-registered (return `this`, no-op cleanup, value unchanged, inert stand-in). Make misuse a type error where types can express it (eg `class.animate` takes `Style.Animated`), and still report and skip at runtime. Only definitions properly-written code runs on import may throw (`Style.Class` conflicts, StyleAnimation/container names, `Fields.define` duplicates and identifiers); so may internal invariants only a kitsui bug reaches, and rethrowing a failure of a callback passed into that same call.
 
+- Every method or getter that returns a State starts with `$` (`state.$map`, `component.$hovered`, `Holder.$of`), like `$x` fields; constructors (`State(...)`, `State.Group`, `State.List`) don't.
 - New *suites* of `Component` or `State` methods (not one-off core features) belong in their own extension files rather than growing the base classes.
 - New manipulators should be created just-in-time and memoized on the component instance: a field initialized to `undefined` for ones most components use (like `.class`), otherwise a lazy own property (like `.attribute`).
   - Extension getters should use the lazy own property pattern when a manipulator is introduced outside `Component.ts`.

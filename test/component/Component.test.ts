@@ -2920,7 +2920,7 @@ describe("Component", () => {
 		function mappedParts (host: Component) {
 			const live = State(host, 0);
 			const built: Component[][] = [];
-			const parts = live.map(host, () => {
+			const parts = live.$map(host, () => {
 				const components = [Component("span"), Component("b")];
 				built.push(components);
 				return components;

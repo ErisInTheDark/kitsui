@@ -909,21 +909,21 @@ function createUpgradeDefinition (
 		unlockProgress: State<number>
 	},
 ): UpgradeDefinition {
-	const cost = purchaseCount.map(root, currentCount => Math.round(blueprint.baseCost * blueprint.growth ** currentCount))
+	const cost = purchaseCount.$map(root, currentCount => Math.round(blueprint.baseCost * blueprint.growth ** currentCount))
 	const budget = State.Group(root, {
 		cost,
 		money: resources.money,
 	})
-	const canAfford = budget.map(({ cost, money }) => money >= cost)
+	const canAfford = budget.$map(({ cost, money }) => money >= cost)
 	const unlocked = blueprint.unlockAt <= 0
 		? State.Readonly(true)
-		: resources.unlockProgress.map(progress => progress >= blueprint.unlockAt)
-	const levelLabel = purchaseCount.map(root, currentCount => toRomanNumeral(currentCount + 1))
+		: resources.unlockProgress.$map(progress => progress >= blueprint.unlockAt)
+	const levelLabel = purchaseCount.$map(root, currentCount => toRomanNumeral(currentCount + 1))
 	const buttonLabel = State.Group(root, {
 		cost,
 		money: resources.money,
 		unlocked,
-	}).map(({ cost, money, unlocked }) => {
+	}).$map(({ cost, money, unlocked }) => {
 		if (!unlocked) {
 			return "Unavailable"
 		}
@@ -1004,18 +1004,18 @@ function UpgradeCard (root: Component, definition: UpgradeDefinition): Component
 	const card = Component("article")
 		.class.add(upgradeCardStyle)
 		.class.bind(definition.canAfford, upgradeAffordableStyle)
-		.class.bind(definition.unlocked.map(root, unlocked => !unlocked), upgradeLockedStyle)
+		.class.bind(definition.unlocked.$map(root, unlocked => !unlocked), upgradeLockedStyle)
 
 	const title = Component("h3")
 		.class.add(upgradeNameStyle)
 			.text.set(State.Group(root, {
 				levelLabel: definition.levelLabel,
 				unlocked: definition.unlocked,
-			}).map(({ levelLabel, unlocked }) => unlocked ? `${definition.name} ${levelLabel}` : "???"))
+			}).$map(({ levelLabel, unlocked }) => unlocked ? `${definition.name} ${levelLabel}` : "???"))
 
 	const detail = Component("p")
 		.class.add(upgradeMetaStyle)
-		.text.set(definition.unlocked.map(root, unlocked => unlocked ? definition.description : "????"))
+		.text.set(definition.unlocked.$map(root, unlocked => unlocked ? definition.description : "????"))
 
 	const effect = Component("p")
 		.class.add(upgradeMetaStyle)
@@ -1024,7 +1024,7 @@ function UpgradeCard (root: Component, definition: UpgradeDefinition): Component
 	const buttonDisabled = State.Group(root, {
 		canAfford: definition.canAfford,
 		unlocked: definition.unlocked,
-	}).map(({ canAfford, unlocked }) => !unlocked || !canAfford)
+	}).$map(({ canAfford, unlocked }) => !unlocked || !canAfford)
 
 	const button = Component("button")
 		.attribute.set("type", "button")
@@ -1032,7 +1032,7 @@ function UpgradeCard (root: Component, definition: UpgradeDefinition): Component
 		.class.add(buyButtonStyle)
 		.text.set(definition.buttonLabel)
 		.aria.labelledBy(title)
-		.aria.describedBy(definition.unlocked.map(root, unlocked => unlocked ? [detail, effect] : [detail]))
+		.aria.describedBy(definition.unlocked.$map(root, unlocked => unlocked ? [detail, effect] : [detail]))
 		.aria.disabled(buttonDisabled)
 		.event.owned.on.click(() => {
 			if (!buttonDisabled.value) {
@@ -1113,7 +1113,7 @@ function FishSchool (
 	}
 
 	function bindFishButtonPresentation (button: Component, fishState: FishButtonState, onClickCatch: () => void): void {
-		const style = State.Group(button, fishState).map(({ filter, visible, facing, mutationScale, position, transition }) => ({
+		const style = State.Group(button, fishState).$map(({ filter, visible, facing, mutationScale, position, transition }) => ({
 			$fishDepth: `${position.depth}px`,
 			$fishFacing: facing,
 			$fishFilter: filter,
@@ -1127,12 +1127,12 @@ function FishSchool (
 		}))
 
 		button
-			.text.set(fishState.template.map(nextTemplate => nextTemplate.emoji))
+			.text.set(fishState.template.$map(nextTemplate => nextTemplate.emoji))
 			.aria.label(State.Group(button, {
 				mutated: fishState.mutated,
 				power: catchPower,
 				template: fishState.template,
-			}).map(({ mutated, power, template }) => {
+			}).$map(({ mutated, power, template }) => {
 				const valueMultiplier = template.multiplier * (mutated ? 3 : 1)
 				return `Catch ${mutated ? `radioactive ${template.name}` : template.name}. Worth ${valueMultiplier}x for +${formatMoney(power * valueMultiplier)}.`
 			}))
@@ -1453,7 +1453,7 @@ function FishMagnetActor (
 		scale,
 		top,
 		transition,
-	}).map(({ depth, left, opacity, scale, top, transition }) => ({
+	}).$map(({ depth, left, opacity, scale, top, transition }) => ({
 		$magnetDepth: depth,
 		$magnetLeft: left,
 		$magnetOpacity: opacity,
@@ -1558,7 +1558,7 @@ function GullFleet (
 			left,
 			opacity,
 			top,
-		}).map(({ depth, duration, facing, left, opacity, top }) => ({
+		}).$map(({ depth, duration, facing, left, opacity, top }) => ({
 			$gullDepth: `${depth}px`,
 			$gullDuration: duration,
 			$gullFacing: facing,
@@ -1744,7 +1744,7 @@ export default function FishingSimExample (): Component {
 	const captainLog = new State(root, "The pond is calm. That usually means the fish are plotting.")
 	const fishHandles: PondFishHandle[] = []
 
-	const catchSummary = catchTotals.map(totals => `All catches: ${formatCatchSummary(totals)}`)
+	const catchSummary = catchTotals.$map(totals => `All catches: ${formatCatchSummary(totals)}`)
 
 	function catchFish (fish: FishTemplate, source: "click" | "gull", valueMultiplier: number, mutated: boolean): void {
 		const haul = catchPower.value * valueMultiplier
@@ -1813,11 +1813,11 @@ export default function FishingSimExample (): Component {
 				.append(
 					Component("strong")
 						.class.add(summaryPrimaryStatStyle)
-						.text.set(money.map(value => formatMoney(value))),
+						.text.set(money.$map(value => formatMoney(value))),
 					Component("span")
-						.text.set(rollingIncome.map(value => ` (${formatMoneyRate(value)}/s)`)),
+						.text.set(rollingIncome.$map(value => ` (${formatMoneyRate(value)}/s)`)),
 					Component("span")
-						.text.set(catchSummary.map(summary => ` · ${summary}`)),
+						.text.set(catchSummary.$map(summary => ` · ${summary}`)),
 				),
 		)
 		.appendTo(root)
@@ -1838,7 +1838,7 @@ export default function FishingSimExample (): Component {
 
 	const pond = Component("section")
 		.class.add(pondStyle)
-		.style.set(radioactiveWasteDump.map(level => ({
+		.style.set(radioactiveWasteDump.$map(level => ({
 			$pondWasteOpacity: Math.min(level * 0.055, 0.32).toFixed(2),
 		})))
 		.appendTo(pondPanel)

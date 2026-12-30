@@ -55,7 +55,7 @@ describe("State temporal extensions", () => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, "initial");
-		const debounced = source.debounce(100);
+		const debounced = source.$debounce(100);
 		const derivedOwner = own(debounced);
 
 		expect(debounced.value).toBe("initial");
@@ -75,7 +75,7 @@ describe("State temporal extensions", () => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, "a");
-		const debounced = source.debounce(100);
+		const debounced = source.$debounce(100);
 		const listener = vi.fn();
 		const derivedOwner = own(debounced, listener);
 
@@ -99,7 +99,7 @@ describe("State temporal extensions", () => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, "a");
-		const debounced = source.debounce(50);
+		const debounced = source.$debounce(50);
 		const listener = vi.fn();
 		const derivedOwner = own(debounced, listener);
 
@@ -127,7 +127,7 @@ describe("State temporal extensions", () => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, "a");
-		const throttled = source.throttle(100);
+		const throttled = source.$throttle(100);
 		const listener = vi.fn();
 		const derivedOwner = own(throttled, listener);
 
@@ -152,7 +152,7 @@ describe("State temporal extensions", () => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, 0);
-		const throttled = source.throttle(100);
+		const throttled = source.$throttle(100);
 		const listener = vi.fn();
 		const derivedOwner = own(throttled, listener);
 
@@ -173,7 +173,7 @@ describe("State temporal extensions", () => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, 0);
-		const throttled = source.throttle(10);
+		const throttled = source.$throttle(10);
 		const values: number[] = [];
 		const derivedOwner = own(throttled, value => values.push(value));
 
@@ -199,7 +199,7 @@ describe("State temporal extensions", () => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, "a");
-		const throttled = source.throttle(20);
+		const throttled = source.$throttle(20);
 		const listener = vi.fn();
 		const derivedOwner = own(throttled, listener);
 
@@ -223,7 +223,7 @@ describe("State temporal extensions", () => {
 		sourceOwner.dispose();
 	});
 
-	it.each(["debounce", "throttle"] as const)("%s uses zero duration as queued identity without a timer", async (method) => {
+	it.each(["$debounce", "$throttle"] as const)("%s uses zero duration as queued identity without a timer", async (method) => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, 0);
@@ -241,7 +241,7 @@ describe("State temporal extensions", () => {
 		sourceOwner.dispose();
 	});
 
-	it.each(["debounce", "throttle"] as const)("%s cancels active timing work on derived or source disposal", async (method) => {
+	it.each(["$debounce", "$throttle"] as const)("%s cancels active timing work on derived or source disposal", async (method) => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, 0);
@@ -255,7 +255,7 @@ describe("State temporal extensions", () => {
 		expect(derived.disposed).toBe(true);
 		expect(vi.getTimerCount()).toBe(0);
 		vi.advanceTimersByTime(100);
-		expect(derived.value).toBe(method === "throttle" ? 1 : 0);
+		expect(derived.value).toBe(method === "$throttle" ? 1 : 0);
 
 		const second = source[method](100);
 		const secondOwner = own(second);
@@ -269,7 +269,7 @@ describe("State temporal extensions", () => {
 		sourceOwner.dispose();
 	});
 
-	it.each(["debounce", "throttle"] as const)("%s follows map-style implicit owner propagation", (method) => {
+	it.each(["$debounce", "$throttle"] as const)("%s follows map-style implicit owner propagation", (method) => {
 		useTimerClock();
 		const source = State(0);
 		const derived = source[method](10);
@@ -282,7 +282,7 @@ describe("State temporal extensions", () => {
 		expect(derived.disposed).toBe(true);
 	});
 
-	it.each(["debounce", "throttle"] as const)("%s accepts an explicit owner and cancels pending work with that owner", async (method) => {
+	it.each(["$debounce", "$throttle"] as const)("%s accepts an explicit owner and cancels pending work with that owner", async (method) => {
 		useTimerClock();
 		const sourceOwner = createOwner();
 		const derivedOwner = createOwner();
@@ -309,7 +309,7 @@ describe("State temporal extensions", () => {
 		const sourceOwner = createOwner();
 		const source = State(sourceOwner, 0);
 		const derivedOwner = createOwner();
-		const derivations = Array.from({ length: 25 }, () => source.debounce(100));
+		const derivations = Array.from({ length: 25 }, () => source.$debounce(100));
 
 		for (const derived of derivations) {
 			derived.subscribe(derivedOwner, () => undefined);
@@ -333,8 +333,8 @@ describe("State temporal extensions", () => {
 		let throttled!: State.Readonly<number>;
 
 		const reported = reportedBy(() => {
-			debounced = source.debounce(milliseconds as number);
-			throttled = source.throttle(milliseconds as number);
+			debounced = source.$debounce(milliseconds as number);
+			throttled = source.$throttle(milliseconds as number);
 		});
 
 		expect(reported).toEqual([expect.any(RangeError), expect.any(RangeError)]);

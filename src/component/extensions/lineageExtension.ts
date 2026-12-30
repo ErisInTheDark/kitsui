@@ -6,7 +6,7 @@ import { Component as ComponentFactory } from "../Component";
 import { watchAncestors, watchDescendants } from "../Lineage";
 import type { ComponentBuilderIdentity } from "./compositionExtension";
 
-/** Options for {@link ComponentExtensions.descendants}. */
+/** Options for {@link ComponentExtensions.$descendants}. */
 export interface DescendantsOptions {
 	/** Leaves out components inside a descendant marked by this builder; that descendant itself still counts. */
 	readonly until?: ComponentBuilderIdentity;
@@ -24,7 +24,7 @@ declare module "../Component" {
 		 * @param builder The builder identity to look for.
 		 * @param options `until` stops at nested components marked by another builder.
 		 */
-		descendants<RESULT extends Component> (
+		$descendants<RESULT extends Component> (
 			owner: Owner,
 			builder: ComponentBuilderIdentity<RESULT>,
 			options?: DescendantsOptions,
@@ -32,15 +32,15 @@ declare module "../Component" {
 
 		/**
 		 * A live State of the nearest component above this one that `builder` marked.
-		 * Follows the same changes as {@link ComponentExtensions.descendants}.
+		 * Follows the same changes as {@link ComponentExtensions.$descendants}.
 		 */
-		ancestor<RESULT extends Component> (owner: Owner, builder: ComponentBuilderIdentity<RESULT>): State.Readonly<RESULT | null>;
+		$ancestor<RESULT extends Component> (owner: Owner, builder: ComponentBuilderIdentity<RESULT>): State.Readonly<RESULT | null>;
 
 		/**
 		 * A live State of every component above this one that `builder` marked, nearest first.
-		 * Follows the same changes as {@link ComponentExtensions.descendants}.
+		 * Follows the same changes as {@link ComponentExtensions.$descendants}.
 		 */
-		ancestors<RESULT extends Component> (owner: Owner, builder: ComponentBuilderIdentity<RESULT>): State.Readonly<readonly RESULT[]>;
+		$ancestors<RESULT extends Component> (owner: Owner, builder: ComponentBuilderIdentity<RESULT>): State.Readonly<readonly RESULT[]>;
 	}
 }
 
@@ -56,11 +56,11 @@ export default function lineageExtension (): void {
 	}
 
 	patched = true;
-	// `ancestor` maps the `ancestors` list.
+	// `$ancestor` maps the `$ancestors` list.
 	mappingExtension();
 	const prototype = ComponentFactory.extend().prototype as Component;
 
-	prototype.descendants = function descendants<RESULT extends Component> (
+	prototype.$descendants = function descendants<RESULT extends Component> (
 		this: Component,
 		owner: Owner,
 		builder: ComponentBuilderIdentity<RESULT>,
@@ -70,7 +70,7 @@ export default function lineageExtension (): void {
 		return watchDescendants(owner, this, builder, options?.until ?? null);
 	};
 
-	prototype.ancestors = function ancestors<RESULT extends Component> (
+	prototype.$ancestors = function ancestors<RESULT extends Component> (
 		this: Component,
 		owner: Owner,
 		builder: ComponentBuilderIdentity<RESULT>,
@@ -79,11 +79,11 @@ export default function lineageExtension (): void {
 		return watchAncestors(owner, this, builder);
 	};
 
-	prototype.ancestor = function ancestor<RESULT extends Component> (
+	prototype.$ancestor = function ancestor<RESULT extends Component> (
 		this: Component,
 		owner: Owner,
 		builder: ComponentBuilderIdentity<RESULT>,
 	): State.Readonly<RESULT | null> {
-		return this.ancestors(owner, builder).map(owner, ancestors => ancestors[0] ?? null);
+		return this.$ancestors(owner, builder).$map(owner, ancestors => ancestors[0] ?? null);
 	};
 }

@@ -286,7 +286,7 @@ describe("ClassManipulator.animate", () => {
 		const shake = new FakeAnimation(animation, component.element, style.className);
 		fakeAnimations(component.element, shake);
 		const health = State(component, 10);
-		const animating = component.class.animating(style);
+		const animating = component.class.$animating(style);
 
 		component.class.animate(style, health.when((next, previous) => next < previous));
 		expect(component.element.classList.contains(style.className)).toBe(false);
@@ -307,7 +307,7 @@ describe("ClassManipulator.animate", () => {
 		fakeAnimations(component.element, shake);
 		const hit = State(component, 0);
 		const animatingValues: boolean[] = [];
-		component.class.animating(style).subscribeImmediate(component, value => animatingValues.push(value));
+		component.class.$animating(style).subscribeImmediate(component, value => animatingValues.push(value));
 		const remove = vi.spyOn(component.element.classList, "remove");
 
 		component.class.animate(style, hit);
@@ -351,7 +351,7 @@ describe("ClassManipulator.animate", () => {
 		component.class.animate(style);
 
 		expect(component.element.classList.contains(style.className)).toBe(false);
-		expect(component.class.animating(style).value).toBe(false);
+		expect(component.class.$animating(style).value).toBe(false);
 	});
 
 	it("keeps its triggers when animate is called again to play now", () => {
@@ -385,7 +385,7 @@ describe("ClassManipulator.animate", () => {
 
 		expect(shake.play).not.toHaveBeenCalled();
 		expect(component.element.classList.contains(style.className)).toBe(true);
-		expect(component.class.animating(style).value).toBe(false);
+		expect(component.class.$animating(style).value).toBe(false);
 	});
 
 	it("starts with the class off when it replaces an add or a bind", () => {
@@ -406,7 +406,7 @@ describe("ClassManipulator.animate", () => {
 
 		hit.set(1);
 		expect(addedShake.play).not.toHaveBeenCalled();
-		expect(component.class.animating(added.style).value).toBe(true);
+		expect(component.class.$animating(added.style).value).toBe(true);
 	});
 
 	it("stops firing once its component is removed", () => {
@@ -446,10 +446,10 @@ describe("ClassManipulator.animate", () => {
 		const shakeAnimation = new FakeAnimation(shake.animation, component.element, shake.style.className);
 		const flashAnimation = new FakeAnimation(flash.animation, component.element, flash.style.className);
 		fakeAnimations(component.element, shakeAnimation, flashAnimation);
-		const any = component.class.animating();
+		const any = component.class.$animating();
 
-		expect(component.class.animating()).toBe(any);
-		expect(component.class.animating(shake.style)).toBe(component.class.animating(shake.style));
+		expect(component.class.$animating()).toBe(any);
+		expect(component.class.$animating(shake.style)).toBe(component.class.$animating(shake.style));
 
 		component.class.animate(shake.style);
 		component.class.animate(flash.style);

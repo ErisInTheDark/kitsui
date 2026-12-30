@@ -34,8 +34,8 @@ export default function DraggableExample (): Component {
 			threshold: 4,
 		})
 
-	box.class.bind(box.draggable.active, activeStyle)
-	keyboardBox.class.bind(keyboardBox.draggable.active, activeStyle)
+	box.class.bind(box.draggable.$active, activeStyle)
+	keyboardBox.class.bind(keyboardBox.draggable.$active, activeStyle)
 
 	return Component()
 		.class.add(exampleStyle)

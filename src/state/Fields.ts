@@ -917,7 +917,7 @@ export const Fields = {
 	 *   the value stale. `checks` maps each other read, by its path from `this`, to a function reading it; it is compared on every read.
 	 *   A check rooted at a state or derived, like `"this.description.attack"` under a derived `description`, is pushed by its writes too.
 	 *   `volatile` runs the body on every read, for bodies that call methods or loop over other objects.
-	 * - `forward`: fields that read and write whichever state `select` returns, usually a `forward` of one of the model's own states.
+	 * - `forward`: fields that read and write whichever state `select` returns, usually a `$forward` of one of the model's own states.
 	 *   Made on first use per instance; their `$x` is that state.
 	 *
 	 * Every field `x` also gets `$x`, its State, made on first use; an `undefined` value reads as `null` there.

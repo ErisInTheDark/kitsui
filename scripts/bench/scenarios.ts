@@ -73,7 +73,7 @@ function buildDialog (kitsui: Kitsui, rows: number): { root: KitsuiModule.Compon
 	for (let index = 0; index < rows; index++) {
 		const count = State(root, index);
 		counts.push(count);
-		const isSelected = selected.equals(index);
+		const isSelected = selected.$equals(index);
 
 		const row = Component("div")
 			.class.add(rowStyle)
@@ -83,7 +83,7 @@ function buildDialog (kitsui: Kitsui, rows: number): { root: KitsuiModule.Compon
 			.appendTo(root);
 
 		Component("span")
-			.text.set(count.map(value => `Item ${value}`))
+			.text.set(count.$map(value => `Item ${value}`))
 			.appendTo(row);
 
 		Component("button")
@@ -137,12 +137,12 @@ export const scenarios: Scenario[] = [
 					states = [];
 					for (let index = 0; index < GRAPH_STATES; index++) {
 						const state = State(owner, index);
-						const label = state.map(owner, value => `#${value}`);
-						const isEven = state.map(owner, value => value % 2 === 0);
-						state.truthy.subscribe(owner, value => { sink += value ? 1 : 0; });
+						const label = state.$map(owner, value => `#${value}`);
+						const isEven = state.$map(owner, value => value % 2 === 0);
+						state.$truthy.subscribe(owner, value => { sink += value ? 1 : 0; });
 						isEven.subscribeImmediate(owner, value => { sink += value ? 1 : 0; });
 						label.subscribe(owner, value => { sink += value.length; });
-						state.equals(index + 1);
+						state.$equals(index + 1);
 						states.push(state);
 					}
 				},
@@ -293,7 +293,7 @@ export const scenarios: Scenario[] = [
 								.style.set({ marginLeft: `${row * 2}px`, $indent: row })
 								.attribute.set("data-row", String(row))
 								.appendTo(tooltip);
-							Component("span").text.set(level.map(line, value => `Value ${value + row}`)).appendTo(line);
+							Component("span").text.set(level.$map(line, value => `Value ${value + row}`)).appendTo(line);
 							Component("span").class.add(rowStyle).text.set("label").appendTo(line);
 						}
 						tooltips.push(tooltip);
@@ -320,9 +320,9 @@ export const scenarios: Scenario[] = [
 						const tooltip = Component("div").and(Root).appendTo(document.body);
 						for (let row = 0; row < TOOLTIP_ROWS; row++) {
 							const line = Component("div");
-							line.ancestor(line, Root);
+							line.$ancestor(line, Root);
 							const label = Component("span").appendTo(line);
-							label.ancestor(label, Root);
+							label.$ancestor(label, Root);
 							line.appendTo(Component("div").appendTo(tooltip));
 						}
 						tooltips.push(tooltip);
@@ -505,7 +505,7 @@ function linkChurn (): Scenario {
 					derived = owners();
 					for (const owner of forward) inOrder.subscribe(owner, listen);
 					for (const owner of reverse) inReverse.subscribe(owner, listen);
-					for (const owner of derived) followed.map(owner, value => value + 1).subscribe(owner, listen);
+					for (const owner of derived) followed.$map(owner, value => value + 1).subscribe(owner, listen);
 				},
 				steps: {
 					"release listeners in order": () => {
@@ -569,7 +569,7 @@ function whereLifecycle (keyed: boolean): Scenario {
 						handled.push(states);
 						const where = keyed
 							? Emitter.of(Doodad).where(doodad => doodad.$type, type => states[type])
-							: Emitter.of(Doodad).where(doodad => doodad.$type.forward(doodad, type => states[type]));
+							: Emitter.of(Doodad).where(doodad => doodad.$type.$forward(doodad, type => states[type]));
 						where.on.tick(root, (_doodad, value) => { sink += value; });
 					}
 					hosts = Array.from({ length: WHERE_HOSTS }, (_, index) => new Doodad(index % WHERE_TYPES));
@@ -934,7 +934,7 @@ function entityLifecycle (variant: EntityVariant): Scenario {
 					weight: { reads: ["ownWeight"], checks: { "this.description": (host: Entity) => host.description }, get: (host: Entity) => host.ownWeight ?? host.description.weight },
 					...magicDerived,
 				},
-				forward: { magic: (host: Entity) => host.$capability.forward(host, (capability: Entity | null) => capability ? capability.$magic : noMagic) },
+				forward: { magic: (host: Entity) => host.$capability.$forward(host, (capability: Entity | null) => capability ? capability.$magic : noMagic) },
 			} as unknown as Declaration) as unknown as EntityClass;
 			let mod: KitsuiModule.Owner | null = null;
 			let noMagic: KitsuiModule.State<Entity | null>;
@@ -950,7 +950,7 @@ function entityLifecycle (variant: EntityVariant): Scenario {
 					const slotOf = (host: Entity) => {
 						let slot = slots.get(host);
 						if (slot === undefined) {
-							slots.set(host, slot = (host.$decaysConcern as KitsuiModule.State<Slots | null>).forward(host, concern => concern?.$held as KitsuiModule.State<unknown> ?? noMagic));
+							slots.set(host, slot = (host.$decaysConcern as KitsuiModule.State<Slots | null>).$forward(host, concern => concern?.$held as KitsuiModule.State<unknown> ?? noMagic));
 						}
 						return slot;
 					};
@@ -1093,7 +1093,7 @@ function forwardWriteRestore (): Scenario {
 				derived: {
 					nearby: { reads: ["cellsAround"], get: (host: Slots) => (host.cellsAround as number[]).reduce((sum, value) => sum + value, 0) },
 				},
-				forward: { cellsAround: (host: Walker) => host.$tile.forward(host, around) },
+				forward: { cellsAround: (host: Walker) => host.$tile.$forward(host, around) },
 			} as unknown as Declaration) as unknown as new () => Walker;
 			const eachHost = (action: (host: Walker, index: number) => void) => hosts.forEach(action);
 
@@ -1185,7 +1185,7 @@ function turnReads (): Scenario {
 					extraSum: { reads: extras, get: (host: Slots) => extras.reduce((sum, key) => sum + (host[key] as number), 0) },
 				},
 				forward: {
-					cellsAround: (host: Mover) => host.$tile.forward(host, around),
+					cellsAround: (host: Mover) => host.$tile.$forward(host, around),
 					options: (host: Mover) => host.concern.$options,
 					...Object.fromEntries(extras.map((key, index) => [key, () => chains[index % chains.length]])),
 				},
@@ -1196,7 +1196,7 @@ function turnReads (): Scenario {
 				build () {
 					mod = Owner();
 					cells = Array.from({ length: TURN_HOSTS + RESTORE_AROUND }, (_, index) => State(mod!, index % 3));
-					chains = cells.slice(0, TURN_EXTRAS * 4).map(cell => cell.map(mod!, value => value + 1).map(mod!, value => value * 2).map(mod!, value => value - 1));
+					chains = cells.slice(0, TURN_EXTRAS * 4).map(cell => cell.$map(mod!, value => value + 1).$map(mod!, value => value * 2).$map(mod!, value => value - 1));
 					hosts = Array.from({ length: TURN_HOSTS }, (_, index) => {
 						const host = new Mover();
 						const options = new Options();
@@ -1327,7 +1327,7 @@ function rarePickForwards (shape: RarePickShape): Scenario {
 			const slotOf = (item: RareItem): KitsuiModule.State.Readonly<Slots | null> => {
 				let slot = slots.get(item);
 				if (slot === undefined) {
-					slots.set(item, slot = item.$holds.forward(item, holds => holds === null ? noHeld : holds.$held));
+					slots.set(item, slot = item.$holds.$forward(item, holds => holds === null ? noHeld : holds.$held));
 				}
 				return slot;
 			};

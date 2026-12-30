@@ -317,7 +317,7 @@ describe("Emitter", () => {
 			const { A, C } = kinds();
 			const owner = Owner();
 			const size = State(owner, 1);
-			const big = size.map(owner, value => value > 1);
+			const big = size.$map(owner, value => value > 1);
 			Emitter.of(A).where(() => big).on.ping(null, recording("big"));
 			const instance = new C();
 
@@ -610,7 +610,7 @@ describe("Emitter", () => {
 			const instance = new (hierarchy().C)();
 			const owner = Owner();
 			const label = State(owner, "mapped");
-			instance.event.on.ping(owner, label.map(value => recording(value)));
+			instance.event.on.ping(owner, label.$map(value => recording(value)));
 			expect(pingLog(instance.event)).toEqual(["mapped"]);
 			owner.dispose();
 			expect(pingLog(instance.event)).toEqual([]);

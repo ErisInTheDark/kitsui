@@ -52,7 +52,7 @@ function sortableOptions<T extends { id: string; label: string }> (rendered: Com
 		key: (item: T) => item.id,
 		placeholder: () => Component("i").text.set("placeholder"),
 		render: (item: State.Readonly<T>) => {
-			const component = Component("div").text.set(item.map(value => value.label));
+			const component = Component("div").text.set(item.$map(value => value.label));
 			rendered.push(component);
 			return component;
 		},
@@ -105,7 +105,7 @@ describe("Sortable", () => {
 			expect(host.element.textContent).toBe("AlphaBeta");
 			expect(rendered).toHaveLength(2);
 			expect(host.sortable.items.value.map(item => item.id)).toEqual(["a", "b"]);
-			expect(host.sortable.preview.value.map(item => item.id)).toEqual(["a", "b"]);
+			expect(host.sortable.$preview.value.map(item => item.id)).toEqual(["a", "b"]);
 		}
 		finally {
 			host.remove();
@@ -117,7 +117,7 @@ describe("Sortable", () => {
 		const source = State(owner, [
 			{ id: "a", label: "Alpha" },
 		]);
-		const mapped = source.map(items => items.map(item => ({
+		const mapped = source.$map(items => items.map(item => ({
 			...item,
 			label: item.label.toUpperCase(),
 		})));
@@ -148,7 +148,7 @@ describe("Sortable", () => {
 		const itemsListener = vi.fn();
 		const previewListener = vi.fn();
 		host.sortable.items.subscribe(owner, itemsListener);
-		host.sortable.preview.subscribe(owner, previewListener);
+		host.sortable.$preview.subscribe(owner, previewListener);
 
 		try {
 			source.set([...source.value]);
@@ -210,7 +210,7 @@ describe("Sortable", () => {
 
 			item.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 
-			expect(item.draggable.phase.value, "pre-applied threshold should still win").toBe("pending");
+			expect(item.draggable.$phase.value, "pre-applied threshold should still win").toBe("pending");
 		}
 		finally {
 			host.remove();
@@ -233,8 +233,8 @@ describe("Sortable", () => {
 				detail: dragDetail(child, { x: 0, y: 0 }),
 			}));
 
-			expect(host.sortable.phase.value).toBe("idle");
-			expect(host.sortable.dragging.value).toBeNull();
+			expect(host.sortable.$phase.value).toBe("idle");
+			expect(host.sortable.$dragging.value).toBeNull();
 		}
 		finally {
 			host.remove();
@@ -321,15 +321,15 @@ describe("Sortable", () => {
 			rendered[0].element.dispatchEvent(pointerEvent("pointerdown", { clientX: 1, clientY: 1 }));
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 1, clientY: 30 }));
 
-			expect(host.sortable.phase.value).toBe("sorting");
-			expect(host.sortable.preview.value.map(item => item.id)).toEqual(["b", "a"]);
+			expect(host.sortable.$phase.value).toBe("sorting");
+			expect(host.sortable.$preview.value.map(item => item.id)).toEqual(["b", "a"]);
 			expect(host.element.textContent).toContain("placeholder");
 			expect(floatingPreview("Alpha", host)).toBeDefined();
 
 			document.dispatchEvent(pointerEvent("pointerup", { clientX: 1, clientY: 30 }));
 
 			expect(host.sortable.items.value.map(item => item.id)).toEqual(["b", "a"]);
-			expect(host.sortable.phase.value).toBe("idle");
+			expect(host.sortable.$phase.value).toBe("idle");
 			expect(host.element.textContent).not.toContain("placeholder");
 			expect(floatingPreview("Alpha", host)).toBeUndefined();
 		}
@@ -382,7 +382,7 @@ describe("Sortable", () => {
 			rendered[0].element.dispatchEvent(pointerEvent("pointerdown", { clientX: 1, clientY: 1 }));
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 1, clientY: 16 }));
 
-			expect(host.sortable.preview.value.map(item => item.id)).toEqual(["b", "a", "c"]);
+			expect(host.sortable.$preview.value.map(item => item.id)).toEqual(["b", "a", "c"]);
 			expect(Array.from(host.element.children).map(element => element.textContent)).toEqual([
 				"Beta",
 				"placeholder",
@@ -416,7 +416,7 @@ describe("Sortable", () => {
 			}));
 
 			expect(host.element.textContent).not.toContain("placeholder");
-			expect(host.sortable.preview.value.map(item => item.id)).toEqual(["a", "b"]);
+			expect(host.sortable.$preview.value.map(item => item.id)).toEqual(["a", "b"]);
 		}
 		finally {
 			host.remove();
@@ -447,8 +447,8 @@ describe("Sortable", () => {
 			]);
 			await flushEffects();
 
-			expect(host.sortable.phase.value).toBe("sorting");
-			expect(host.sortable.preview.value.map(item => item.id)).toEqual(["b", "a", "c"]);
+			expect(host.sortable.$phase.value).toBe("sorting");
+			expect(host.sortable.$preview.value.map(item => item.id)).toEqual(["b", "a", "c"]);
 			expect(host.element.textContent).toContain("placeholder");
 		}
 		finally {
@@ -483,7 +483,7 @@ describe("Sortable", () => {
 			]);
 			await flushEffects();
 
-			expect(host.sortable.preview.value.map(item => item.id)).toEqual(["c", "a", "d", "b"]);
+			expect(host.sortable.$preview.value.map(item => item.id)).toEqual(["c", "a", "d", "b"]);
 		}
 		finally {
 			host.remove();
@@ -513,7 +513,7 @@ describe("Sortable", () => {
 			]);
 			await flushEffects();
 
-			expect(host.sortable.preview.value.map(item => item.label)).toEqual(["Beta", "Alpha updated"]);
+			expect(host.sortable.$preview.value.map(item => item.label)).toEqual(["Beta", "Alpha updated"]);
 
 			document.dispatchEvent(pointerEvent("pointerup", { clientX: 1, clientY: 30 }));
 
@@ -539,7 +539,7 @@ describe("Sortable", () => {
 			source.set([{ id: "b", label: "Beta" }]);
 			await flushEffects();
 
-			expect(host.sortable.phase.value).toBe("idle");
+			expect(host.sortable.$phase.value).toBe("idle");
 			expect(host.sortable.items.value.map(item => item.id)).toEqual(["b"]);
 			expect(host.element.textContent).not.toContain("placeholder");
 		}
@@ -566,7 +566,7 @@ describe("Sortable", () => {
 			host.sortable.cancel();
 
 			expect(host.sortable.items.value.map(item => item.id)).toEqual(["a", "b"]);
-			expect(host.sortable.phase.value).toBe("idle");
+			expect(host.sortable.$phase.value).toBe("idle");
 			expect(host.element.textContent).not.toContain("placeholder");
 			expect(Array.from(host.element.children).map(element => element.textContent)).toEqual(["Alpha", "Beta"]);
 			expect(floatingPreview("Alpha", host)).toBeUndefined();
@@ -697,16 +697,16 @@ describe("Sortable", () => {
 			sourceRendered[0].element.dispatchEvent(pointerEvent("pointerdown", { clientX: 1, clientY: 1 }));
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 1, clientY: 35 }));
 
-			expect(target.sortable.phase.value).toBe("sorting");
-			expect(target.sortable.dragging.value).toBe(sourceRendered[0]);
-			expect(target.sortable.preview.value.map(item => item.id)).toEqual(["a"]);
+			expect(target.sortable.$phase.value).toBe("sorting");
+			expect(target.sortable.$dragging.value).toBe(sourceRendered[0]);
+			expect(target.sortable.$preview.value.map(item => item.id)).toEqual(["a"]);
 
 			document.dispatchEvent(pointerEvent("pointerup", { clientX: 1, clientY: 35 }));
 
 			expect(source.sortable.items.value).toEqual([]);
 			expect(target.sortable.items.value.map(item => item.id)).toEqual(["a"]);
-			expect(target.sortable.phase.value).toBe("idle");
-			expect(target.sortable.dragging.value).toBeNull();
+			expect(target.sortable.$phase.value).toBe("idle");
+			expect(target.sortable.$dragging.value).toBeNull();
 
 			targetRendered[0].element.dispatchEvent(pointerEvent("pointerdown", { clientX: 1, clientY: 35 }));
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 1, clientY: 65 }));
@@ -829,7 +829,7 @@ describe("Sortable", () => {
 			key: (item: { id: string }) => item.id,
 			placeholder: () => Component(otherDocument.createElement("i")).text.set("placeholder"),
 			render: (item: State.Readonly<{ id: string; label: string }>) => {
-				const component = Component(otherDocument.createElement("div")).text.set(item.map(value => value.label));
+				const component = Component(otherDocument.createElement("div")).text.set(item.$map(value => value.label));
 				secondRendered.push(component);
 				return component;
 			},
@@ -839,10 +839,10 @@ describe("Sortable", () => {
 			firstRendered[0].element.dispatchEvent(pointerEvent("pointerdown", { clientX: 1, clientY: 1 }));
 			secondRendered[0].element.dispatchEvent(pointerEvent("pointerdown", { clientX: 1, clientY: 1 }));
 
-			expect(first.sortable.phase.value).toBe("sorting");
-			expect(second.sortable.phase.value).toBe("sorting");
-			expect(first.sortable.dragging.value).toBe(firstRendered[0]);
-			expect(second.sortable.dragging.value).toBe(secondRendered[0]);
+			expect(first.sortable.$phase.value).toBe("sorting");
+			expect(second.sortable.$phase.value).toBe("sorting");
+			expect(first.sortable.$dragging.value).toBe(firstRendered[0]);
+			expect(second.sortable.$dragging.value).toBe(secondRendered[0]);
 		}
 		finally {
 			first.remove();

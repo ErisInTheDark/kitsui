@@ -955,7 +955,7 @@ describe("State", () => {
 		const sourceOwner = mountedOwner();
 		const source = State(sourceOwner, 2);
 		const owner = mountedOwner();
-		const mapped = source.map(owner, (value) => `value:${value}`);
+		const mapped = source.$map(owner, (value) => `value:${value}`);
 
 		expect(mapped.value).toBe("value:2");
 
@@ -976,7 +976,7 @@ describe("State", () => {
 		const owner = mountedOwner();
 		const fix = vi.fn((value: string) => value.trim());
 		const equals = vi.fn((currentValue: string, nextValue: string) => currentValue === nextValue);
-		const mapped = source.map(owner, (value) => value, { fix, equals });
+		const mapped = source.$map(owner, (value) => value, { fix, equals });
 		const immediateListener = vi.fn();
 		const queuedListener = vi.fn();
 
@@ -1446,21 +1446,21 @@ describe("State", () => {
 	it("exposes memoized truthy and falsy derived states", () => {
 		const source = State<string | null>(mountedOwner(), null);
 
-		expect(source.truthy).toBe(source.truthy);
-		expect(source.falsy).toBe(source.falsy);
-		expect(source.truthy.value).toBe(false);
-		expect(source.falsy.value).toBe(true);
+		expect(source.$truthy).toBe(source.$truthy);
+		expect(source.$falsy).toBe(source.$falsy);
+		expect(source.$truthy.value).toBe(false);
+		expect(source.$falsy.value).toBe(true);
 
 		source.set("ready");
 
-		expect(source.truthy.value).toBe(true);
-		expect(source.falsy.value).toBe(false);
+		expect(source.$truthy.value).toBe(true);
+		expect(source.$falsy.value).toBe(false);
 	});
 
 	it("compares against plain values with equals", async () => {
 		const owner = mountedOwner();
 		const source = State(owner, "idle");
-		const equals = source.equals("idle");
+		const equals = source.$equals("idle");
 
 		try {
 			expect(equals.value).toBe(true);
@@ -1478,7 +1478,7 @@ describe("State", () => {
 	it("compares against plain values with notEquals", async () => {
 		const owner = mountedOwner();
 		const source = State(owner, "idle");
-		const notEquals = source.notEquals("idle");
+		const notEquals = source.$notEquals("idle");
 
 		try {
 			expect(notEquals.value).toBe(false);
@@ -1496,7 +1496,7 @@ describe("State", () => {
 	it("keeps equals true when comparing a state to itself", async () => {
 		const owner = mountedOwner();
 		const source = State(owner, "idle");
-		const equals = source.equals(owner, source);
+		const equals = source.$equals(owner, source);
 
 		try {
 			expect(equals.value).toBe(true);
@@ -1514,7 +1514,7 @@ describe("State", () => {
 	it("keeps notEquals false when comparing a state to itself", async () => {
 		const owner = mountedOwner();
 		const source = State(owner, "idle");
-		const notEquals = source.notEquals(owner, source);
+		const notEquals = source.$notEquals(owner, source);
 
 		try {
 			expect(notEquals.value).toBe(false);
@@ -1535,7 +1535,7 @@ describe("State", () => {
 		const comparatorOwner = mountedOwner();
 		const source = State(sourceOwner, "idle");
 		const comparator = State(comparatorOwner, "idle");
-		const equals = source.equals(sourceOwner, comparator);
+		const equals = source.$equals(sourceOwner, comparator);
 
 		try {
 			expect(equals.value, "state comparators should compare their current values").toBe(true);
@@ -1574,7 +1574,7 @@ describe("State", () => {
 		const comparatorOwner = mountedOwner();
 		const source = State(sourceOwner, "idle");
 		const comparator = State(comparatorOwner, "idle");
-		const notEquals = source.notEquals(sourceOwner, comparator);
+		const notEquals = source.$notEquals(sourceOwner, comparator);
 
 		try {
 			expect(notEquals.value, "state comparators should compare their current values").toBe(false);
@@ -1611,7 +1611,7 @@ describe("State", () => {
 		const owner = mountedOwner();
 		const source = State<string | null>(owner, null);
 		let fallbackCalls = 0;
-		const resolved = source.else(owner, () => {
+		const resolved = source.$else(owner, () => {
 			fallbackCalls += 1;
 			return "fallback";
 		});
@@ -1634,7 +1634,7 @@ describe("State", () => {
 		const getValue = vi.fn(() => " fallback ");
 		const fix = vi.fn((value: string) => value.trim());
 		const equals = vi.fn((currentValue: string, nextValue: string) => currentValue === nextValue);
-		const resolved = source.else(owner, getValue, { fix, equals });
+		const resolved = source.$else(owner, getValue, { fix, equals });
 		const immediateListener = vi.fn();
 		const queuedListener = vi.fn();
 
@@ -1678,7 +1678,7 @@ describe("State", () => {
 	it("disposes derived mapping states when the source is disposed", () => {
 		const source = State(mountedOwner(), 1);
 		const owner = mountedOwner();
-		const mapped = source.map(owner, (value) => value + 1);
+		const mapped = source.$map(owner, (value) => value + 1);
 
 		source.dispose();
 
@@ -1688,7 +1688,7 @@ describe("State", () => {
 	it("disposes else-derived states when the source is disposed", () => {
 		const owner = mountedOwner();
 		const source = State<string | null>(owner, null);
-		const resolved = source.else(owner, () => "fallback");
+		const resolved = source.$else(owner, () => "fallback");
 
 		expect(resolved.value, "the derived else-state should start with the fallback value").toBe("fallback");
 
@@ -2324,7 +2324,7 @@ describe("State", () => {
 
 		try {
 			const sourceOwner = mountedOwner();
-			const mapped = State(sourceOwner, 5).map((value) => value * 2);
+			const mapped = State(sourceOwner, 5).$map((value) => value * 2);
 
 			expect(mapped.value, "ownerless mapped state should derive the source value").toBe(10);
 			expect(mapped.owner.get(), "ownerless mapped state should not start with an owner").toBeNull();
@@ -2346,7 +2346,7 @@ describe("State", () => {
 			const source = State(sourceOwner, " ready ");
 			const fix = vi.fn((value: string) => value.trim());
 			const equals = vi.fn((currentValue: string, nextValue: string) => currentValue === nextValue);
-			const mapped = source.map((value) => value, { fix, equals });
+			const mapped = source.$map((value) => value, { fix, equals });
 			const immediateListener = vi.fn();
 
 			mapped.subscribeImmediateUnbound(immediateListener);
@@ -2392,7 +2392,7 @@ describe("State", () => {
 
 		try {
 			const sourceOwner = mountedOwner();
-			const mapped = State(sourceOwner, 5).map((value) => value * 2);
+			const mapped = State(sourceOwner, 5).$map((value) => value * 2);
 			const owner = mountedOwner();
 
 			mapped.subscribe(owner, () => undefined);
@@ -2413,7 +2413,7 @@ describe("State", () => {
 
 		try {
 			const source = State(5);
-			const mapped = source.map((value) => value * 2);
+			const mapped = source.$map((value) => value * 2);
 			const owner = mountedOwner();
 
 			mapped.subscribe(owner, () => undefined);
@@ -2437,8 +2437,8 @@ describe("State", () => {
 
 		try {
 			const source = State(2);
-			const mapped = source.map((value) => value + 1);
-			const mappedAgain = mapped.map((value) => value * 3);
+			const mapped = source.$map((value) => value + 1);
+			const mappedAgain = mapped.$map((value) => value * 3);
 			const owner = mountedOwner();
 
 			mappedAgain.subscribe(owner, () => undefined);
@@ -2465,7 +2465,7 @@ describe("State", () => {
 		try {
 			const source = State(3);
 			const owner = mountedOwner();
-			const mapped = source.map(owner, (value) => value * 2);
+			const mapped = source.$map(owner, (value) => value * 2);
 
 			expect(mapped.owner.get(), "the mapped child should keep its explicit owner").toBe(owner);
 			expect(source.owner.get(), "explicit ownership should not propagate to the source state").toBeNull();
@@ -2642,7 +2642,7 @@ describe("State shared owners", () => {
 		try {
 			const owner = Owner();
 			const source = State(5);
-			const mapped = source.map((value) => value * 2);
+			const mapped = source.$map((value) => value * 2);
 
 			mapped.subscribe(owner, () => undefined);
 			mapped.owner.add(owner);
@@ -2666,7 +2666,7 @@ describe("State shared owners", () => {
 			const implicit = Owner();
 			const explicit = Owner();
 			const source = State(5);
-			const mapped = source.map((value) => value * 2);
+			const mapped = source.$map((value) => value * 2);
 
 			mapped.subscribe(implicit, () => undefined);
 			mapped.owner.add(explicit);
@@ -2702,7 +2702,7 @@ describe("derived states link only while watched", () => {
 		const owner = Owner();
 		const source = State(owner, 1);
 		let maps = 0;
-		const doubled = source.map(owner, value => (maps++, value * 2));
+		const doubled = source.$map(owner, value => (maps++, value * 2));
 		expect(linksOf(source)).toBeNull();
 
 		source.set(2);
@@ -2716,7 +2716,7 @@ describe("derived states link only while watched", () => {
 	it("an unwatched map sees an in-place update() of its source", () => {
 		const owner = Owner();
 		const bonuses = State(owner, new Map<string, number>());
-		const archery = bonuses.map(owner, map => map.get("archery") ?? 0);
+		const archery = bonuses.$map(owner, map => map.get("archery") ?? 0);
 		expect(archery.value).toBe(0);
 
 		bonuses.update(map => void map.set("archery", 4));
@@ -2726,7 +2726,7 @@ describe("derived states link only while watched", () => {
 	it("a watched map links its source, and unlinks when the last listener leaves", () => {
 		const owner = Owner();
 		const source = State(owner, 1);
-		const doubled = source.map(owner, value => value * 2);
+		const doubled = source.$map(owner, value => value * 2);
 		const heard: number[] = [];
 		const stop = doubled.subscribeImmediate(owner, value => heard.push(value));
 		source.set(2);
@@ -2788,7 +2788,7 @@ describe("derived states link only while watched", () => {
 		const owner = Owner();
 		const left = State(owner, 1);
 		const right = State(owner, 2);
-		const same = left.equals(owner, right);
+		const same = left.$equals(owner, right);
 		expect(linksOf(right)).toBeNull();
 		right.set(1);
 		expect(same.value).toBe(true);
@@ -2800,18 +2800,18 @@ describe("comparison and fallback ownership", () => {
 		const owner = Owner();
 		const status = State<string | number | null>(owner, "none");
 
-		const none = status.equals("none");
-		expect(status.equals("none")).toBe(none);
-		expect(status.equals("heavy")).not.toBe(none);
-		expect(status.equals(1)).not.toBe(status.equals("1"));
-		expect(status.equals(null)).toBe(status.equals(null));
-		expect(status.notEquals("none")).not.toBe(none);
-		expect(status.notEquals("none")).toBe(status.notEquals("none"));
-		expect(State(owner, "none").equals("none")).not.toBe(none);
+		const none = status.$equals("none");
+		expect(status.$equals("none")).toBe(none);
+		expect(status.$equals("heavy")).not.toBe(none);
+		expect(status.$equals(1)).not.toBe(status.$equals("1"));
+		expect(status.$equals(null)).toBe(status.$equals(null));
+		expect(status.$notEquals("none")).not.toBe(none);
+		expect(status.$notEquals("none")).toBe(status.$notEquals("none"));
+		expect(State(owner, "none").$equals("none")).not.toBe(none);
 		expect(none.owner.get()).toBe(status);
 
 		status.set("heavy");
-		expect([none.value, status.notEquals("none").value]).toEqual([false, true]);
+		expect([none.value, status.$notEquals("none").value]).toEqual([false, true]);
 
 		owner.dispose();
 		expect(none.disposed).toBe(true);
@@ -2821,10 +2821,10 @@ describe("comparison and fallback ownership", () => {
 		const sourceOwner = Owner();
 		const reader = Owner();
 		const status = State(sourceOwner, "none");
-		const owned = status.equals(reader, "none");
-		const ownedNot = status.notEquals(reader, "none");
+		const owned = status.$equals(reader, "none");
+		const ownedNot = status.$notEquals(reader, "none");
 
-		expect(owned).not.toBe(status.equals("none"));
+		expect(owned).not.toBe(status.$equals("none"));
 		expect(owned.owner.get()).toBe(reader);
 		reader.dispose();
 		expect([owned.disposed, ownedNot.disposed, status.disposed]).toEqual([true, true, false]);
@@ -2837,10 +2837,10 @@ describe("comparison and fallback ownership", () => {
 		const item = { id: 1 };
 		const selected = State<{ id: number } | null>(sourceOwner, item);
 		const other = State<{ id: number } | null>(sourceOwner, null);
-		const byObject = selected.equals(item);
-		const byState = selected.notEquals(other);
+		const byObject = selected.$equals(item);
+		const byState = selected.$notEquals(other);
 
-		expect(selected.equals(item)).not.toBe(byObject);
+		expect(selected.$equals(item)).not.toBe(byObject);
 		byObject.subscribe(subscriber, () => undefined);
 		byState.subscribe(subscriber, () => undefined);
 		expect([byObject.owner.get(), byState.owner.get()]).toEqual([subscriber, subscriber]);
@@ -2855,7 +2855,7 @@ describe("comparison and fallback ownership", () => {
 		const capture = captureOrphanCheck();
 		try {
 			const owner = Owner();
-			State(owner, { id: 1 }).equals({ id: 2 });
+			State(owner, { id: 1 }).$equals({ id: 2 });
 			expect(capture.orphanError()).toBeInstanceOf(OrphanError);
 			owner.dispose();
 		} finally {
@@ -2867,7 +2867,7 @@ describe("comparison and fallback ownership", () => {
 		const owner = Owner();
 		const status = State(owner, "none");
 		let compared!: State.Readonly<boolean>;
-		expect(reportedBy(() => compared = (status.equals as (...args: unknown[]) => State.Readonly<boolean>)("not an owner", "none"))).toEqual([expect.any(TypeError)]);
+		expect(reportedBy(() => compared = (status.$equals as (...args: unknown[]) => State.Readonly<boolean>)("not an owner", "none"))).toEqual([expect.any(TypeError)]);
 		expect(compared.value).toBe(true);
 		status.set("some");
 		expect(compared.value).toBe(false);
@@ -2878,8 +2878,8 @@ describe("comparison and fallback ownership", () => {
 		const sourceOwner = Owner();
 		const reader = Owner();
 		const name = State<string | null>(sourceOwner, null);
-		const owned = name.else(reader, () => "anonymous");
-		const ownerless = name.else(() => "nobody");
+		const owned = name.$else(reader, () => "anonymous");
+		const ownerless = name.$else(() => "nobody");
 		ownerless.subscribe(reader, () => undefined);
 
 		expect([owned.value, ownerless.value]).toEqual(["anonymous", "nobody"]);
@@ -2906,7 +2906,7 @@ describe("constant readonly states", () => {
 			const source = State(owner, 1);
 			const total = State.Group(owner, { constant, source }, ({ constant, source }) => constant + source);
 			total.subscribeImmediate(owner, () => undefined);
-			constant.map(owner, value => value * 2).subscribe(owner, () => undefined);
+			constant.$map(owner, value => value * 2).subscribe(owner, () => undefined);
 			constant.subscribe(owner, () => undefined);
 			constant.subscribeImmediate(owner, () => undefined);
 			source.set(2);
@@ -3027,7 +3027,7 @@ describe("cleanup and notification ordering", () => {
 		const disposedOwner = Owner();
 		disposedOwner.dispose();
 
-		const mapped = source.map(disposedOwner, value => value * 2);
+		const mapped = source.$map(disposedOwner, value => value * 2);
 
 		expect(mapped.disposed).toBe(true);
 		source.set(3);
@@ -3179,7 +3179,7 @@ describe("links detached one by one", () => {
 	it("keeps a derived state linked eagerly until its last listener goes, whatever order they leave in", () => {
 		const root = Owner();
 		const source = State(root, 1);
-		const doubled = source.map(root, value => value * 2);
+		const doubled = source.$map(root, value => value * 2);
 		const heard: number[] = [];
 		const owners = Array.from({ length: 4 }, () => Owner());
 		for (const owner of owners) doubled.subscribeImmediate(owner, value => { heard.push(value); });

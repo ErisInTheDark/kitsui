@@ -40,7 +40,7 @@ export interface AsyncState<T, E> extends State.Readonly<AsyncResult<T, E>> {
 	 * The latest accepted resolved or rejected result, or `null` before the first settlement.
 	 * Starting a newer evaluation does not clear this State.
 	 */
-	readonly lastSettled: State.Readonly<AsyncSettled<T, E> | null>;
+	readonly $lastSettled: State.Readonly<AsyncSettled<T, E> | null>;
 }
 
 /** A mapped state that can be manually recomputed when external mapping inputs change. */
@@ -65,7 +65,7 @@ declare module "../State" {
 		 * @param options Optional state configuration for the mapped state.
 		 * @returns A new ownerless state with the transformed values.
 		 */
-		map<TMapped> (mapValue: Mapper<T, TMapped>, options?: StateOptions<TMapped>): RecomputableState<TMapped>;
+		$map<TMapped> (mapValue: Mapper<T, TMapped>, options?: StateOptions<TMapped>): RecomputableState<TMapped>;
 
 		/**
 		 * Creates a new state containing the mapped value of this state.
@@ -75,7 +75,7 @@ declare module "../State" {
 		 * @param options Optional state configuration for the mapped state.
 		 * @returns A new state with the transformed values.
 		 */
-		map<TMapped> (owner: Owner, mapValue: Mapper<T, TMapped>, options?: StateOptions<TMapped>): RecomputableState<TMapped>;
+		$map<TMapped> (owner: Owner, mapValue: Mapper<T, TMapped>, options?: StateOptions<TMapped>): RecomputableState<TMapped>;
 
 		/**
 		 * Maps the latest coalesced source value asynchronously.
@@ -84,27 +84,27 @@ declare module "../State" {
 		 * @param mapper Maps a source value with a signal that aborts on supersession or disposal.
 		 * @returns A readonly asynchronous State that begins with the canonical pending value.
 		 */
-		mapAsync<U, E = unknown> (owner: Owner, mapper: (value: T, signal: AbortSignal) => Promise<U>): AsyncState<U, E>;
+		$mapAsync<U, E = unknown> (owner: Owner, mapper: (value: T, signal: AbortSignal) => Promise<U>): AsyncState<U, E>;
 
 		/**
 		 * A boolean state indicating whether the current value is truthy.
 		 * The value is memoized per state instance for efficiency.
 		 */
-		readonly truthy: RecomputableState<boolean>;
+		readonly $truthy: RecomputableState<boolean>;
 
 		/**
 		 * A boolean state indicating whether the current value is falsy.
 		 * The value is memoized per state instance for efficiency.
 		 */
-		readonly falsy: RecomputableState<boolean>;
+		readonly $falsy: RecomputableState<boolean>;
 
 		/**
 		 * Returns a new ownerless state that falls back to a computed value when this state is null, and is otherwise its value.
-		 * Like an ownerless `map`, it must gain an owner before the next tick.
+		 * Like an ownerless `$map`, it must gain an owner before the next tick.
 		 * @param getValue Function invoked to compute the fallback value when needed.
 		 * @param options Optional state configuration for the derived state.
 		 */
-		else<TFallback> (getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
+		$else<TFallback> (getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
 
 		/**
 		 * Returns a new state that falls back to a computed value when this state is null, and is otherwise its value.
@@ -112,36 +112,36 @@ declare module "../State" {
 		 * @param getValue Function invoked to compute the fallback value when needed.
 		 * @param options Optional state configuration for the derived state.
 		 */
-		else<TFallback> (owner: Owner, getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
+		$else<TFallback> (owner: Owner, getValue: () => TFallback, options?: StateOptions<Exclude<T, Nullish> | TFallback>): RecomputableState<Exclude<T, Nullish> | TFallback>;
 
 		/**
 		 * Returns a boolean state that is true while this state's value is strictly equal (===) to `compareValue`.
-		 * A primitive `compareValue` returns one state per this state and value, owned by this state, like `truthy`.
-		 * An object or state `compareValue` returns a new ownerless state that must gain an owner before the next tick, like an ownerless `map`.
+		 * A primitive `compareValue` returns one state per this state and value, owned by this state, like `$truthy`.
+		 * An object or state `compareValue` returns a new ownerless state that must gain an owner before the next tick, like an ownerless `$map`.
 		 * @param compareValue The value or state to compare against.
 		 */
-		equals (compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
+		$equals (compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
 
 		/**
 		 * Returns a new boolean state, owned by `owner`, that is true while this state's value is strictly equal (===) to `compareValue`.
 		 * @param owner The owner responsible for the state's lifecycle.
 		 * @param compareValue The value or state to compare against.
 		 */
-		equals (owner: Owner, compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
+		$equals (owner: Owner, compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
 
 		/**
 		 * Returns a boolean state that is true while this state's value is not strictly equal (!==) to `compareValue`.
-		 * Owned like {@link StateExtensions.equals}: shared per primitive value, otherwise ownerless.
+		 * Owned like {@link StateExtensions.$equals}: shared per primitive value, otherwise ownerless.
 		 * @param compareValue The value or state to compare against.
 		 */
-		notEquals (compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
+		$notEquals (compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
 
 		/**
 		 * Returns a new boolean state, owned by `owner`, that is true while this state's value is not strictly equal (!==) to `compareValue`.
 		 * @param owner The owner responsible for the state's lifecycle.
 		 * @param compareValue The value or state to compare against.
 		 */
-		notEquals (owner: Owner, compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
+		$notEquals (owner: Owner, compareValue: T | State.Readonly<T>): RecomputableState<boolean>;
 	}
 }
 
@@ -258,7 +258,7 @@ function createAsyncMappingState<T, U, E> (
 	const asyncState = createOwnedState<AsyncResult<U, E>>(owner, AsyncPending, graphOptions as StateOptions<AsyncResult<U, E>>) as MutableAsyncState<U, E>;
 	const lastSettled = createOwnedState<AsyncSettled<U, E> | null>(asyncState, null, graphOptions as StateOptions<AsyncSettled<U, E> | null>);
 
-	Object.defineProperty(asyncState, "lastSettled", {
+	Object.defineProperty(asyncState, "$lastSettled", {
 		configurable: false,
 		enumerable: false,
 		value: lastSettled as State.Readonly<AsyncSettled<U, E> | null>,
@@ -390,9 +390,9 @@ const strictNotEquals = (value: unknown, otherValue: unknown): boolean => value 
 
 /**
  * Extends the State class with synchronous and asynchronous mapping and transformation methods.
- * This extension adds the {@link StateExtensions.map}, {@link StateExtensions.mapAsync}, {@link StateExtensions.truthy},
- * {@link StateExtensions.falsy}, {@link StateExtensions.else}, {@link StateExtensions.equals},
- * and {@link StateExtensions.notEquals} methods to all State instances.
+ * This extension adds the {@link StateExtensions.$map}, {@link StateExtensions.$mapAsync}, {@link StateExtensions.$truthy},
+ * {@link StateExtensions.$falsy}, {@link StateExtensions.$else}, {@link StateExtensions.$equals},
+ * and {@link StateExtensions.$notEquals} methods to all State instances.
  * Safe to call multiple times; subsequent calls are no-ops.
  */
 export default function mappingExtension (): void {
@@ -405,7 +405,7 @@ export default function mappingExtension (): void {
 	const StateClass = State.extend<unknown>();
 	const prototype = StateClass.prototype;
 
-	prototype.map = function map<TMapped> (
+	prototype.$map = function map<TMapped> (
 		ownerOrMapValue: Owner | (Mapper<unknown, TMapped>),
 		maybeMapValueOrOptions?: Mapper<unknown, TMapped> | StateOptions<TMapped>,
 		maybeOptions?: StateOptions<TMapped>,
@@ -417,14 +417,14 @@ export default function mappingExtension (): void {
 		return createMappedState(this, null, ownerOrMapValue, maybeMapValueOrOptions as StateOptions<TMapped> | undefined);
 	};
 
-	prototype.mapAsync = function mapAsync<U, E = unknown> (
+	prototype.$mapAsync = function mapAsync<U, E = unknown> (
 		owner: Owner,
 		mapper: (value: unknown, signal: AbortSignal) => Promise<U>,
 	): AsyncState<U, E> {
 		return createAsyncMappingState(this, owner, mapper);
 	};
 
-	Object.defineProperty(prototype, "truthy", {
+	Object.defineProperty(prototype, "$truthy", {
 		configurable: true,
 		enumerable: false,
 		get (this: State<unknown>): RecomputableState<boolean> {
@@ -439,7 +439,7 @@ export default function mappingExtension (): void {
 		},
 	});
 
-	Object.defineProperty(prototype, "falsy", {
+	Object.defineProperty(prototype, "$falsy", {
 		configurable: true,
 		enumerable: false,
 		get (this: State<unknown>): RecomputableState<boolean> {
@@ -454,7 +454,7 @@ export default function mappingExtension (): void {
 		},
 	});
 
-	prototype.else = function orElse<TFallback> (
+	prototype.$else = function orElse<TFallback> (
 		this: State<unknown>,
 		ownerOrGetValue: Owner | (() => TFallback),
 		maybeGetValueOrOptions?: (() => TFallback) | StateOptions<unknown | TFallback>,
@@ -473,11 +473,11 @@ export default function mappingExtension (): void {
 		}, options);
 	} as never;
 
-	prototype.equals = function equals (...args: unknown[]): RecomputableState<boolean> {
+	prototype.$equals = function equals (...args: unknown[]): RecomputableState<boolean> {
 		return comparison("equals", this, args, equalsStates, strictEquals);
 	};
 
-	prototype.notEquals = function notEquals (...args: unknown[]): RecomputableState<boolean> {
+	prototype.$notEquals = function notEquals (...args: unknown[]): RecomputableState<boolean> {
 		return comparison("notEquals", this, args, notEqualsStates, strictNotEquals);
 	};
 }

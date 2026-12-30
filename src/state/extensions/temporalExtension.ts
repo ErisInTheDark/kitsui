@@ -14,7 +14,7 @@ declare module "../State" {
 		 * @param milliseconds The quiet duration in milliseconds. Must be finite and non-negative.
 		 * @returns A debounced readonly derivation that follows the normal implicit-owner lifecycle.
 		 */
-		debounce (milliseconds: number): State.Readonly<T>;
+		$debounce (milliseconds: number): State.Readonly<T>;
 
 		/**
 		 * Creates an explicitly owned readonly state that waits until source changes stop for the requested duration.
@@ -23,7 +23,7 @@ declare module "../State" {
 		 * @param milliseconds The quiet duration in milliseconds. Must be finite and non-negative.
 		 * @returns A debounced readonly derivation owned by the provided owner.
 		 */
-		debounce (owner: Owner, milliseconds: number): State.Readonly<T>;
+		$debounce (owner: Owner, milliseconds: number): State.Readonly<T>;
 
 		/**
 		 * Creates an ownerless readonly state that emits the first queued change immediately and then at most once per interval.
@@ -31,7 +31,7 @@ declare module "../State" {
 		 * @param milliseconds The throttle interval in milliseconds. Must be finite and non-negative.
 		 * @returns A leading-and-trailing readonly derivation that follows the normal implicit-owner lifecycle.
 		 */
-		throttle (milliseconds: number): State.Readonly<T>;
+		$throttle (milliseconds: number): State.Readonly<T>;
 
 		/**
 		 * Creates an explicitly owned readonly state that emits the first queued change immediately and then at most once per interval.
@@ -40,7 +40,7 @@ declare module "../State" {
 		 * @param milliseconds The throttle interval in milliseconds. Must be finite and non-negative.
 		 * @returns A leading-and-trailing readonly derivation owned by the provided owner.
 		 */
-		throttle (owner: Owner, milliseconds: number): State.Readonly<T>;
+		$throttle (owner: Owner, milliseconds: number): State.Readonly<T>;
 	}
 }
 
@@ -178,13 +178,13 @@ export default function temporalExtension (): void {
 	const StateClass = State.extend<unknown>();
 	const prototype = StateClass.prototype;
 
-	prototype.debounce = function debounce (ownerOrMilliseconds: Owner | number, maybeMilliseconds?: number): State.Readonly<unknown> {
+	prototype.$debounce = function debounce (ownerOrMilliseconds: Owner | number, maybeMilliseconds?: number): State.Readonly<unknown> {
 		const owner = isOwner(ownerOrMilliseconds) ? ownerOrMilliseconds : null;
 		const milliseconds = typeof ownerOrMilliseconds === "number" ? ownerOrMilliseconds : maybeMilliseconds as number;
 		return createDebouncedState(this, owner, milliseconds);
 	};
 
-	prototype.throttle = function throttle (ownerOrMilliseconds: Owner | number, maybeMilliseconds?: number): State.Readonly<unknown> {
+	prototype.$throttle = function throttle (ownerOrMilliseconds: Owner | number, maybeMilliseconds?: number): State.Readonly<unknown> {
 		const owner = isOwner(ownerOrMilliseconds) ? ownerOrMilliseconds : null;
 		const milliseconds = typeof ownerOrMilliseconds === "number" ? ownerOrMilliseconds : maybeMilliseconds as number;
 		return createThrottledState(this, owner, milliseconds);

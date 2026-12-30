@@ -7,45 +7,45 @@ declare module "../State" {
 	interface StateExtensions<T> {
 		/**
 		 * Returns a boolean state that is true while this state and every other state are truthy.
-		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `map`.
-		 * Like `map`, its immediate listeners hear each flip at once.
+		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `$map`.
+		 * Like `$map`, its immediate listeners hear each flip at once.
 		 * @param others The other states to combine with this one.
 		 */
-		and (...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
+		$and (...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
 		/**
 		 * @param owner The owner that manages the combined state's lifecycle. Must not be a State.
 		 * @param others The other states to combine with this one.
 		 */
-		and (owner: Owner, ...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
+		$and (owner: Owner, ...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
 
 		/**
 		 * Returns a boolean state that is true while this state or any other state is truthy.
-		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `map`.
-		 * Like `map`, its immediate listeners hear each flip at once.
+		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `$map`.
+		 * Like `$map`, its immediate listeners hear each flip at once.
 		 * @param others The other states to combine with this one.
 		 */
-		or (...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
+		$or (...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
 		/**
 		 * @param owner The owner that manages the combined state's lifecycle. Must not be a State.
 		 * @param others The other states to combine with this one.
 		 */
-		or (owner: Owner, ...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
+		$or (owner: Owner, ...others: State.Readonly<unknown>[]): State.Readonly<boolean>;
 	}
 
 	interface StateStaticExtensions {
 		/**
 		 * Creates a boolean state that is true while every input state is truthy, and true when there are none.
-		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `map`.
+		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `$map`.
 		 * @group Logic
 		 */
-		every: LogicConstructor;
+		$every: LogicConstructor;
 
 		/**
 		 * Creates a boolean state that is true while any input state is truthy, and false when there are none.
-		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `map`.
+		 * A leading owner that is not a State owns it; otherwise it must gain an owner before the next tick, like an ownerless `$map`.
 		 * @group Logic
 		 */
-		some: LogicConstructor;
+		$some: LogicConstructor;
 	}
 }
 
@@ -112,7 +112,7 @@ function logicConstructor (combine: Combine): LogicConstructor {
 }
 
 /**
- * Extends State with boolean combinators: the instance {@link StateExtensions.and} and {@link StateExtensions.or},
+ * Extends State with boolean combinators: the instance {@link StateExtensions.$and} and {@link StateExtensions.$or},
  * and the static `State.every` and `State.some`.
  * Safe to call multiple times; subsequent calls are no-ops.
  */
@@ -125,17 +125,17 @@ export default function logicExtension (): void {
 
 	const prototype = State.extend<unknown>().prototype;
 
-	prototype.and = function and (...args: (Owner | State.Readonly<unknown>)[]): State.Readonly<boolean> {
+	prototype.$and = function and (...args: (Owner | State.Readonly<unknown>)[]): State.Readonly<boolean> {
 		const [owner, others] = splitOwner(args);
 		return createLogicState(owner, [this, ...others], "every");
 	};
 
-	prototype.or = function or (...args: (Owner | State.Readonly<unknown>)[]): State.Readonly<boolean> {
+	prototype.$or = function or (...args: (Owner | State.Readonly<unknown>)[]): State.Readonly<boolean> {
 		const [owner, others] = splitOwner(args);
 		return createLogicState(owner, [this, ...others], "some");
 	};
 
 	const StateWithLogic = State as typeof State & StateStaticExtensions;
-	StateWithLogic.every = logicConstructor("every");
-	StateWithLogic.some = logicConstructor("some");
+	StateWithLogic.$every = logicConstructor("every");
+	StateWithLogic.$some = logicConstructor("some");
 }

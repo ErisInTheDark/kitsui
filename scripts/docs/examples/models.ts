@@ -29,7 +29,7 @@ class Sword extends Fields.define(Owner, "Sword", {
 
 function Stepper (label: string, value: State<number>): Component {
 	const row = Component().class.add(rowStyle)
-	Component("span").text.set(value.map(current => `${label}: ${current}`)).appendTo(row)
+	Component("span").text.set(value.$map(current => `${label}: ${current}`)).appendTo(row)
 	Component("button")
 		.attribute.set("type", "button")
 		.text.set("+1")
@@ -51,7 +51,7 @@ export default function ModelsExample (): Component {
 	Stepper("Runes", sword.$runes).appendTo(root)
 
 	Component("p")
-		.text.set(State.Group(root, { damage: sword.$damage, rating: sword.$rating }).map(({ damage, rating }) => `Damage ${damage}, ${rating}`))
+		.text.set(State.Group(root, { damage: sword.$damage, rating: sword.$rating }).$map(({ damage, rating }) => `Damage ${damage}, ${rating}`))
 		.appendTo(root)
 
 	// A plugin: while the whetstone is on, every sword hits harder. Disposing its owner unloads it.

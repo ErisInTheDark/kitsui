@@ -34,12 +34,12 @@ describe("kitsui entrypoint", () => {
 		expect(typeof component.appendTo).toBe("function");
 		expect(component.event).toBe(component.event);
 		expect(component.text).toBe(component.text);
-		expect(typeof state.debounce).toBe("function");
-		expect(typeof state.map).toBe("function");
-		expect(typeof state.mapAsync).toBe("function");
-		expect(typeof state.throttle).toBe("function");
+		expect(typeof state.$debounce).toBe("function");
+		expect(typeof state.$map).toBe("function");
+		expect(typeof state.$mapAsync).toBe("function");
+		expect(typeof state.$throttle).toBe("function");
 		expect(kitsui.AsyncPending).toEqual({ type: "pending" });
 		expect(Object.isFrozen(kitsui.AsyncPending)).toBe(true);
-		expect(state.truthy).toBeInstanceOf(kitsui.State);
+		expect(state.$truthy).toBeInstanceOf(kitsui.State);
 	});
 });

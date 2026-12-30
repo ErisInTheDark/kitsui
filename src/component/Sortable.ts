@@ -20,10 +20,10 @@ export interface Sortable<
 	TItem extends Component = Component,
 	K extends PropertyKey = number,
 > {
-	readonly dragging: State.Readonly<SortableDraggableItem<TItem> | null>;
+	readonly $dragging: State.Readonly<SortableDraggableItem<TItem> | null>;
 	readonly items: State.Readonly<readonly T[]>;
-	readonly phase: State.Readonly<"idle" | "sorting">;
-	readonly preview: State.Readonly<readonly T[]>;
+	readonly $phase: State.Readonly<"idle" | "sorting">;
+	readonly $preview: State.Readonly<readonly T[]>;
 	cancel (): void;
 	dispose (): void;
 }
@@ -233,10 +233,10 @@ export class SortableController<
 	TItem extends Component = Component,
 	K extends PropertyKey = number,
 > implements Sortable<T, TItem, K> {
-	readonly dragging: State<SortableDraggableItem<TItem> | null>;
+	readonly $dragging: State<SortableDraggableItem<TItem> | null>;
 	readonly items: State<readonly T[]>;
-	readonly phase: State<"idle" | "sorting">;
-	readonly preview: State<readonly T[]>;
+	readonly $phase: State<"idle" | "sorting">;
+	readonly $preview: State<readonly T[]>;
 
 	private readonly recordsByKey = new Map<K, SortableRecord<T, TItem, K>>();
 	private cleanupDisposeEvent: CleanupFunction = noop;
@@ -252,9 +252,9 @@ export class SortableController<
 	) {
 		const initial = isStateLike<readonly T[]>(input) ? input.value : input;
 		this.items = createOwnedState<readonly T[]>(component, [], { equals: sameItems });
-		this.preview = createOwnedState<readonly T[]>(component, [], { equals: sameItems });
-		this.phase = createOwnedState<"idle" | "sorting">(component, "idle");
-		this.dragging = createOwnedState<SortableDraggableItem<TItem> | null>(component, null);
+		this.$preview = createOwnedState<readonly T[]>(component, [], { equals: sameItems });
+		this.$phase = createOwnedState<"idle" | "sorting">(component, "idle");
+		this.$dragging = createOwnedState<SortableDraggableItem<TItem> | null>(component, null);
 
 		sortableRegistryFor(component.element.ownerDocument).add(this);
 		const handleDispose = () => {
@@ -351,10 +351,10 @@ export class SortableController<
 		};
 		setActiveSession(session);
 
-		this.phase.set("sorting");
-		this.dragging.set(record.component);
+		this.$phase.set("sorting");
+		this.$dragging.set(record.component);
 		this.previewOrder = [...this.currentOrder];
-		this.preview.set(valuesFromRecords(this.recordsByKey, this.previewOrder));
+		this.$preview.set(valuesFromRecords(this.recordsByKey, this.previewOrder));
 		this.placePlaceholder(this, session.targetIndex);
 		this.handleDragMove(detail);
 		DOMTree.physical.remove(record.component.element);
@@ -416,9 +416,9 @@ export class SortableController<
 		session.targetIndex = this.resolveInsertionIndex(session, point);
 		this.placePlaceholder(this, session.targetIndex);
 		this.previewOrder = this.previewOrderForSession(session, session.targetIndex);
-		this.preview.set(this.previewValuesForSession(session));
-		this.phase.set("sorting");
-		this.dragging.set(session.dragging as never);
+		this.$preview.set(this.previewValuesForSession(session));
+		this.$phase.set("sorting");
+		this.$dragging.set(session.dragging as never);
 	}
 
 	private cleanupSession (): void {
@@ -430,14 +430,14 @@ export class SortableController<
 		session.placeholder?.remove();
 		session.placeholder = null;
 		session.target.clearPreviewFromSession(session);
-		session.source.phase.set("idle");
-		session.source.dragging.set(null);
+		session.source.$phase.set("idle");
+		session.source.$dragging.set(null);
 		session.source.previewOrder = [...session.source.currentOrder];
-		session.source.preview.set(valuesFromRecords(session.source.recordsByKey, session.source.previewOrder));
+		session.source.$preview.set(valuesFromRecords(session.source.recordsByKey, session.source.previewOrder));
 
 		if (session.target !== session.source) {
-			session.target.phase.set("idle");
-			session.target.dragging.set(null);
+			session.target.$phase.set("idle");
+			session.target.$dragging.set(null);
 		}
 
 		clearActiveSession(session);
@@ -458,16 +458,16 @@ export class SortableController<
 
 		session.placeholder?.remove();
 		session.placeholder = null;
-		session.source.phase.set("idle");
-		session.source.dragging.set(null);
+		session.source.$phase.set("idle");
+		session.source.$dragging.set(null);
 		session.source.previewOrder = [...session.source.currentOrder];
-		session.source.preview.set(valuesFromRecords(session.source.recordsByKey, session.source.previewOrder));
+		session.source.$preview.set(valuesFromRecords(session.source.recordsByKey, session.source.previewOrder));
 
 		if (session.target !== session.source) {
-			session.target.phase.set("idle");
-			session.target.dragging.set(null);
+			session.target.$phase.set("idle");
+			session.target.$dragging.set(null);
 			session.target.previewOrder = [...session.target.currentOrder];
-			session.target.preview.set(valuesFromRecords(session.target.recordsByKey, session.target.previewOrder));
+			session.target.$preview.set(valuesFromRecords(session.target.recordsByKey, session.target.previewOrder));
 		}
 
 		clearActiveSession(session);
@@ -481,7 +481,7 @@ export class SortableController<
 	}
 
 	private cancelDragSession (session: ActiveSortSession<any, any, any>): void {
-		if (session.dragging.draggable.phase.value !== "idle") {
+		if (session.dragging.draggable.$phase.value !== "idle") {
 			session.dragging.draggable.cancel();
 			return;
 		}
@@ -491,11 +491,11 @@ export class SortableController<
 
 	private clearPreviewFromSession (session: ActiveSortSession<any, any, any>): void {
 		this.previewOrder = [...this.currentOrder];
-		this.preview.set(valuesFromRecords(this.recordsByKey, this.previewOrder));
+		this.$preview.set(valuesFromRecords(this.recordsByKey, this.previewOrder));
 
 		if (session.target === this && session.source !== this) {
-			this.phase.set("idle");
-			this.dragging.set(null);
+			this.$phase.set("idle");
+			this.$dragging.set(null);
 		}
 	}
 
@@ -595,12 +595,12 @@ export class SortableController<
 		const session = activeSessionForSortable(this);
 		if (session && session === sessionBeforeSync && session.target === this) {
 			this.previewOrder = this.mergeActivePreviewOrder(session);
-			this.preview.set(this.previewValuesForSession(session));
+			this.$preview.set(this.previewValuesForSession(session));
 			this.placePlaceholder(this, session.targetIndex);
 		}
 		else {
 			this.previewOrder = [...this.currentOrder];
-			this.preview.set(committedItems);
+			this.$preview.set(committedItems);
 		}
 	}
 

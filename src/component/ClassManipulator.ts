@@ -336,7 +336,7 @@ export class ClassManipulator<OWNER extends Owner> {
 	 * @param style The animated style to follow, or nothing to follow every `animate` on this element.
 	 * @returns The same readonly state on every call for the same style.
 	 */
-	animating (style?: Style.Class): State.Readonly<boolean> {
+	$animating (style?: Style.Class): State.Readonly<boolean> {
 		if (style === undefined) {
 			return this.anyAnimatingState ??= State(this.owner, (this.animatingClassNames?.size ?? 0) > 0);
 		}

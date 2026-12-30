@@ -22,7 +22,7 @@ function setup (lazy = false) {
 		selects++;
 		return value === "a" ? a : b;
 	};
-	const forward = lazy ? key.lazyForward(owner, select) : key.forward(owner, select);
+	const forward = lazy ? key.$lazyForward(owner, select) : key.$forward(owner, select);
 	return { a, b, forward, key, owner, selects: () => selects };
 }
 
@@ -64,7 +64,7 @@ describe("State.forward", () => {
 		const key = State<"a" | "b">(owner, "a");
 		const a = State(owner, { n: 1 });
 		const b = State(owner, { n: 1 }, { equals: (x, y) => x.n === y.n });
-		const forward = key.forward(owner, value => value === "a" ? a : b);
+		const forward = key.$forward(owner, value => value === "a" ? a : b);
 		let heard = 0;
 		forward.subscribeImmediate(owner, () => heard++);
 
@@ -109,7 +109,7 @@ describe("State.forward", () => {
 		const owner = Owner();
 		const key = State(owner, 0);
 		const fixed = State.Readonly(4);
-		const forward = key.forward(owner, () => fixed);
+		const forward = key.$forward(owner, () => fixed);
 
 		expect(forward.isMutable()).toBe(false);
 		expect(reportedMessages(() => (forward as unknown as State<number>).set(1))).toEqual(["forward: the selected state is readonly."]);
@@ -123,11 +123,11 @@ describe("State.forward", () => {
 		let ownerless!: State<number>;
 		let selectless!: State<number>;
 		let unpicked!: State<number>;
-		expect(reportedMessages(() => ownerless = key.forward(null as never, () => key))).toEqual(["forward: owner must be an Owner."]);
-		expect(reportedMessages(() => selectless = key.forward(owner, null as never))).toEqual(["forward: select must be a function."]);
+		expect(reportedMessages(() => ownerless = key.$forward(null as never, () => key))).toEqual(["forward: owner must be an Owner."]);
+		expect(reportedMessages(() => selectless = key.$forward(owner, null as never))).toEqual(["forward: select must be a function."]);
 		expect([ownerless.value, ownerless.isMutable(), selectless.value]).toEqual([3, false, 3]);
 
-		expect(reportedMessages(() => unpicked = key.forward(owner, () => 1 as never))).toEqual(["forward: select must return a state or a list of states."]);
+		expect(reportedMessages(() => unpicked = key.$forward(owner, () => 1 as never))).toEqual(["forward: select must return a state or a list of states."]);
 		expect(unpicked.value).toBeNull();
 		expect(unpicked.isMutable()).toBe(false);
 	});
@@ -139,7 +139,7 @@ describe("State.forward", () => {
 		const b = State(sources, 2);
 		let selects = 0;
 		const scope = Owner();
-		const forward = key.forward(scope, value => (selects++, value === "a" ? a : b));
+		const forward = key.$forward(scope, value => (selects++, value === "a" ? a : b));
 		forward.subscribe(scope, () => { });
 		expect(linksOf(a)).toHaveLength(1);
 		expect(linksOf(key)).toHaveLength(1);
@@ -210,7 +210,7 @@ describe("State.forward", () => {
 		const owner = Owner();
 		const outerKey = State(owner, 0);
 		const { a, forward, key } = setup();
-		const outer = outerKey.forward(owner, () => forward);
+		const outer = outerKey.$forward(owner, () => forward);
 		expect(linksOf(key)).toBeNull();
 
 		const heard: number[] = [];
@@ -273,7 +273,7 @@ describe("State.forward", () => {
 			const Clock = Fields.define(Owner, `ForwardClock${clocks++}`, { derived: { now: { checks: { now: () => now }, get: () => now } } }) as unknown as new () => { readonly $now: State<number> };
 			const parts = setup();
 			const clock = new Clock();
-			const forward = parts.key.forward(parts.owner, (value: string) => value === "a" ? clock.$now : parts.b);
+			const forward = parts.key.$forward(parts.owner, (value: string) => value === "a" ? clock.$now : parts.b);
 			(forward as unknown as { _link (owner: Owner, link: StateLink<unknown>): void })._link(parts.owner, new LazyReader());
 			expect([forward.value, forward.value]).toEqual([1, 1]);
 			now = 2;
@@ -381,7 +381,7 @@ describe("State.forward", () => {
 				const pickOwner = Owner();
 				const pick = State(pickOwner, 1);
 				const key = State(0);
-				const forward = key.forward(() => pick);
+				const forward = key.$forward(() => pick);
 				expect(forward.owner.get()).toBeNull();
 
 				const subscriber = Owner();
@@ -405,7 +405,7 @@ describe("State.forward", () => {
 			const capture = captureOrphanCheck();
 			try {
 				const owner = Owner();
-				const forward = State(owner, 0).forward(() => State(owner, 1));
+				const forward = State(owner, 0).$forward(() => State(owner, 1));
 				expect((capture.orphanError() as { orphan?: unknown }).orphan).toBe(forward);
 				owner.dispose();
 			} finally {
@@ -423,7 +423,7 @@ describe("State.forward to a list", () => {
 		const c = State(owner, 3);
 		const picked = State<readonly State<number>[]>(owner, [a, b]);
 		let selects = 0;
-		const forward = picked.forward(owner, states => (selects++, states));
+		const forward = picked.$forward(owner, states => (selects++, states));
 		return { a, b, c, forward, owner, picked, selects: () => selects };
 	}
 
@@ -444,7 +444,7 @@ describe("State.forward to a list", () => {
 		const plain = State(owner, 1);
 		const loose = State(owner, { n: 1 }, { equals: (x, y) => x.n === y.n });
 		const key = State(owner, 0);
-		const forward = key.forward(owner, () => [plain, loose] as const);
+		const forward = key.$forward(owner, () => [plain, loose] as const);
 		const heard: Array<readonly [number, { n: number }]> = [];
 		forward.subscribeImmediate(owner, value => heard.push(value));
 
@@ -501,14 +501,14 @@ describe("State.forward to a list", () => {
 		expect(reportedMessages(() => (forward as unknown as State<number[]>).set([1]))).toEqual(["forward: the selected state is readonly."]);
 
 		const key = State(owner, 0);
-		const mixed = key.forward(owner, value => (value === 0 ? [a] : a) as never);
+		const mixed = key.$forward(owner, value => (value === 0 ? [a] : a) as never);
 		key.set(1);
 		let value: unknown;
 		expect(reportedMessages(() => value = mixed.value)).toEqual(["forward: select must keep returning a list of states."]);
 		expect(value).toEqual([]);
 
 		let listed!: State.Readonly<unknown>;
-		expect(reportedMessages(() => listed = key.forward(owner, () => [1] as never))).toEqual(["forward: select must return a state or a list of states."]);
+		expect(reportedMessages(() => listed = key.$forward(owner, () => [1] as never))).toEqual(["forward: select must return a state or a list of states."]);
 		expect(listed.value).toEqual([]);
 	});
 
@@ -517,7 +517,7 @@ describe("State.forward to a list", () => {
 		const a = State(sources, 1);
 		const picked = State<readonly State<number>[]>(sources, [a]);
 		const scope = Owner();
-		picked.forward(scope, states => states).subscribe(scope, () => { });
+		picked.$forward(scope, states => states).subscribe(scope, () => { });
 		expect(linksOf(a)).toHaveLength(1);
 		scope.dispose();
 		expect(linksOf(a)).toBeNull();

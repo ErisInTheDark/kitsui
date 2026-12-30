@@ -56,9 +56,9 @@ describe("Draggable", () => {
 		try {
 			expect(composed).toBe(component);
 			expect(composed.draggable).toBe(first);
-			expect(first.phase.value).toBe("idle");
-			expect(first.active.value).toBe(false);
-			expect(first.pending.value).toBe(false);
+			expect(first.$phase.value).toBe("idle");
+			expect(first.$active.value).toBe(false);
+			expect(first.$pending.value).toBe(false);
 		}
 		finally {
 			component.remove();
@@ -71,14 +71,14 @@ describe("Draggable", () => {
 		try {
 			component.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 
-			expect(component.draggable.phase.value).toBe("pending");
-			expect(component.draggable.pending.value).toBe(true);
+			expect(component.draggable.$phase.value).toBe("pending");
+			expect(component.draggable.$pending.value).toBe(true);
 
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 3, clientY: 4 }));
 
-			expect(component.draggable.phase.value, "movement below threshold should stay pending").toBe("dragging");
-			expect(component.draggable.active.value).toBe(true);
-			expect(component.draggable.position.value?.offset).toEqual({ x: 3, y: 4 });
+			expect(component.draggable.$phase.value, "movement below threshold should stay pending").toBe("dragging");
+			expect(component.draggable.$active.value).toBe(true);
+			expect(component.draggable.$position.value?.offset).toEqual({ x: 3, y: 4 });
 		}
 		finally {
 			component.remove();
@@ -92,8 +92,8 @@ describe("Draggable", () => {
 			component.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 3, clientY: 4 }));
 
-			expect(component.draggable.phase.value).toBe("pending");
-			expect(component.draggable.active.value).toBe(false);
+			expect(component.draggable.$phase.value).toBe("pending");
+			expect(component.draggable.$active.value).toBe(false);
 		}
 		finally {
 			component.remove();
@@ -108,17 +108,17 @@ describe("Draggable", () => {
 
 		try {
 			rejected.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
-			expect(rejected.draggable.phase.value).toBe("idle");
+			expect(rejected.draggable.$phase.value).toBe("idle");
 
 			accepted.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
-			expect(accepted.draggable.phase.value).toBe("dragging");
+			expect(accepted.draggable.$phase.value).toBe("dragging");
 
 			accepted.draggable.cancel();
-			expect(accepted.draggable.phase.value).toBe("idle");
+			expect(accepted.draggable.$phase.value).toBe("idle");
 
 			accepted.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 			accepted.draggable.end();
-			expect(accepted.draggable.phase.value).toBe("idle");
+			expect(accepted.draggable.$phase.value).toBe("idle");
 		}
 		finally {
 			rejected.remove();
@@ -132,7 +132,7 @@ describe("Draggable", () => {
 		component.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 		component.remove();
 
-		expect(component.draggable.phase.disposed).toBe(true);
+		expect(component.draggable.$phase.disposed).toBe(true);
 		expect(() => {
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 10, clientY: 10 }));
 		}).not.toThrow();
@@ -159,7 +159,7 @@ describe("Draggable", () => {
 		expect(() => {
 			component.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 		}).not.toThrow();
-		expect(component.draggable.phase.disposed).toBe(true);
+		expect(component.draggable.$phase.disposed).toBe(true);
 	});
 
 	it("does not dispatch DragMove after DragStart cancels the drag", () => {
@@ -179,7 +179,7 @@ describe("Draggable", () => {
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 4, clientY: 0 }));
 
 			expect(events).toEqual(["start"]);
-			expect(component.draggable.phase.value).toBe("idle");
+			expect(component.draggable.$phase.value).toBe("idle");
 		}
 		finally {
 			component.remove();
@@ -199,7 +199,7 @@ describe("Draggable", () => {
 			component.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 			document.dispatchEvent(pointerEvent("pointermove", { clientX: 10, clientY: 0 }));
 
-			expect(component.draggable.phase.value).toBe("idle");
+			expect(component.draggable.$phase.value).toBe("idle");
 			expect(move).not.toHaveBeenCalled();
 		}
 		finally {
@@ -241,7 +241,7 @@ describe("Draggable", () => {
 			expect(capture).toHaveBeenCalledWith(1);
 			expect(move).toHaveBeenCalledOnce();
 			expect(end).toHaveBeenCalledOnce();
-			expect(component.draggable.phase.value).toBe("idle");
+			expect(component.draggable.$phase.value).toBe("idle");
 		}
 		finally {
 			component.remove();
@@ -257,7 +257,7 @@ describe("Draggable", () => {
 		try {
 			component.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 15, clientY: 18 }));
 
-			const preview = component.draggable.preview.value;
+			const preview = component.draggable.$preview.value;
 			expect(preview).toBeDefined();
 			expect(preview).not.toBe(component);
 			expect(preview!.element.textContent).toBe("Drag me");
@@ -280,7 +280,7 @@ describe("Draggable", () => {
 
 			document.dispatchEvent(pointerEvent("pointerup", { clientX: 25, clientY: 28 }));
 
-			expect(component.draggable.preview.value).toBeNull();
+			expect(component.draggable.$preview.value).toBeNull();
 			expect(preview!.disposed).toBe(true);
 		}
 		finally {
@@ -299,12 +299,12 @@ describe("Draggable", () => {
 
 		try {
 			custom.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
-			expect(custom.draggable.preview.value).toBe(customPreview);
+			expect(custom.draggable.$preview.value).toBe(customPreview);
 			custom.draggable.cancel();
 			expect(customPreview.disposed).toBe(true);
 
 			disabled.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
-			expect(disabled.draggable.preview.value).toBeNull();
+			expect(disabled.draggable.$preview.value).toBeNull();
 		}
 		finally {
 			custom.remove();
@@ -322,7 +322,7 @@ describe("Draggable", () => {
 			expect(reportedMessages(() => {
 				component.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 			})).toEqual(["Draggable preview must return an ownerless, unplaced Component."]);
-			expect(component.draggable.preview.value).toBeNull();
+			expect(component.draggable.$preview.value).toBeNull();
 			expect([placed.disposed, placed.element.isConnected]).toEqual([false, true]);
 			component.draggable.cancel();
 		}
@@ -356,7 +356,7 @@ describe("Draggable", () => {
 				captureElement.dispatchEvent(pointerEvent("lostpointercapture", { clientX: 0, clientY: 0 }));
 			}).not.toThrow();
 			expect(cancel).toHaveBeenCalledOnce();
-			expect(component.draggable.phase.value).toBe("idle");
+			expect(component.draggable.$phase.value).toBe("idle");
 		}
 		finally {
 			component.remove();
@@ -393,7 +393,7 @@ describe("Draggable", () => {
 			});
 
 			expect(events).toEqual(["requested", "start", "move", "end"]);
-			expect(component.draggable.phase.value).toBe("idle");
+			expect(component.draggable.$phase.value).toBe("idle");
 
 			component.remove();
 			expect(cleanup).toHaveBeenCalledOnce();
@@ -413,8 +413,8 @@ describe("Draggable", () => {
 			first.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 			second.element.dispatchEvent(pointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
 
-			expect(first.draggable.phase.value).toBe("pending");
-			expect(second.draggable.phase.value).toBe("idle");
+			expect(first.draggable.$phase.value).toBe("pending");
+			expect(second.draggable.$phase.value).toBe("idle");
 		}
 		finally {
 			first.remove();

@@ -35,7 +35,7 @@ const exampleStyle = Style.Class("sortable-example", {
 function renderItem (item: State.Readonly<Item>, _key: string, _index: number): Component {
 	return Component("button")
 		.class.add(rowStyle)
-		.text.set(item.map(value => value.label))
+		.text.set(item.$map(value => value.label))
 }
 
 function placeholder (_component: Component & DraggableExtensions, _key: string): Component {

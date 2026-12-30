@@ -34,7 +34,7 @@ function RadioGroup (title: string, options: string[]): RadioGroup {
 			.attribute.set("type", "radio")
 			.attribute.set("name", groupName)
 			.attribute.set("value", option)
-			.attribute.bind(selection.map(v => v === option), "checked")
+			.attribute.bind(selection.$map(v => v === option), "checked")
 			.event.owned.on.change(event => {
 				if (event.component.element.checked) {
 					selection.set(option)
@@ -74,7 +74,7 @@ export default function StateGroupExample (): Component {
 				verb: verb.selection,
 				object: object.selection,
 			})
-			.map(({ subject, verb, object }) => `${subject} ${verb} ${object}.`))
+			.$map(({ subject, verb, object }) => `${subject} ${verb} ${object}.`))
 		.appendTo(root)
 
 	return root

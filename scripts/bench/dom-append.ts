@@ -61,7 +61,7 @@ function buildTree ({ kitsui: { Component, State }, styles: [boxStyle, rowStyle,
 				.attribute.set("data-row", String(row))
 				.append(
 					Component("span").class.add(labelStyle).text.set("Label"),
-					Component("span").text.set(level.map(box, value => `${value + row}`)),
+					Component("span").text.set(level.$map(box, value => `${value + row}`)),
 				)
 				.appendTo(list);
 			count += 3;

@@ -39,7 +39,7 @@ function part (): Component {
 describe("descendants", () => {
 	it("lists marked descendants as they are appended and removed, at any depth", () => {
 		const host = root();
-		const $parts = host.descendants(owner(), Part);
+		const $parts = host.$descendants(owner(), Part);
 		const first = part().appendTo(host);
 		const wrapper = Component("div").appendTo(host);
 		const deep = part().appendTo(wrapper);
@@ -58,14 +58,14 @@ describe("descendants", () => {
 		const host = root();
 		const existing = part().appendTo(Component("div").appendTo(host));
 
-		expect(host.descendants(owner(), Part).value).toEqual([existing]);
+		expect(host.$descendants(owner(), Part).value).toEqual([existing]);
 	});
 
 	it("follows an intermediate wrapper moving between roots", () => {
 		const left = root();
 		const right = root();
-		const $left = left.descendants(owner(), Part);
-		const $right = right.descendants(owner(), Part);
+		const $left = left.$descendants(owner(), Part);
+		const $right = right.$descendants(owner(), Part);
 		const wrapper = Component("div").appendTo(left);
 		const inner = part().appendTo(Component("div").appendTo(wrapper));
 
@@ -78,7 +78,7 @@ describe("descendants", () => {
 
 	it("counts a tree built detached once it lands under the root", () => {
 		const host = root();
-		const $parts = host.descendants(owner(), Part);
+		const $parts = host.$descendants(owner(), Part);
 		const card = Component("div");
 		const inner = part().appendTo(card);
 
@@ -91,7 +91,7 @@ describe("descendants", () => {
 	it("watches a detached root", () => {
 		const detached = Component("div");
 		cleanups.push(() => detached.remove());
-		const $parts = detached.descendants(owner(), Part);
+		const $parts = detached.$descendants(owner(), Part);
 		const inner = part().appendTo(detached);
 
 		expect($parts.value).toEqual([inner]);
@@ -99,7 +99,7 @@ describe("descendants", () => {
 
 	it("counts a mark added after placement on the next microtask", async () => {
 		const host = root();
-		const $parts = host.descendants(owner(), Part);
+		const $parts = host.$descendants(owner(), Part);
 		const span = Component("span").appendTo(host);
 
 		span.and(Part);
@@ -111,7 +111,7 @@ describe("descendants", () => {
 
 	it("keeps tree order", () => {
 		const host = root();
-		const $parts = host.descendants(owner(), Part);
+		const $parts = host.$descendants(owner(), Part);
 		const later = part().appendTo(host);
 		const earlier = part();
 		host.prepend(earlier);
@@ -122,7 +122,7 @@ describe("descendants", () => {
 	it("applies transaction moves when the transaction commits", () => {
 		const left = root();
 		const right = root();
-		const $right = right.descendants(owner(), Part);
+		const $right = right.$descendants(owner(), Part);
 		const moved = part().appendTo(left);
 
 		const transaction = beginDOMTreeTransaction();
@@ -138,8 +138,8 @@ describe("descendants", () => {
 		const nested = Component("div").and(Tooltip).and(Part).appendTo(host);
 		const outer = part().appendTo(host);
 		const inner = part().appendTo(nested);
-		const $all = host.descendants(owner(), Part);
-		const $scoped = host.descendants(owner(), Part, { until: Tooltip });
+		const $all = host.$descendants(owner(), Part);
+		const $scoped = host.$descendants(owner(), Part, { until: Tooltip });
 
 		expect($all.value).toEqual([nested, inner, outer]);
 		expect($scoped.value).toEqual([nested, outer]);
@@ -155,7 +155,7 @@ describe("descendants", () => {
 		const host = root();
 		const wrapper = Component("div").appendTo(host);
 		const inner = part().appendTo(wrapper);
-		const $scoped = host.descendants(owner(), Part, { until: Tooltip });
+		const $scoped = host.$descendants(owner(), Part, { until: Tooltip });
 
 		expect($scoped.value).toEqual([inner]);
 
@@ -167,7 +167,7 @@ describe("descendants", () => {
 	it("publishes moves made by a listener during an update in the same pass", () => {
 		const host = root();
 		const queryOwner = owner();
-		const $parts = host.descendants(queryOwner, Part);
+		const $parts = host.$descendants(queryOwner, Part);
 		$parts.subscribeImmediate(queryOwner, parts => {
 			if (parts.length === 1) part().appendTo(host);
 		});
@@ -179,14 +179,14 @@ describe("descendants", () => {
 	it("empties when the root disposes and stops when its owner cleans up", () => {
 		const host = root();
 		const queryOwner = owner();
-		const $parts = host.descendants(queryOwner, Part);
+		const $parts = host.$descendants(queryOwner, Part);
 		part().appendTo(host);
 
 		host.remove();
 		expect($parts.value).toEqual([]);
 
 		const other = root();
-		const $other = other.descendants(queryOwner, Part);
+		const $other = other.$descendants(queryOwner, Part);
 		queryOwner.dispose();
 		expect($other.disposed).toBe(true);
 		expect(() => part().appendTo(other)).not.toThrow();
@@ -200,8 +200,8 @@ describe("ancestor and ancestors", () => {
 		const span = Component("span").appendTo(inner);
 		const queryOwner = owner();
 
-		expect(span.ancestor(queryOwner, Tooltip).value).toBe(inner);
-		expect(span.ancestors(queryOwner, Tooltip).value).toEqual([inner, outer]);
+		expect(span.$ancestor(queryOwner, Tooltip).value).toBe(inner);
+		expect(span.$ancestors(queryOwner, Tooltip).value).toEqual([inner, outer]);
 	});
 
 	it("follows an ancestor subtree moving under a different marked ancestor", () => {
@@ -209,7 +209,7 @@ describe("ancestor and ancestors", () => {
 		const right = root().and(Tooltip);
 		const wrapper = Component("div").appendTo(left);
 		const span = Component("span").appendTo(wrapper);
-		const $tooltip = span.ancestor(owner(), Tooltip);
+		const $tooltip = span.$ancestor(owner(), Tooltip);
 
 		expect($tooltip.value).toBe(left);
 
@@ -223,7 +223,7 @@ describe("ancestor and ancestors", () => {
 		const outer = root().and(Tooltip);
 		const wrapper = Component("div").appendTo(left);
 		const span = Component("span").appendTo(wrapper);
-		const $ancestors = span.ancestors(owner(), Tooltip);
+		const $ancestors = span.$ancestors(owner(), Tooltip);
 
 		wrapper.appendTo(right);
 		expect($ancestors.value).toEqual([]);
@@ -235,7 +235,7 @@ describe("ancestor and ancestors", () => {
 	it("counts an ancestor marked after the query starts", async () => {
 		const host = root();
 		const span = Component("span").appendTo(host);
-		const $tooltip = span.ancestor(owner(), Tooltip);
+		const $tooltip = span.$ancestor(owner(), Tooltip);
 
 		expect($tooltip.value).toBeNull();
 
@@ -247,7 +247,7 @@ describe("ancestor and ancestors", () => {
 	it("empties when the watched component disposes", () => {
 		const host = root().and(Tooltip);
 		const span = Component("span").appendTo(host);
-		const $ancestors = span.ancestors(owner(), Tooltip);
+		const $ancestors = span.$ancestors(owner(), Tooltip);
 
 		span.remove();
 		expect($ancestors.value).toEqual([]);

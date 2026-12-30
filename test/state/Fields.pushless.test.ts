@@ -156,7 +156,7 @@ describe("Fields: a watched volatile derived returning a new unequal value each 
 
 	it("is heard once per write through a map", async () => {
 		const human = makeHuman();
-		const watch = (owner: Owner, heard: () => void) => human.$bonuses.map(owner, (bonuses: Map<string, number>) => [...bonuses.values()]).subscribe(owner, heard);
+		const watch = (owner: Owner, heard: () => void) => human.$bonuses.$map(owner, (bonuses: Map<string, number>) => [...bonuses.values()]).subscribe(owner, heard);
 		expect(await hearAfterWrite(watch, () => human.base = 2)).toBe(1);
 	});
 
@@ -176,7 +176,7 @@ describe("Fields: a watched volatile derived returning a new unequal value each 
 		}) as any;
 		const Holder = Fields.define(Owner, `FreshHolder${serial++}`, {
 			derived: { effects: { reads: ["picked"], get: (self: Slots) => [...self.picked] } },
-			forward: { picked: (self: Slots) => self.$items.forward(self, (items: Slots[]) => items.map(item => item.$effect)) },
+			forward: { picked: (self: Slots) => self.$items.$forward(self, (items: Slots[]) => items.map(item => item.$effect)) },
 			state: { items: [] as Slots[] },
 		}) as any;
 		const holder = new Holder();
@@ -195,7 +195,7 @@ describe("Fields: flushes that keep scheduling each other", () => {
 		}) as any;
 		const Human = Fields.define(Owner, humanName, {
 			derived: { effects: { reads: ["picked"], get: (self: Slots) => [...self.picked] } },
-			forward: { picked: (self: Slots) => self.$items.forward(self, (items: Slots[]) => items.map(item => item.$effect)) },
+			forward: { picked: (self: Slots) => self.$items.$forward(self, (items: Slots[]) => items.map(item => item.$effect)) },
 			state: { heard: 0, items: [] as Slots[] },
 		}) as any;
 		const human = new Human();
