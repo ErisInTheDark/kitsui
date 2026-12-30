@@ -51,7 +51,7 @@ export class ArrayStateView<T> extends Collection<T> {
 
 		this.sync();
 		this.stop = this.state.subscribeImmediateUnbound(() => {
-			this.batch(() => this.apply(this.read()));
+			this.syncItems(this.items, this.read());
 			this.remember();
 		});
 	}
@@ -81,41 +81,5 @@ export class ArrayStateView<T> extends Collection<T> {
 	private read (): readonly T[] {
 		const value = this.state.value;
 		return Array.isArray(value) ? value : [];
-	}
-
-	/** Turns the stretch where `next` differs from the current items into replacements, then removals or insertions. */
-	private apply (next: readonly T[]): void {
-		const items = this.items;
-		let start = 0;
-		while (start < items.length && start < next.length && Object.is(items[start], next[start])) {
-			start++;
-		}
-
-		let oldEnd = items.length;
-		let newEnd = next.length;
-		while (oldEnd > start && newEnd > start && Object.is(items[oldEnd - 1], next[newEnd - 1])) {
-			oldEnd--;
-			newEnd--;
-		}
-
-		const replaced = Math.min(oldEnd - start, newEnd - start);
-		for (let offset = 0; offset < replaced; offset++) {
-			const index = start + offset;
-			const previous = items[index];
-			if (!Object.is(previous, next[index])) {
-				items[index] = next[index];
-				this.emitReplace(index, next[index], previous);
-			}
-		}
-
-		for (let index = oldEnd - 1; index >= start + replaced; index--) {
-			const [item] = items.splice(index, 1);
-			this.emitRemove(index, item);
-		}
-
-		for (let index = start + replaced; index < newEnd; index++) {
-			items.splice(index, 0, next[index]);
-			this.emitInsert(index, next[index]);
-		}
 	}
 }

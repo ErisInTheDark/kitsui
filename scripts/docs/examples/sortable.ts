@@ -32,39 +32,39 @@ const exampleStyle = Style.Class("sortable-example", {
 	gap: "12px",
 })
 
-function renderItem (item: State.Readonly<Item>, _key: string, _index: number): Component {
+function renderItem (item: State.Readonly<Item>): Component {
 	return Component("button")
 		.class.add(rowStyle)
 		.text.set(item.$map(value => value.label))
 }
 
-function placeholder (_component: Component & DraggableExtensions, _key: string): Component {
+function placeholder (_component: Component & DraggableExtensions): Component {
 	return Component()
 		.class.add(placeholderStyle)
 }
 
 export default function SortableExample (): Component {
-	const items = State([
-		{ id: "alpha", label: "Alpha" },
-		{ id: "beta", label: "Beta" },
-		{ id: "gamma", label: "Gamma" },
-	])
-	const selected = State([
-		{ id: "delta", label: "Delta" },
-	])
 	const sortableOptions = {
-		key: (item: Item) => item.id,
 		placeholder,
 		render: renderItem,
 		transfer: ItemTransfer,
 	}
+	const items = Component()
+		.class.add(listStyle)
+		.and(Sortable, [
+			{ id: "alpha", label: "Alpha" },
+			{ id: "beta", label: "Beta" },
+			{ id: "gamma", label: "Gamma" },
+		], sortableOptions)
+	const selected = Component()
+		.class.add(listStyle)
+		.and(Sortable, [{ id: "delta", label: "Delta" }], sortableOptions)
+
+	// Each sortable owns a list; dropping a card moves its entry, or hands it to the other list.
+	const count = Component("p")
+		.text.set(selected.sortable.items.$length.$map(length => `${length} selected`))
 
 	return Component()
 		.class.add(exampleStyle)
-		.append(Component()
-			.class.add(listStyle)
-			.and(Sortable, items, sortableOptions))
-		.append(Component()
-			.class.add(listStyle)
-			.and(Sortable, selected, sortableOptions))
+		.append(items, selected, count)
 }

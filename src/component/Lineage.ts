@@ -1,4 +1,5 @@
-import { State, type Owner } from "../state/State";
+import { Collection } from "../state/collections/Collection";
+import type { Owner } from "../state/State";
 import { reportUncaught } from "../utility/reportUncaught";
 import type { Component } from "./Component";
 import { hasComponentBuilder, observeComponentMarks } from "./ComponentComposition";
@@ -13,19 +14,53 @@ interface DescendantWatcher<C extends Component = Component> {
 	readonly builder: ComponentBuilderIdentity<C>;
 	readonly until: ComponentBuilderIdentity | null;
 	readonly members: Set<C>;
-	readonly state: State<readonly C[]>;
+	readonly list: LineageList<C>;
 }
 
 interface AncestorWatcher<C extends Component = Component> {
 	readonly kind: "ancestors";
 	readonly component: Component;
 	readonly builder: ComponentBuilderIdentity<C>;
-	readonly state: State<readonly C[]>;
+	readonly list: LineageList<C>;
 	/** The watched element, then each composed parent, as of the last publish; each listed node's record holds this watcher. */
 	readonly chain: Node[];
 }
 
 type Watcher = DescendantWatcher | AncestorWatcher;
+
+/** The read-only list a watcher publishes to: each publish changes only the stretch that differs. */
+class LineageList<C extends Component> extends Collection<C> {
+	private readonly items: C[] = [];
+
+	get length (): number {
+		return this.items.length;
+	}
+
+	at (index: number): C | undefined {
+		return this.items.at(index);
+	}
+
+	indexOf (item: C): number {
+		return this.items.indexOf(item);
+	}
+
+	includes (item: C): boolean {
+		return this.items.includes(item);
+	}
+
+	[Symbol.iterator] (): Iterator<C> {
+		return this.items.values();
+	}
+
+	/** @internal */
+	_publish (next: readonly C[]): void {
+		if (this.disposed) {
+			return;
+		}
+
+		this.syncItems(this.items, next);
+	}
+}
 
 /** @internal */
 export type LineageWatcher = Watcher;
@@ -186,6 +221,10 @@ function movedForDescendants (node: Node, oldParent: Node | null): void {
 			const was = oldParent !== null && isEligible(watcher, oldParent);
 			const now = isEligible(watcher, parentOf(node));
 			if (was === now) {
+				// A move within the root can only reorder members.
+				if (was && watcher.members.size > 1) {
+					pending.add(watcher);
+				}
 				continue;
 			}
 
@@ -306,10 +345,6 @@ function composedPath (node: Node): Node[] {
 	return path.reverse();
 }
 
-function sameList (left: readonly Component[], right: readonly Component[]): boolean {
-	return left.length === right.length && left.every((component, index) => component === right[index]);
-}
-
 function compute<C extends Component> (watcher: DescendantWatcher<C> | AncestorWatcher<C>): readonly C[] {
 	if (watcher.kind === "descendants") {
 		for (const member of watcher.members) {
@@ -350,13 +385,8 @@ function computeAncestors<C extends Component> (watcher: AncestorWatcher<C>): C[
 }
 
 function publish<C extends Component> (watcher: DescendantWatcher<C> | AncestorWatcher<C>): void {
-	if (watcher.state.disposed) {
-		return;
-	}
-
-	const next = compute(watcher);
-	if (!sameList(next, watcher.state.value)) {
-		watcher.state.set(next);
+	if (!watcher.list.disposed) {
+		watcher.list._publish(compute(watcher));
 	}
 }
 
@@ -431,9 +461,15 @@ function stop (watcher: Watcher): void {
 	}
 }
 
-/** Stops a watcher when its state's owner cleans up, and empties it when the watched component disposes first. */
-function track<C extends Component> (watcher: DescendantWatcher<C> | AncestorWatcher<C>, subject: Component): State<readonly C[]> {
+/** Stops a watcher when its list's owner cleans up, and empties the list when the watched component disposes first. */
+function track<C extends Component> (watcher: DescendantWatcher<C> | AncestorWatcher<C>, subject: Component): Collection<C> {
+	const list = watcher.list;
+	if (list.disposed) {
+		return list;
+	}
+
 	start(watcher);
+	publish(watcher);
 	let stopped = false;
 	const end = (): void => {
 		if (!stopped) {
@@ -442,23 +478,21 @@ function track<C extends Component> (watcher: DescendantWatcher<C> | AncestorWat
 		}
 	};
 
-	watcher.state.onCleanup(end);
-	subject.onCleanup(watcher.state, () => {
+	list.onCleanup(end);
+	subject.onCleanup(list, () => {
 		end();
-		if (!watcher.state.disposed) {
-			watcher.state.set([]);
-		}
+		list._publish([]);
 	});
-	return watcher.state;
+	return list;
 }
 
-/** A State of every component marked by `builder` below `root`, in tree order, owned by `owner`. */
+/** A read-only list of every component marked by `builder` below `root`, in tree order, owned by `owner`. */
 export function watchDescendants<C extends Component> (
 	owner: Owner,
 	root: Component,
 	builder: ComponentBuilderIdentity<C>,
 	until: ComponentBuilderIdentity | null,
-): State<readonly C[]> {
+): Collection<C> {
 	install();
 	const watcher: DescendantWatcher<C> = {
 		kind: "descendants",
@@ -466,29 +500,25 @@ export function watchDescendants<C extends Component> (
 		builder,
 		until,
 		members: new Set(),
-		state: State<readonly C[]>(owner, []),
+		list: new LineageList<C>(owner),
 	};
 
 	rebuild(watcher);
-	publish(watcher);
 	return track(watcher, root);
 }
 
-/** A State of every component marked by `builder` above `component`, nearest first, owned by `owner`. */
+/** A read-only list of every component marked by `builder` above `component`, nearest first, owned by `owner`. */
 export function watchAncestors<C extends Component> (
 	owner: Owner,
 	component: Component,
 	builder: ComponentBuilderIdentity<C>,
-): State<readonly C[]> {
+): Collection<C> {
 	install();
-	const watcher: AncestorWatcher<C> = {
+	return track({
 		kind: "ancestors",
 		component,
 		builder,
-		state: State<readonly C[]>(owner, []),
+		list: new LineageList<C>(owner),
 		chain: [],
-	};
-
-	publish(watcher);
-	return track(watcher, component);
+	}, component);
 }

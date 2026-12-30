@@ -1,4 +1,5 @@
-import mappingExtension from "../../state/extensions/mappingExtension";
+import type { Collection } from "../../state/collections/Collection";
+import collectionExtension from "../../state/extensions/collectionExtension";
 import type { Owner, State } from "../../state/State";
 import { rejectDisposed } from "../../utility/rejectDisposed";
 import type { Component } from "../Component";
@@ -15,12 +16,12 @@ export interface DescendantsOptions {
 declare module "../Component" {
 	interface ComponentExtensions {
 		/**
-		 * A live State of every component below this one that `builder` marked, in tree order.
-		 * Follows marks, appends, removals, moves of any subtree and disposal, through kitsui's own tree changes.
-		 * Detached trees count. Updates land when the DOM operation finishes, before its Mount callbacks;
-		 * a mark alone publishes on the next microtask.
+		 * A live, read-only list of every component below this one that `builder` marked, in tree order, with every collection
+		 * view and `$` read. Follows marks, appends, removals, moves of any subtree and disposal, through kitsui's own tree
+		 * changes, as only the stretch that changed. Detached trees count. Updates land when the DOM operation finishes, before
+		 * its Mount callbacks; a mark alone publishes on the next microtask.
 		 *
-		 * @param owner Owns the returned State; tracking stops when it cleans up.
+		 * @param owner Owns the returned list; tracking stops when it cleans up.
 		 * @param builder The builder identity to look for.
 		 * @param options `until` stops at nested components marked by another builder.
 		 */
@@ -28,19 +29,19 @@ declare module "../Component" {
 			owner: Owner,
 			builder: ComponentBuilderIdentity<RESULT>,
 			options?: DescendantsOptions,
-		): State.Readonly<readonly RESULT[]>;
+		): Collection<RESULT>;
 
 		/**
-		 * A live State of the nearest component above this one that `builder` marked.
+		 * A live State of the nearest component above this one that `builder` marked, or null.
 		 * Follows the same changes as {@link ComponentExtensions.$descendants}.
 		 */
 		$ancestor<RESULT extends Component> (owner: Owner, builder: ComponentBuilderIdentity<RESULT>): State.Readonly<RESULT | null>;
 
 		/**
-		 * A live State of every component above this one that `builder` marked, nearest first.
+		 * A live, read-only list of every component above this one that `builder` marked, nearest first.
 		 * Follows the same changes as {@link ComponentExtensions.$descendants}.
 		 */
-		$ancestors<RESULT extends Component> (owner: Owner, builder: ComponentBuilderIdentity<RESULT>): State.Readonly<readonly RESULT[]>;
+		$ancestors<RESULT extends Component> (owner: Owner, builder: ComponentBuilderIdentity<RESULT>): Collection<RESULT>;
 	}
 }
 
@@ -56,8 +57,8 @@ export default function lineageExtension (): void {
 	}
 
 	patched = true;
-	// `$ancestor` maps the `$ancestors` list.
-	mappingExtension();
+	// Lineage lists come with their views.
+	collectionExtension();
 	const prototype = ComponentFactory.extend().prototype as Component;
 
 	prototype.$descendants = function descendants<RESULT extends Component> (
@@ -65,7 +66,7 @@ export default function lineageExtension (): void {
 		owner: Owner,
 		builder: ComponentBuilderIdentity<RESULT>,
 		options?: DescendantsOptions,
-	): State.Readonly<readonly RESULT[]> {
+	): Collection<RESULT> {
 		rejectDisposed(this, "Disposed components cannot be queried.");
 		return watchDescendants(owner, this, builder, options?.until ?? null);
 	};
@@ -74,7 +75,7 @@ export default function lineageExtension (): void {
 		this: Component,
 		owner: Owner,
 		builder: ComponentBuilderIdentity<RESULT>,
-	): State.Readonly<readonly RESULT[]> {
+	): Collection<RESULT> {
 		rejectDisposed(this, "Disposed components cannot be queried.");
 		return watchAncestors(owner, this, builder);
 	};
@@ -84,6 +85,6 @@ export default function lineageExtension (): void {
 		owner: Owner,
 		builder: ComponentBuilderIdentity<RESULT>,
 	): State.Readonly<RESULT | null> {
-		return this.$ancestors(owner, builder).$map(owner, ancestors => ancestors[0] ?? null);
+		return this.$ancestors(owner, builder).$at(0);
 	};
 }

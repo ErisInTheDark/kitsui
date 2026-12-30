@@ -789,12 +789,12 @@ async function leakProbe (
 	});
 
 	describe("drag and sort", () => {
-		const applySortable = <T, K extends PropertyKey = number>(
+		const applySortable = <T,>(
 			component: Component,
-			input: readonly T[] | import("../src/state/State").State.Readonly<readonly T[]>,
-			options: import("../src/component/Sortable").SortableOptions<T, Component, K>,
-		): Component & import("../src/component/Sortable").SortableExtensions<T, Component, K> => {
-			return (Sortable as any).call(component, input, options) as Component & import("../src/component/Sortable").SortableExtensions<T, Component, K>;
+			input: readonly T[],
+			options: import("../src/component/Sortable").SortableOptions<T, Component>,
+		): Component & import("../src/component/Sortable").SortableExtensions<T, Component> => {
+			return (Sortable as any).call(component, input, options) as Component & import("../src/component/Sortable").SortableExtensions<T, Component>;
 		};
 
 		it("draggable external adapter cleanup", async ({ track }) => {
@@ -867,24 +867,19 @@ async function leakProbe (
 			};
 		});
 
-		it("sortable item cleanup after source removal", async ({ hold, track }) => {
-			const stateOwner = hold(new TestOwner());
-			const source = hold(State(stateOwner, [{ id: "one", label: "One" }]));
+		it("sortable item cleanup after removal from its list", async ({ track }) => {
 			let host = track("sortable host", Component("div").appendTo(body));
 			let itemComponent: Component | null = null;
 
 			track("sortable host element", host.element);
-			applySortable(host, source, {
-				key: item => item.id,
+			applySortable(host, [{ id: "one", label: "One" }], {
 				placeholder: () => Component("i"),
 				render: (item) => {
 					itemComponent = track("sortable item", Component("div").text.set(item.value.label));
 					track("sortable item element", itemComponent.element);
 					return itemComponent;
 				},
-			});
-
-			source.set([]);
+			}).sortable.items.removeAt(0);
 			await settle();
 			host.remove();
 
@@ -898,9 +893,6 @@ async function leakProbe (
 					"sortable item",
 					"sortable item element",
 				],
-				release: () => {
-					stateOwner.dispose();
-				},
 			};
 		});
 
@@ -911,7 +903,6 @@ async function leakProbe (
 
 			track("sortable cancel host element", host.element);
 			applySortable(host, [{ id: "one", label: "One" }], {
-				key: item => item.id,
 				placeholder: () => {
 					placeholderComponent = track("sortable placeholder", Component("i"));
 					track("sortable placeholder element", placeholderComponent.element);
@@ -964,7 +955,6 @@ async function leakProbe (
 
 			track("sortable commit host element", host.element);
 			applySortable(host, [{ id: "one", label: "One" }], {
-				key: item => item.id,
 				placeholder: () => {
 					placeholderComponent = track("sortable commit placeholder", Component("i"));
 					track("sortable commit placeholder element", placeholderComponent.element);
@@ -1021,7 +1011,6 @@ async function leakProbe (
 
 			track("sortable dispose host element", host.element);
 			applySortable(host, [{ id: "one", label: "One" }], {
-				key: item => item.id,
 				placeholder: () => {
 					placeholderComponent = track("sortable dispose placeholder", Component("i"));
 					track("sortable dispose placeholder element", placeholderComponent.element);
@@ -1075,7 +1064,6 @@ async function leakProbe (
 			track("sortable transfer source element", source.element);
 			track("sortable transfer target element", target.element);
 			applySortable(source, [{ id: "one", label: "One" }], {
-				key: item => item.id,
 				placeholder: () => Component("i"),
 				render: item => {
 					itemComponent = Component("div").text.set(item.value.label) as unknown as import("../src/component/Draggable").DraggableComponent;
@@ -1084,7 +1072,6 @@ async function leakProbe (
 				transfer,
 			});
 			applySortable(target, [] as Array<{ id: string; label: string }>, {
-				key: item => item.id,
 				placeholder: () => Component("i"),
 				render: item => Component("div").text.set(item.value.label),
 				transfer,

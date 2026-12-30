@@ -44,21 +44,21 @@ describe("descendants", () => {
 		const wrapper = Component("div").appendTo(host);
 		const deep = part().appendTo(wrapper);
 
-		expect($parts.value).toEqual([first, deep]);
+		expect($parts.toArray()).toEqual([first, deep]);
 
 		deep.remove();
-		expect($parts.value).toEqual([first]);
+		expect($parts.toArray()).toEqual([first]);
 
 		wrapper.append(part());
 		wrapper.remove();
-		expect($parts.value).toEqual([first]);
+		expect($parts.toArray()).toEqual([first]);
 	});
 
 	it("finds descendants already present when the query starts", () => {
 		const host = root();
 		const existing = part().appendTo(Component("div").appendTo(host));
 
-		expect(host.$descendants(owner(), Part).value).toEqual([existing]);
+		expect(host.$descendants(owner(), Part).toArray()).toEqual([existing]);
 	});
 
 	it("follows an intermediate wrapper moving between roots", () => {
@@ -69,11 +69,11 @@ describe("descendants", () => {
 		const wrapper = Component("div").appendTo(left);
 		const inner = part().appendTo(Component("div").appendTo(wrapper));
 
-		expect($left.value).toEqual([inner]);
+		expect($left.toArray()).toEqual([inner]);
 
 		wrapper.appendTo(right);
-		expect($left.value).toEqual([]);
-		expect($right.value).toEqual([inner]);
+		expect($left.toArray()).toEqual([]);
+		expect($right.toArray()).toEqual([inner]);
 	});
 
 	it("counts a tree built detached once it lands under the root", () => {
@@ -82,10 +82,10 @@ describe("descendants", () => {
 		const card = Component("div");
 		const inner = part().appendTo(card);
 
-		expect($parts.value).toEqual([]);
+		expect($parts.toArray()).toEqual([]);
 
 		card.appendTo(host);
-		expect($parts.value).toEqual([inner]);
+		expect($parts.toArray()).toEqual([inner]);
 	});
 
 	it("watches a detached root", () => {
@@ -94,7 +94,7 @@ describe("descendants", () => {
 		const $parts = detached.$descendants(owner(), Part);
 		const inner = part().appendTo(detached);
 
-		expect($parts.value).toEqual([inner]);
+		expect($parts.toArray()).toEqual([inner]);
 	});
 
 	it("counts a mark added after placement on the next microtask", async () => {
@@ -103,10 +103,10 @@ describe("descendants", () => {
 		const span = Component("span").appendTo(host);
 
 		span.and(Part);
-		expect($parts.value).toEqual([]);
+		expect($parts.toArray()).toEqual([]);
 
 		await Promise.resolve();
-		expect($parts.value).toEqual([span]);
+		expect($parts.toArray()).toEqual([span]);
 	});
 
 	it("keeps tree order", () => {
@@ -116,7 +116,7 @@ describe("descendants", () => {
 		const earlier = part();
 		host.prepend(earlier);
 
-		expect($parts.value).toEqual([earlier, later]);
+		expect($parts.toArray()).toEqual([earlier, later]);
 	});
 
 	it("applies transaction moves when the transaction commits", () => {
@@ -127,10 +127,10 @@ describe("descendants", () => {
 
 		const transaction = beginDOMTreeTransaction();
 		moved.appendTo(right);
-		expect($right.value).toEqual([]);
+		expect($right.toArray()).toEqual([]);
 
 		transaction.commit();
-		expect($right.value).toEqual([moved]);
+		expect($right.toArray()).toEqual([moved]);
 	});
 
 	it("leaves out parts inside a nested until-marked descendant, but keeps that descendant", () => {
@@ -141,14 +141,14 @@ describe("descendants", () => {
 		const $all = host.$descendants(owner(), Part);
 		const $scoped = host.$descendants(owner(), Part, { until: Tooltip });
 
-		expect($all.value).toEqual([nested, inner, outer]);
-		expect($scoped.value).toEqual([nested, outer]);
+		expect($all.toArray()).toEqual([nested, inner, outer]);
+		expect($scoped.toArray()).toEqual([nested, outer]);
 
 		inner.appendTo(host);
-		expect($scoped.value).toEqual([nested, outer, inner]);
+		expect($scoped.toArray()).toEqual([nested, outer, inner]);
 
 		inner.appendTo(nested);
-		expect($scoped.value).toEqual([nested, outer]);
+		expect($scoped.toArray()).toEqual([nested, outer]);
 	});
 
 	it("drops parts inside a wrapper that gains the until mark", async () => {
@@ -157,23 +157,77 @@ describe("descendants", () => {
 		const inner = part().appendTo(wrapper);
 		const $scoped = host.$descendants(owner(), Part, { until: Tooltip });
 
-		expect($scoped.value).toEqual([inner]);
+		expect($scoped.toArray()).toEqual([inner]);
 
 		wrapper.and(Tooltip);
 		await Promise.resolve();
-		expect($scoped.value).toEqual([]);
+		expect($scoped.toArray()).toEqual([]);
 	});
 
 	it("publishes moves made by a listener during an update in the same pass", () => {
 		const host = root();
 		const queryOwner = owner();
 		const $parts = host.$descendants(queryOwner, Part);
-		$parts.subscribeImmediate(queryOwner, parts => {
-			if (parts.length === 1) part().appendTo(host);
+		$parts.$length.subscribeImmediate(queryOwner, length => {
+			if (length === 1) part().appendTo(host);
 		});
 
 		part().appendTo(host);
-		expect($parts.value).toHaveLength(2);
+		expect($parts.toArray()).toHaveLength(2);
+	});
+
+	it("publishes only the stretch that changed, so reads of untouched indexes stay quiet", () => {
+		const host = root();
+		const queryOwner = owner();
+		const $parts = host.$descendants(queryOwner, Part);
+		const first = part().appendTo(host);
+		const heard: (Component | null)[] = [];
+		$parts.$at(0).subscribeImmediate(queryOwner, component => heard.push(component));
+
+		part().appendTo(host);
+		part().appendTo(host).remove();
+		expect(heard).toEqual([]);
+
+		const earlier = part();
+		host.prepend(earlier);
+		expect(heard).toEqual([earlier]);
+		expect($parts.at(1)).toBe(first);
+	});
+
+	it("reorders when a part, or a wrapper around one, moves within the root", () => {
+		const host = root();
+		const queryOwner = owner();
+		const first = part().appendTo(host);
+		const wrapper = Component("div").appendTo(host);
+		const wrapped = part().appendTo(wrapper);
+		const $parts = host.$descendants(queryOwner, Part);
+		const heard: (Component | null)[] = [];
+		$parts.$at(0).subscribeImmediate(queryOwner, component => heard.push(component));
+
+		first.appendTo(host);
+		expect($parts.toArray()).toEqual([wrapped, first]);
+
+		host.append(wrapper);
+		expect($parts.toArray()).toEqual([first, wrapped]);
+		expect(heard).toEqual([wrapped, first]);
+	});
+
+	it("feeds collection views that follow it change by change", () => {
+		const host = root();
+		const queryOwner = owner();
+		const [a, b, c] = [part().appendTo(host), part().appendTo(host), part().appendTo(host)];
+		const $lastTwo = host.$descendants(queryOwner, Part).$reverse().$slice(0, 2);
+		const heard: (Component | null)[] = [];
+		$lastTwo.$at(0).subscribeImmediate(queryOwner, component => heard.push(component));
+
+		expect($lastTwo.toArray()).toEqual([c, b]);
+
+		a.appendTo(host);
+		expect($lastTwo.toArray()).toEqual([a, c]);
+
+		a.remove();
+		expect($lastTwo.toArray()).toEqual([c, b]);
+		expect(heard).toEqual([a, c]);
 	});
 
 	it("empties when the root disposes and stops when its owner cleans up", () => {
@@ -183,7 +237,7 @@ describe("descendants", () => {
 		part().appendTo(host);
 
 		host.remove();
-		expect($parts.value).toEqual([]);
+		expect($parts.toArray()).toEqual([]);
 
 		const other = root();
 		const $other = other.$descendants(queryOwner, Part);
@@ -201,7 +255,7 @@ describe("ancestor and ancestors", () => {
 		const queryOwner = owner();
 
 		expect(span.$ancestor(queryOwner, Tooltip).value).toBe(inner);
-		expect(span.$ancestors(queryOwner, Tooltip).value).toEqual([inner, outer]);
+		expect(span.$ancestors(queryOwner, Tooltip).toArray()).toEqual([inner, outer]);
 	});
 
 	it("follows an ancestor subtree moving under a different marked ancestor", () => {
@@ -226,10 +280,10 @@ describe("ancestor and ancestors", () => {
 		const $ancestors = span.$ancestors(owner(), Tooltip);
 
 		wrapper.appendTo(right);
-		expect($ancestors.value).toEqual([]);
+		expect($ancestors.toArray()).toEqual([]);
 
 		right.appendTo(outer);
-		expect($ancestors.value).toEqual([outer]);
+		expect($ancestors.toArray()).toEqual([outer]);
 	});
 
 	it("counts an ancestor marked after the query starts", async () => {
@@ -250,6 +304,6 @@ describe("ancestor and ancestors", () => {
 		const $ancestors = span.$ancestors(owner(), Tooltip);
 
 		span.remove();
-		expect($ancestors.value).toEqual([]);
+		expect($ancestors.toArray()).toEqual([]);
 	});
 });

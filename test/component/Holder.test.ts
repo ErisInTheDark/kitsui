@@ -4,12 +4,12 @@ import compositionExtension from "../../src/component/extensions/compositionExte
 import lineageExtension from "../../src/component/extensions/lineageExtension";
 import placeExtension from "../../src/component/extensions/placeExtension";
 import Holder from "../../src/component/Holder";
-import forwardExtension from "../../src/state/extensions/forwardExtension";
+import mappingExtension from "../../src/state/extensions/mappingExtension";
 import { Owner, State } from "../../src/state/State";
 
 compositionExtension();
-forwardExtension();
 lineageExtension();
+mappingExtension();
 placeExtension();
 
 const Level = Holder<number>("Level");
@@ -82,26 +82,26 @@ describe("Holder", () => {
 		const host = placed();
 		const owner = Owner();
 		cleanups.push(() => owner.dispose());
-		const $levels = host.$descendants(owner, Level).$map(owner, parts => parts.map(part => Level.$of(part).value));
+		const $levels = host.$descendants(owner, Level).$map(part => Level.$of(part).value);
 
 		Component("span").and(Level, 4).appendTo(host);
 		Component("span").and(Level, 7).appendTo(host);
 
-		expect($levels.value).toEqual([4, 7]);
+		expect($levels.toArray()).toEqual([4, 7]);
 	});
 
-	it("follows held values changing under an unchanged lineage list, through a list forward", () => {
+	it("follows held values changing under an unchanged lineage list, through a view", () => {
 		const host = placed();
 		const owner = Owner();
 		cleanups.push(() => owner.dispose());
 		const level = State(owner, 1);
 		Component("span").and(Level, level).appendTo(host);
-		const $levels = host.$descendants(owner, Level).$forward(owner, parts => parts.map(part => Level.$of(part)));
-		const heard: (readonly number[])[] = [];
-		$levels.subscribeImmediate(owner, value => heard.push(value));
+		const $levels = host.$descendants(owner, Level).$map(part => Level.$of(part));
+		const heard: (number | null)[] = [];
+		$levels.$at(0).subscribeImmediate(owner, value => heard.push(value));
 
 		level.set(5);
-		expect($levels.value).toEqual([5]);
-		expect(heard).toEqual([[5]]);
+		expect($levels.toArray()).toEqual([5]);
+		expect(heard).toEqual([5]);
 	});
 });

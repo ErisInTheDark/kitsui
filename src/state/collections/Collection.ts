@@ -1,6 +1,7 @@
 import { reportUncaught } from "../../utility/reportUncaught";
 import { State, type CleanupFunction, type Owner } from "../State";
 import { CollectionCore } from "./CollectionCore";
+import { applyDiff } from "./diff";
 
 /**
  * Protocol interface for extending every {@link Collection} with more methods, like custom `$` views.
@@ -102,6 +103,18 @@ export abstract class Collection<T> extends CollectionCore<Collection.Change<T>>
 	/** Records that the items changed wholesale, for subclasses: call after the items changed. */
 	protected emitReset (): void {
 		this.changed(RESET_CHANGE);
+	}
+
+	/**
+	 * Changes `items`, the array this collection reads from, into `next`, as the few insertions, removals and replacements that
+	 * cover the stretch that differs, emitting each and heard as one change.
+	 */
+	protected syncItems (items: T[], next: readonly T[]): void {
+		this.batch(() => applyDiff(items, next, {
+			insert: (index, item) => this.emitInsert(index, item),
+			remove: (index, item) => this.emitRemove(index, item),
+			replace: (index, item, previous) => this.emitReplace(index, item, previous),
+		}));
 	}
 
 	protected refreshAspects (change: Collection.Change<T>): void {

@@ -126,6 +126,11 @@ export abstract class CollectionView<T, SOURCE extends CollectionCore<unknown> =
 		this.emitReset();
 	}
 
+	/** Changes the items into `next`, as the few insertions, removals and replacements that cover the stretch that differs. */
+	protected syncTo (next: readonly T[]): void {
+		this.syncItems(this.items, next);
+	}
+
 	protected watchedChanged (watched: boolean): void {
 		this.link.watch(watched);
 		this.liveChanged(watched);

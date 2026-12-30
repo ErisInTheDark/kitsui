@@ -132,7 +132,7 @@ Component("div").and(TemperatureBar, 3) // type error: not a StatRow
 
 ### Lineage
 
-Builder marks double as live lineage queries. `$descendants(owner, builder)` is a State of every component below that the builder marked, in tree order. `$ancestor(owner, builder)` is the nearest one above, or `null`, and `$ancestors(owner, builder)` all of them, nearest first. The caller's `owner` owns each State. They follow marks, appends, removals, moves of any subtree and disposal, as long as kitsui makes the moves. Detached trees count, and updates land once the DOM operation finishes, before its `Mount` callbacks. A mark on its own publishes on the next microtask.
+Builder marks double as live lineage queries. `$descendants(owner, builder)` is a read-only list of every component below that the builder marked, in tree order, with every collection view. `$ancestors(owner, builder)` lists all of them above, nearest first, and `$ancestor(owner, builder)` is a State of the nearest one, or `null`. The caller's `owner` owns each. They follow marks, appends, removals, moves of any subtree and disposal, as long as kitsui makes the moves. Detached trees count, and updates land once the DOM operation finishes, before its `Mount` callbacks. A mark on its own publishes on the next microtask.
 
 ```ts
 const NestedTooltipText = Tag("NestedTooltipText")
@@ -144,13 +144,13 @@ part.and(LevelBand, $shownAt)
 
 // the tooltip derives what it needs
 const $needsDialog = tooltip.$descendants(owner, NestedTooltipText)
-	.$map(owner, spans => spans.length > 0)
+	.$length.$map(owner, count => count > 0)
 const $levels = tooltip.$descendants(owner, LevelBand, { until: Tooltip })
-	.$forward(owner, parts => parts.map(part => LevelBand.$of(part)))
+	.$map(part => LevelBand.$of(part))
 const $tooltip = span.$ancestor(owner, Tooltip)
 ```
 
-`until` leaves out components inside a nested one that another builder marked, such as a tooltip inside a tooltip. A list `$forward` follows both the list and each picked State, so `$levels` also changes when one part's `$shownAt` does; a `$map` reading `.value` would miss that. Any builder works in place of `Holder`, including one that puts several States on its component.
+`until` leaves out components inside a nested one that another builder marked, such as a tooltip inside a tooltip. A view callback that returns a State follows it, so `$levels` also changes when one part's `$shownAt` does; returning `.value` would miss that. Any builder works in place of `Holder`, including one that puts several States on its component.
 
 ### Component-Specific Events
 

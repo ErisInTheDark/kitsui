@@ -512,63 +512,46 @@ interface SortableItem {
 	id: string;
 	label: string;
 }
-const defaultKeySortableHost = Sortable<SortableItem>([
+const arraySortableHost = Sortable<SortableItem>([
 	{ id: "default", label: "Default" },
 ], {
-	placeholder: (_component, key) => {
-		key satisfies number;
+	placeholder: component => {
+		component.draggable.cancel();
 		return Component("li");
 	},
-	render: (item, key, index) => {
+	render: (item, index) => {
 		item.value.id.toUpperCase();
-		key satisfies number;
 		index.toFixed();
 		return Component("li");
 	},
 });
-const directAndSortableHost = Component("ul").and(Sortable, [
-	{ id: "direct", label: "Direct" },
-], {
-	key: item => item.id,
-	placeholder: (component, key) => {
-		key satisfies string;
-		component.draggable.cancel();
-		return Component("li");
-	},
-	render: (item, key, index) => {
+arraySortableHost.sortable.items.push({ id: "pushed", label: "Pushed" });
+[...arraySortableHost.sortable.$preview].map(item => item.label);
+const sortableList = State.List<SortableItem>(new (class extends Owner { })(), [{ id: "a", label: "Alpha" }]);
+const directAndSortableHost = Component("ul").and(Sortable, sortableList, {
+	placeholder: () => Component("li"),
+	render: (item, index) => {
 		item.value.label.toUpperCase();
-		key satisfies string;
-		index.toFixed();
-		return Component("li");
-	},
-	transfer: ItemTransfer,
-});
-const typedSortable = Sortable as ComponentBuilderFunction<
-	[readonly SortableItem[], SortableOptions<SortableItem, Component, string>],
-	Component & SortableExtensions<SortableItem, Component, string>
->;
-const sortableHost = Component("ul").and(typedSortable, [
-	{ id: "a", label: "Alpha" },
-], {
-	key: item => item.id,
-	placeholder: (component, key) => {
-		key satisfies string;
-		component.draggable.cancel();
-		return Component("li");
-	},
-	render: (item, key, index) => {
-		item.value.label.toUpperCase();
-		key satisfies string;
 		index.toFixed();
 		// @ts-expect-error Sortable render receives readonly item state.
 		item.set({ id: "b", label: "Beta" });
 		return Component("li");
 	},
 	transfer: ItemTransfer,
+	canTransferIn: context => context.item.id.length > context.index,
+});
+directAndSortableHost.sortable.items satisfies typeof sortableList;
+const typedSortable = Sortable as ComponentBuilderFunction<
+	[readonly SortableItem[], SortableOptions<SortableItem, Component>],
+	Component & SortableExtensions<SortableItem, Component>
+>;
+const sortableHost = Component("ul").and(typedSortable, [
+	{ id: "a", label: "Alpha" },
+], {
+	placeholder: () => Component("li"),
+	render: () => Component("li"),
 });
 
 void typedTransfer;
 void rejectedTransfer;
-void defaultKeySortableHost;
-void directAndSortableHost;
 void sortableHost;

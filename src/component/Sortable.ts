@@ -1,29 +1,26 @@
+import type { Collection } from "../state/collections/Collection";
+import { StateList } from "../state/collections/StateList";
+import { State, type CleanupFunction, type Owner } from "../state/State";
+import { reportUncaught } from "../utility/reportUncaught";
 import { Component } from "./Component";
 import { DOMTree } from "./DOMTree";
-import { State, type CleanupFunction, type StateOptions } from "../state/State";
-import { reportUncaught } from "../utility/reportUncaught";
 import { Draggable, type DragEventDetail, type DraggableComponent } from "./Draggable";
 import { handleDropTargetDrop, resolveDropTarget } from "./DropTarget";
+import { SortablePreview } from "./SortablePreview";
 
 type SortableDraggableItem<TItem extends Component> = TItem & DraggableComponent<TItem>;
 
-export interface SortableExtensions<
-	T,
-	TItem extends Component = Component,
-	K extends PropertyKey = number,
-> {
-	readonly sortable: Sortable<T, TItem, K>;
+export interface SortableExtensions<T, TItem extends Component = Component> {
+	readonly sortable: Sortable<T, TItem>;
 }
 
-export interface Sortable<
-	T,
-	TItem extends Component = Component,
-	K extends PropertyKey = number,
-> {
+export interface Sortable<T, TItem extends Component = Component> {
 	readonly $dragging: State.Readonly<SortableDraggableItem<TItem> | null>;
-	readonly items: State.Readonly<readonly T[]>;
+	/** The sortable's list: the one passed in, or one made from the array passed in. A drop moves, removes or inserts in it. */
+	readonly items: StateList<T>;
 	readonly $phase: State.Readonly<"idle" | "sorting">;
-	readonly $preview: State.Readonly<readonly T[]>;
+	/** The items, or, while a drag targets this sortable, the items with the dragged one at the hovered slot. */
+	readonly $preview: Collection<T>;
 	cancel (): void;
 	dispose (): void;
 }
@@ -33,74 +30,50 @@ export interface SortableTransfer<T> {
 	readonly type?: (value: T) => T;
 }
 
-export interface SortableTransferContext<
-	T,
-	TItem extends Component = Component,
-	K extends PropertyKey = number,
-> {
+export interface SortableTransferContext<T, TItem extends Component = Component> {
+	/** The dragged item. */
 	readonly item: T;
-	readonly key: K;
-	readonly sortable: Component & SortableExtensions<T, TItem, K>;
+	/** Where the dragged item is in its source sortable's list. */
+	readonly index: number;
+	readonly sortable: Component & SortableExtensions<T, TItem>;
 }
 
-export interface SortableOptions<
-	T,
-	TItem extends Component = Component,
-	K extends PropertyKey = number,
-> {
-	readonly canTransferIn?: (context: SortableTransferContext<T, TItem, K>) => boolean;
-	readonly canTransferOut?: (context: SortableTransferContext<T, TItem, K>) => boolean;
-	readonly key?: (item: T, index: number) => K;
-	placeholder (component: SortableDraggableItem<TItem>, key: K): Component;
-	render (item: State.Readonly<T>, key: K, index: number): TItem;
+export interface SortableOptions<T, TItem extends Component = Component> {
+	readonly canTransferIn?: (context: SortableTransferContext<T, TItem>) => boolean;
+	readonly canTransferOut?: (context: SortableTransferContext<T, TItem>) => boolean;
+	placeholder (component: SortableDraggableItem<TItem>): Component;
+	/** Renders one card. Each list entry keeps its card while it moves; replacing the entry hands `item` the new value. */
+	render (item: State.Readonly<T>, index: number): TItem;
 	readonly transfer?: SortableTransfer<T>;
 }
 
-type SortableInput<T> = readonly T[] | State.Readonly<readonly T[]>;
+/** A sortable's list, or an array it makes its own list from. */
+export type SortableInput<T> = StateList<T> | readonly T[];
 
-interface NormalizedItem<T, K extends PropertyKey> {
-	readonly index: number;
-	readonly item: T;
-	readonly key: K;
-}
-
-interface SortableRecord<T, TItem extends Component, K extends PropertyKey> {
+interface SortableCard<T, TItem extends Component> {
 	readonly cleanup: CleanupFunction;
 	readonly component: SortableDraggableItem<TItem>;
-	readonly key: K;
 	readonly state: State<T>;
 }
 
-interface ActiveSortSession<T, TItem extends Component, K extends PropertyKey> {
-	readonly dragging: SortableDraggableItem<TItem>;
-	item: T;
-	readonly key: K;
+// The controllers of a session can hold any item type; a session only moves one item between controllers sharing a transfer.
+type AnyController = SortableController<unknown, Component>;
+type AnyCard = SortableCard<unknown, Component>;
+
+interface ActiveSortSession {
+	readonly card: AnyCard;
+	readonly dragging: SortableDraggableItem<Component>;
+	item: unknown;
 	placeholder: Component | null;
-	source: SortableController<T, TItem, K>;
-	target: SortableController<any, any, any>;
+	readonly source: AnyController;
+	target: AnyController;
+	/** Where the item goes in the target's list once dropped, counting only the target's other cards. */
 	targetIndex: number;
 }
 
-const noop: CleanupFunction = () => {
-	// Intentionally empty.
-};
-
-const createOwnedState = State as unknown as <T>(owner: Component, initialValue: T, options?: StateOptions<T>) => State<T>;
-const sortablesByDocument = new WeakMap<Document, Set<SortableController<any, any, any>>>();
-const activeSessionsByDocument = new WeakMap<Document, ActiveSortSession<any, any, any>>();
-
-function sameItems<T> (current: readonly T[], next: readonly T[]): boolean {
-	return current.length === next.length && current.every((item, index) => Object.is(item, next[index]));
-}
-
-function isStateLike<T> (value: unknown): value is State.Readonly<T> {
-	if (typeof value !== "object" || value === null) {
-		return false;
-	}
-
-	const maybeState = value as Partial<State.Readonly<T>>;
-	return "value" in maybeState && typeof maybeState.subscribe === "function";
-}
+const createOwnedState = State as unknown as <T>(owner: Owner, initialValue: T) => State<T>;
+const sortablesByDocument = new WeakMap<Document, Set<AnyController>>();
+const activeSessionsByDocument = new WeakMap<Document, ActiveSortSession>();
 
 function isComponent (value: unknown): value is Component {
 	return value instanceof Component.extend();
@@ -125,27 +98,11 @@ function validateRenderedComponent (component: unknown, message: string): Compon
 	return component;
 }
 
-function valuesFromRecords<T, TItem extends Component, K extends PropertyKey> (
-	records: Map<K, SortableRecord<T, TItem, K>>,
-	order: readonly K[],
-): T[] {
-	const values: T[] = [];
-
-	for (const key of order) {
-		const record = records.get(key);
-		if (record) {
-			values.push(record.state.value);
-		}
-	}
-
-	return values;
+function getSortableController (component: Component | null | undefined): AnyController | null {
+	return ((component as Partial<SortableExtensions<unknown>> | null | undefined)?.sortable as AnyController | undefined) ?? null;
 }
 
-function getSortableController (component: Component | null | undefined): SortableController<any, any, any> | null {
-	return ((component as Partial<SortableExtensions<any, any, any>> | null | undefined)?.sortable as SortableController<any, any, any> | undefined) ?? null;
-}
-
-function closestSortableController (component: Component | undefined): SortableController<any, any, any> | null {
+function closestSortableController (component: Component | undefined): AnyController | null {
 	let current: Node | null = component?.element ?? null;
 
 	while (current) {
@@ -169,7 +126,7 @@ function pointInRect (point: { readonly x: number; readonly y: number }, rect: D
 		&& point.y <= rect.bottom;
 }
 
-function sortableRegistryFor (documentRef: Document): Set<SortableController<any, any, any>> {
+function sortableRegistryFor (documentRef: Document): Set<AnyController> {
 	let registry = sortablesByDocument.get(documentRef);
 
 	if (!registry) {
@@ -180,33 +137,32 @@ function sortableRegistryFor (documentRef: Document): Set<SortableController<any
 	return registry;
 }
 
-function activeSessionFor (documentRef: Document): ActiveSortSession<any, any, any> | null {
+function activeSessionFor (documentRef: Document): ActiveSortSession | null {
 	return activeSessionsByDocument.get(documentRef) ?? null;
 }
 
-function activeSessionForSortable (sortable: SortableController<any, any, any>): ActiveSortSession<any, any, any> | null {
+function activeSessionForSortable (sortable: AnyController): ActiveSortSession | null {
 	return activeSessionFor(sortable.component.element.ownerDocument);
 }
 
-function setActiveSession (session: ActiveSortSession<any, any, any> | null): void {
-	if (!session) {
-		return;
-	}
-
-	activeSessionsByDocument.set(session.source.component.element.ownerDocument, session);
-}
-
-function clearActiveSession (session: ActiveSortSession<any, any, any>): void {
+function clearActiveSession (session: ActiveSortSession): void {
 	const documentRef = session.source.component.element.ownerDocument;
 	if (activeSessionsByDocument.get(documentRef) === session) {
 		activeSessionsByDocument.delete(documentRef);
 	}
 }
 
-function resolveSortableTarget (
-	session: ActiveSortSession<any, any, any>,
-	detail: DragEventDetail,
-): SortableController<any, any, any> {
+/** Points the drag at `target`'s slot `index`, telling the sortable it leaves. */
+function retarget (session: ActiveSortSession, target: AnyController, index: number): void {
+	const previous = session.target;
+	session.target = target;
+	session.targetIndex = index;
+	if (previous !== target) {
+		previous.leaveSession(session);
+	}
+}
+
+function resolveSortableTarget (session: ActiveSortSession, detail: DragEventDetail): AnyController {
 	const explicit = closestSortableController(detail.target);
 
 	if (explicit?.canAcceptSession(session)) {
@@ -228,35 +184,31 @@ function resolveSortableTarget (
 	return session.source;
 }
 
-export class SortableController<
-	T,
-	TItem extends Component = Component,
-	K extends PropertyKey = number,
-> implements Sortable<T, TItem, K> {
+export class SortableController<T, TItem extends Component = Component> implements Sortable<T, TItem> {
 	readonly $dragging: State<SortableDraggableItem<TItem> | null>;
-	readonly items: State<readonly T[]>;
+	readonly items: StateList<T>;
 	readonly $phase: State<"idle" | "sorting">;
-	readonly $preview: State<readonly T[]>;
+	private readonly previewView: SortablePreview<T>;
 
-	private readonly recordsByKey = new Map<K, SortableRecord<T, TItem, K>>();
+	/** One per list entry, in list order; null until the entry's card is rendered. */
+	private cards: Array<SortableCard<T, TItem> | null> = [];
+	/** Cards whose entries left the list in the change being heard; a move puts the same item back, and keeps its card. */
+	private parked: SortableCard<T, TItem>[] = [];
 	private cleanupDisposeEvent: CleanupFunction = noop;
-	private currentOrder: K[] = [];
 	private disposedValue = false;
-	private previewOrder: K[] = [];
-	private releaseSourceSubscription: CleanupFunction = noop;
+	private stopWatching: CleanupFunction = noop;
 
 	constructor (
-		readonly component: Component & SortableExtensions<T, TItem, K>,
-		private readonly input: SortableInput<T>,
-		private readonly options: SortableOptions<T, TItem, K>,
+		readonly component: Component & SortableExtensions<T, TItem>,
+		input: SortableInput<T>,
+		private readonly options: SortableOptions<T, TItem>,
 	) {
-		const initial = isStateLike<readonly T[]>(input) ? input.value : input;
-		this.items = createOwnedState<readonly T[]>(component, [], { equals: sameItems });
-		this.$preview = createOwnedState<readonly T[]>(component, [], { equals: sameItems });
+		this.items = input instanceof StateList ? input : new StateList(component, Array.isArray(input) ? input : []);
 		this.$phase = createOwnedState<"idle" | "sorting">(component, "idle");
 		this.$dragging = createOwnedState<SortableDraggableItem<TItem> | null>(component, null);
+		this.previewView = new SortablePreview(this.items, () => this.previewItems());
 
-		sortableRegistryFor(component.element.ownerDocument).add(this);
+		sortableRegistryFor(component.element.ownerDocument).add(this as unknown as AnyController);
 		const handleDispose = () => {
 			this.dispose();
 		};
@@ -268,24 +220,29 @@ export class SortableController<
 			this.dispose();
 		});
 
-		if (isStateLike<readonly T[]>(input)) {
-			this.releaseSourceSubscription = input.subscribe(component, (items) => {
-				this.syncItems(items);
-			});
-		}
+		this.cards = Array.from({ length: this.items.length }, () => null);
+		const stopRecords = this.items._watch({ collectionChanged: change => this.listChanged(change) });
+		const stopSettling = this.items._changed.subscribeImmediate(component, () => this.settle());
+		this.stopWatching = () => {
+			stopRecords();
+			stopSettling();
+		};
+		this.settle();
+	}
 
-		this.syncItems(initial);
+	get $preview (): Collection<T> {
+		return this.previewView;
 	}
 
 	cancel (): void {
-		const session = activeSessionForSortable(this);
-		if (session?.source === this || session?.target === this) {
+		const session = activeSessionForSortable(this.any);
+		if (session?.source === this.any || session?.target === this.any) {
 			this.cancelDragSession(session);
 		}
 	}
 
-	canAcceptSession (session: ActiveSortSession<any, any, any>): boolean {
-		if (session.source === this) {
+	canAcceptSession (session: ActiveSortSession): boolean {
+		if (session.source === this.any) {
 			return true;
 		}
 
@@ -293,22 +250,11 @@ export class SortableController<
 			return false;
 		}
 
-		if (this.recordsByKey.has(session.key as K)) {
+		if (session.source.options.canTransferOut?.(session.source.transferContextFor(session)) === false) {
 			return false;
 		}
 
-		const sourceContext = session.source.transferContextFor(session);
-		const targetContext = this.transferContextFor(session);
-
-		if (session.source.options.canTransferOut?.(sourceContext) === false) {
-			return false;
-		}
-
-		if (this.options.canTransferIn?.(targetContext) === false) {
-			return false;
-		}
-
-		return true;
+		return this.options.canTransferIn?.(this.transferContextFor(session)) !== false;
 	}
 
 	dispose (): void {
@@ -317,79 +263,79 @@ export class SortableController<
 		}
 
 		this.disposedValue = true;
-		const session = activeSessionForSortable(this);
-		if (session?.source === this || session?.target === this) {
+		const session = activeSessionForSortable(this.any);
+		if (session?.source === this.any || session?.target === this.any) {
 			this.cancelDragSession(session);
 		}
 
 		this.cleanupDisposeEvent();
 		this.cleanupDisposeEvent = noop;
-		this.releaseSourceSubscription();
-		sortableRegistryFor(this.component.element.ownerDocument).delete(this);
+		this.stopWatching();
+		this.stopWatching = noop;
+		sortableRegistryFor(this.component.element.ownerDocument).delete(this.any);
 
-		for (const record of [...this.recordsByKey.values()]) {
-			this.removeRecord(record);
+		for (const card of [...this.cards, ...this.parked]) {
+			card?.cleanup();
 		}
+		this.cards = [];
+		this.parked = [];
 	}
 
-	handleDragStart (record: SortableRecord<T, TItem, K>, detail: DragEventDetail): void {
-		if (activeSessionForSortable(this) || this.disposedValue || !this.recordsByKey.has(record.key)) {
+	handleDragStart (card: SortableCard<T, TItem>, detail: DragEventDetail): void {
+		if (activeSessionForSortable(this.any) || this.disposedValue || !this.cards.includes(card)) {
 			return;
 		}
 
-		const placeholder = validateRenderedComponent(this.options.placeholder(record.component, record.key), "Sortable placeholder");
+		const placeholder = validateRenderedComponent(this.options.placeholder(card.component), "Sortable placeholder");
 		placeholder.owner.add(this.component, "sortable-placeholder");
 
-		const session: ActiveSortSession<T, TItem, K> = {
-			dragging: record.component,
-			item: record.state.value,
-			key: record.key,
+		const session: ActiveSortSession = {
+			card: card as unknown as AnyCard,
+			dragging: card.component,
+			item: card.state.value,
 			placeholder,
-			source: this,
-			target: this,
-			targetIndex: this.currentOrder.indexOf(record.key),
+			source: this.any,
+			target: this.any,
+			targetIndex: this.cards.indexOf(card),
 		};
-		setActiveSession(session);
+		activeSessionsByDocument.set(this.component.element.ownerDocument, session);
 
 		this.$phase.set("sorting");
-		this.$dragging.set(record.component);
-		this.previewOrder = [...this.currentOrder];
-		this.$preview.set(valuesFromRecords(this.recordsByKey, this.previewOrder));
-		this.placePlaceholder(this, session.targetIndex);
+		this.$dragging.set(card.component);
+		this.previewView.refresh();
+		this.placePlaceholder(session.targetIndex);
 		this.handleDragMove(detail);
-		DOMTree.physical.remove(record.component.element);
+		DOMTree.physical.remove(card.component.element);
 	}
 
 	handleDragMove (detail: DragEventDetail): void {
-		const session = activeSessionForSortable(this);
+		const session = activeSessionForSortable(this.any);
 
-		if (!session || session.source !== this) {
+		if (!session || session.source !== this.any) {
 			return;
 		}
 
 		const dropTarget = resolveDropTarget(detail.component, detail.position.current, detail.position.source, detail.target);
 		if (dropTarget) {
-			session.target.clearPreviewFromSession(session);
-			session.target = session.source;
-			session.targetIndex = session.source.currentOrder.indexOf(session.key as never);
+			// A drop target claims the drag: back to the card's own slot, with no placeholder.
+			retarget(session, this.any, this.draggedIndex(session));
+			this.previewView.refresh();
 			this.suspendPlaceholder(session);
 			return;
 		}
 
-		const target = resolveSortableTarget(session, detail);
-		target.previewSession(session, detail.position.current);
+		resolveSortableTarget(session, detail).previewSession(session, detail.position.current);
 	}
 
 	handleDragEnd (event: Event, detail: DragEventDetail): void {
-		const session = activeSessionForSortable(this);
+		const session = activeSessionForSortable(this.any);
 
-		if (!session || session.source !== this) {
+		if (!session || session.source !== this.any) {
 			return;
 		}
 
-		const handled = handleDropTargetDrop(event, detail.component, detail.position.current, detail.position.source, detail.target);
-		if (handled) {
-			this.cleanupSession();
+		if (handleDropTargetDrop(event, detail.component, detail.position.current, detail.position.source, detail.target)) {
+			this.endSession(session);
 			return;
 		}
 
@@ -397,260 +343,262 @@ export class SortableController<
 	}
 
 	handleDragCancel (): void {
-		if (activeSessionForSortable(this)?.source === this) {
-			this.cancelSession();
+		const session = activeSessionForSortable(this.any);
+		if (session?.source === this.any) {
+			this.endSession(session);
 		}
 	}
 
-	previewSession (session: ActiveSortSession<any, any, any>, point: { readonly x: number; readonly y: number }): void {
+	previewSession (session: ActiveSortSession, point: { readonly x: number; readonly y: number }): void {
 		if (!this.canAcceptSession(session)) {
 			session.source.previewSession(session, point);
 			return;
 		}
 
-		if (session.target !== this) {
-			session.target.clearPreviewFromSession(session);
-		}
-
-		session.target = this;
-		session.targetIndex = this.resolveInsertionIndex(session, point);
-		this.placePlaceholder(this, session.targetIndex);
-		this.previewOrder = this.previewOrderForSession(session, session.targetIndex);
-		this.$preview.set(this.previewValuesForSession(session));
+		retarget(session, this.any, this.resolveInsertionIndex(session, point));
+		this.placePlaceholder(session.targetIndex);
+		this.previewView.refresh();
 		this.$phase.set("sorting");
-		this.$dragging.set(session.dragging as never);
+		this.$dragging.set(session.dragging as SortableDraggableItem<TItem>);
 	}
 
-	private cleanupSession (): void {
-		const session = activeSessionForSortable(this);
-		if (!session || session.source !== this) {
+	transferContextFor (session: ActiveSortSession): SortableTransferContext<T, TItem> {
+		return {
+			index: session.source.draggedIndex(session),
+			item: session.item as T,
+			sortable: this.component,
+		};
+	}
+
+	/** The drag stopped targeting this sortable. */
+	leaveSession (session: ActiveSortSession): void {
+		if (session.source !== this.any) {
+			this.$phase.set("idle");
+			this.$dragging.set(null);
+		}
+		this.previewView.refresh();
+	}
+
+	/** Drops the session's item at its slot: a move within this list, or a removal from the source's and an insert into this one. */
+	commitSession (session: ActiveSortSession): void {
+		if (session.target !== this.any) {
+			return;
+		}
+
+		const from = session.source.draggedIndex(session);
+		const to = session.targetIndex;
+		const item = session.item as T;
+		session.source.endSession(session);
+
+		if (session.source === this.any) {
+			this.items.move(from, to);
+			return;
+		}
+
+		session.source.items.removeAt(from);
+		this.items.insert(to, item);
+	}
+
+	private get any (): AnyController {
+		return this as unknown as AnyController;
+	}
+
+	private listChanged (change: Collection.Change<T>): void {
+		const session = activeSessionForSortable(this.any);
+		const targeted = session?.target === this.any ? session : null;
+		switch (change.kind) {
+			case "insert":
+				this.cards.splice(change.index, 0, this.unpark(change.item));
+				this.shiftTarget(targeted, change.index, 1);
+				break;
+			case "remove": {
+				this.shiftTarget(targeted, change.index, -1);
+				const [card] = this.cards.splice(change.index, 1);
+				if (card) {
+					this.parked.push(card);
+				}
+				break;
+			}
+			case "replace":
+				// The entry keeps its card; `settle` hands it the new item.
+				break;
+			case "reset":
+				for (const card of this.cards) {
+					if (card) {
+						this.parked.push(card);
+					}
+				}
+				this.cards = Array.from(this.items, item => this.unpark(item));
+				break;
+		}
+	}
+
+	/** Keeps the drop slot between the same neighbours: an entry coming or going before it moves it along. */
+	private shiftTarget (session: ActiveSortSession | null, index: number, delta: 1 | -1): void {
+		if (session === null) {
+			return;
+		}
+
+		const dragged = this.draggedIndex(session);
+		if (dragged === index && delta < 0) {
+			return;
+		}
+
+		const baseIndex = dragged !== -1 && dragged < index ? index - 1 : index;
+		if (baseIndex < session.targetIndex) {
+			session.targetIndex += delta;
+		}
+	}
+
+	/** Where the dragged card is in this list, or -1 when the drag came from elsewhere. */
+	private draggedIndex (session: ActiveSortSession): number {
+		return session.source === this.any ? this.cards.indexOf(session.card as unknown as SortableCard<T, TItem>) : -1;
+	}
+
+	private unpark (item: T): SortableCard<T, TItem> | null {
+		const index = this.parked.findIndex(card => Object.is(card.state.value, item));
+		return index === -1 ? null : this.parked.splice(index, 1)[0];
+	}
+
+	/** After each change to the list: renders new entries' cards, disposes cards that left, and places them all in order. */
+	private settle (): void {
+		if (this.disposedValue) {
+			return;
+		}
+
+		for (const card of this.parked.splice(0)) {
+			card.cleanup();
+		}
+
+		let index = 0;
+		for (const item of this.items) {
+			const card = this.cards[index] ??= this.createCard(item, index);
+			card.state.set(item);
+			index++;
+		}
+
+		const session = activeSessionForSortable(this.any);
+		if (session?.source === this.any && this.draggedIndex(session) === -1) {
+			// The dragged entry left the list.
+			this.endSession(session);
+			return;
+		}
+
+		if (session?.source === this.any) {
+			session.item = session.card.state.value;
+		}
+
+		if (session?.target === this.any) {
+			session.targetIndex = Math.min(session.targetIndex, this.baseCards(session).length);
+			this.placeCards();
+			this.placePlaceholder(session.targetIndex);
+			this.previewView.refresh();
+			return;
+		}
+
+		this.placeCards();
+	}
+
+	/** Ends a drag: removes the placeholder, settles both sortables' states, and places their cards. */
+	private endSession (session: ActiveSortSession): void {
+		if (activeSessionForSortable(session.source) !== session) {
 			return;
 		}
 
 		session.placeholder?.remove();
 		session.placeholder = null;
-		session.target.clearPreviewFromSession(session);
-		session.source.$phase.set("idle");
-		session.source.$dragging.set(null);
-		session.source.previewOrder = [...session.source.currentOrder];
-		session.source.$preview.set(valuesFromRecords(session.source.recordsByKey, session.source.previewOrder));
-
-		if (session.target !== session.source) {
-			session.target.$phase.set("idle");
-			session.target.$dragging.set(null);
-		}
-
 		clearActiveSession(session);
-		if (!session.source.disposedValue && !session.source.component.disposed) {
-			session.source.placeRecords();
-		}
 
-		if (session.target !== session.source && !session.target.disposedValue && !session.target.component.disposed) {
-			session.target.placeRecords();
+		for (const controller of new Set([session.source, session.target])) {
+			controller.$phase.set("idle");
+			controller.$dragging.set(null);
+			controller.previewView.refresh();
+			if (!controller.disposedValue && !controller.component.disposed) {
+				controller.placeCards();
+			}
 		}
 	}
 
-	private cancelSession (): void {
-		const session = activeSessionForSortable(this);
-		if (!session || (session.source !== this && session.target !== this)) {
-			return;
-		}
-
-		session.placeholder?.remove();
-		session.placeholder = null;
-		session.source.$phase.set("idle");
-		session.source.$dragging.set(null);
-		session.source.previewOrder = [...session.source.currentOrder];
-		session.source.$preview.set(valuesFromRecords(session.source.recordsByKey, session.source.previewOrder));
-
-		if (session.target !== session.source) {
-			session.target.$phase.set("idle");
-			session.target.$dragging.set(null);
-			session.target.previewOrder = [...session.target.currentOrder];
-			session.target.$preview.set(valuesFromRecords(session.target.recordsByKey, session.target.previewOrder));
-		}
-
-		clearActiveSession(session);
-		if (!session.source.disposedValue && !session.source.component.disposed) {
-			session.source.placeRecords();
-		}
-
-		if (session.target !== session.source && !session.target.disposedValue && !session.target.component.disposed) {
-			session.target.placeRecords();
-		}
-	}
-
-	private cancelDragSession (session: ActiveSortSession<any, any, any>): void {
+	private cancelDragSession (session: ActiveSortSession): void {
 		if (session.dragging.draggable.$phase.value !== "idle") {
 			session.dragging.draggable.cancel();
 			return;
 		}
 
-		this.cancelSession();
+		this.endSession(session);
 	}
 
-	private clearPreviewFromSession (session: ActiveSortSession<any, any, any>): void {
-		this.previewOrder = [...this.currentOrder];
-		this.$preview.set(valuesFromRecords(this.recordsByKey, this.previewOrder));
-
-		if (session.target === this && session.source !== this) {
-			this.$phase.set("idle");
-			this.$dragging.set(null);
-		}
-	}
-
-	private suspendPlaceholder (session: ActiveSortSession<any, any, any>): void {
+	private suspendPlaceholder (session: ActiveSortSession): void {
 		if (session.placeholder) {
 			DOMTree.physical.remove(session.placeholder.element);
 		}
 	}
 
-	private commitSession (session: ActiveSortSession<any, any, any>): void {
-		if (session.target !== this) {
-			return;
+	/** The items while a drag targets this sortable: the other entries, with the dragged item at its slot. */
+	private previewItems (): readonly T[] | null {
+		const session = activeSessionForSortable(this.any);
+		if (session?.target !== this.any) {
+			return null;
 		}
 
-		if (session.source === this) {
-			const nextItems = this.previewValuesForSession(session);
-			this.syncItems(nextItems);
-			this.cleanupSession();
-			return;
+		const items = [...this.items];
+		const dragged = this.draggedIndex(session);
+		if (dragged !== -1) {
+			items.splice(dragged, 1);
 		}
-
-		const sourceItems = session.source.items.value.filter((item: unknown, index: number) => {
-			return session.source.keyFor(item, index) !== session.key;
-		});
-		const targetItems = [...this.items.value];
-		targetItems.splice(session.targetIndex, 0, session.item);
-
-		session.source.syncItems(sourceItems);
-		this.syncItems(targetItems as T[]);
-		session.source.cleanupSession();
+		items.splice(Math.min(session.targetIndex, items.length), 0, session.item as T);
+		return items;
 	}
 
-	private normalize (items: readonly T[]): Array<NormalizedItem<T, K>> {
-		const normalized: Array<NormalizedItem<T, K>> = [];
-		const seen = new Set<K>();
-
-		items.forEach((item, index) => {
-			const key = this.keyFor(item, index);
-
-			if (seen.has(key)) {
-				console.error(`Sortable ignored duplicate key ${String(key)}.`);
-				return;
-			}
-
-			seen.add(key);
-			normalized.push({ index, item, key });
-		});
-
-		return normalized;
+	/** This sortable's cards a drag can drop between: all of them, less the dragged one when it's from here. */
+	private baseCards (session: ActiveSortSession): Array<SortableCard<T, TItem>> {
+		return this.cards.filter((card): card is SortableCard<T, TItem> => card !== null && card !== (session.card as unknown));
 	}
 
-	private keyFor (item: unknown, index: number): K {
-		return (this.options.key?.(item as T, index) ?? index) as K;
-	}
-
-	private syncItems (items: readonly T[]): void {
-		if (this.disposedValue) {
-			return;
-		}
-
-		const sessionBeforeSync = activeSessionForSortable(this);
-		const normalized = this.normalize(items);
-		const nextKeys = new Set(normalized.map(item => item.key));
-		const draggingKey = sessionBeforeSync?.source === this ? sessionBeforeSync.key as K : null;
-
-		if (draggingKey !== null && !nextKeys.has(draggingKey)) {
-			this.cancelSession();
-		}
-
-		for (const entry of normalized) {
-			const existing = this.recordsByKey.get(entry.key);
-
-			if (existing) {
-				existing.state.set(entry.item);
-				if (sessionBeforeSync?.key === entry.key && sessionBeforeSync.source === this) {
-					sessionBeforeSync.item = entry.item;
-				}
-				continue;
-			}
-
-			this.recordsByKey.set(entry.key, this.createRecord(entry));
-		}
-
-		for (const [key, record] of [...this.recordsByKey]) {
-			if (nextKeys.has(key)) {
-				continue;
-			}
-
-			this.removeRecord(record);
-		}
-
-		this.currentOrder = normalized.map(item => item.key);
-		const committedItems = normalized.map(item => item.item);
-		this.items.set(committedItems);
-		this.placeRecords();
-
-		const session = activeSessionForSortable(this);
-		if (session && session === sessionBeforeSync && session.target === this) {
-			this.previewOrder = this.mergeActivePreviewOrder(session);
-			this.$preview.set(this.previewValuesForSession(session));
-			this.placePlaceholder(this, session.targetIndex);
-		}
-		else {
-			this.previewOrder = [...this.currentOrder];
-			this.$preview.set(committedItems);
-		}
-	}
-
-	private createRecord (entry: NormalizedItem<T, K>): SortableRecord<T, TItem, K> {
-		const state = createOwnedState<T>(this.component, entry.item);
-		const rendered = validateRenderedComponent(this.options.render(state, entry.key, entry.index), "Sortable render") as TItem;
+	private createCard (item: T, index: number): SortableCard<T, TItem> {
+		const state = createOwnedState<T>(this.component, item);
+		const rendered = validateRenderedComponent(this.options.render(state, index), "Sortable render") as TItem;
 		const draggable = Draggable.call(rendered) as SortableDraggableItem<TItem>;
 
 		draggable.owner.add(this.component, "sortable-item");
 
-		let record: SortableRecord<T, TItem, K>;
-		const isRecordDragDetail = (detail: DragEventDetail | undefined): detail is DragEventDetail => {
-			return detail?.component === record.component;
+		const isCardDragDetail = (detail: DragEventDetail | undefined): detail is DragEventDetail => {
+			return detail?.component === draggable;
 		};
 		const handleDragStart = (event: Event) => {
 			const detail = (event as CustomEvent<DragEventDetail>).detail;
-			if (isRecordDragDetail(detail)) {
-				this.handleDragStart(record, detail);
+			if (isCardDragDetail(detail)) {
+				this.handleDragStart(card, detail);
 			}
 		};
 		const handleDragMove = (event: Event) => {
 			const detail = (event as CustomEvent<DragEventDetail>).detail;
-			if (isRecordDragDetail(detail)) {
+			if (isCardDragDetail(detail)) {
 				this.handleDragMove(detail);
 			}
 		};
 		const handleDragEnd = (event: Event) => {
 			const detail = (event as CustomEvent<DragEventDetail>).detail;
-			if (isRecordDragDetail(detail)) {
+			if (isCardDragDetail(detail)) {
 				this.handleDragEnd(event, detail);
 			}
 		};
 		const handleDragCancel = (event: Event) => {
 			const detail = (event as CustomEvent<DragEventDetail>).detail;
-			if (isRecordDragDetail(detail)) {
+			if (isCardDragDetail(detail)) {
 				this.handleDragCancel();
 			}
 		};
-		const cleanup = () => {
-			draggable.element.removeEventListener("DragStart", handleDragStart);
-			draggable.element.removeEventListener("DragMove", handleDragMove);
-			draggable.element.removeEventListener("DragEnd", handleDragEnd);
-			draggable.element.removeEventListener("DragCancel", handleDragCancel);
-			state.dispose();
-			draggable.remove();
-		};
-		record = {
-			cleanup,
+		const card: SortableCard<T, TItem> = {
+			cleanup: () => {
+				draggable.element.removeEventListener("DragStart", handleDragStart);
+				draggable.element.removeEventListener("DragMove", handleDragMove);
+				draggable.element.removeEventListener("DragEnd", handleDragEnd);
+				draggable.element.removeEventListener("DragCancel", handleDragCancel);
+				state.dispose();
+				draggable.remove();
+			},
 			component: draggable,
-			key: entry.key,
 			state,
 		};
 
@@ -659,107 +607,39 @@ export class SortableController<
 		draggable.element.addEventListener("DragEnd", handleDragEnd);
 		draggable.element.addEventListener("DragCancel", handleDragCancel);
 
-		return record;
+		return card;
 	}
 
-	private removeRecord (record: SortableRecord<T, TItem, K>): void {
-		if (this.recordsByKey.get(record.key) !== record) {
-			return;
-		}
+	private placeCards (): void {
+		const session = activeSessionForSortable(this.any);
+		const hidden = session?.source === this.any ? session.card : null;
 
-		this.recordsByKey.delete(record.key);
-		record.cleanup();
-	}
-
-	private placeRecords (): void {
-		const session = activeSessionForSortable(this);
-		const hiddenKey = session?.source === this ? session.key as K : null;
-
-		for (const key of this.currentOrder) {
-			if (key === hiddenKey) {
-				continue;
-			}
-
-			const record = this.recordsByKey.get(key);
-			if (record) {
-				this.component.append(record.component);
+		for (const card of this.cards) {
+			if (card !== null && card !== (hidden as unknown)) {
+				this.component.append(card.component);
 			}
 		}
 	}
 
-	private placePlaceholder (target: SortableController<any, any, any>, index: number): void {
-		const session = activeSessionForSortable(target);
+	private placePlaceholder (index: number): void {
+		const session = activeSessionForSortable(this.any);
 		const placeholder = session?.placeholder;
 
-		if (!placeholder) {
+		if (!session || !placeholder) {
 			return;
 		}
 
-		const referenceRecord = target.recordAtInsertionIndex(session, index);
-		const referenceNode = referenceRecord?.component.element ?? null;
+		const reference = this.baseCards(session)[index]?.component.element ?? null;
 		DOMTree.physical.place(
 			[placeholder.element],
-			referenceNode
-				? { type: "before", reference: referenceNode }
-				: { type: "append", parent: target.component.element },
+			reference
+				? { type: "before", reference }
+				: { type: "append", parent: this.component.element },
 			() => { },
 		);
 	}
 
-	private baseOrderForSession (session: ActiveSortSession<any, any, any>): K[] {
-		const order = [...this.currentOrder];
-
-		if (session.source === this) {
-			return order.filter(key => key !== session.key);
-		}
-
-		return order;
-	}
-
-	private previewOrderForSession (session: ActiveSortSession<any, any, any>, index: number): K[] {
-		const order = [...this.currentOrder];
-
-		if (session.source === this) {
-			const existingIndex = order.indexOf(session.key as K);
-			if (existingIndex >= 0) {
-				order.splice(existingIndex, 1);
-			}
-		}
-
-		order.splice(index, 0, session.key as K);
-		return order;
-	}
-
-	private previewValuesForSession (session: ActiveSortSession<any, any, any>): T[] {
-		const values: T[] = [];
-
-		for (const key of this.previewOrder) {
-			if (key === session.key) {
-				values.push(session.item as T);
-				continue;
-			}
-
-			const record = this.recordsByKey.get(key);
-			if (record) {
-				values.push(record.state.value);
-			}
-		}
-
-		return values;
-	}
-
-	private recordAtInsertionIndex (session: ActiveSortSession<any, any, any>, index: number): SortableRecord<T, TItem, K> | null {
-		const order = this.baseOrderForSession(session);
-		const referenceKey = order[index];
-
-		if (referenceKey === undefined) {
-			return null;
-		}
-
-		return this.recordsByKey.get(referenceKey) ?? null;
-	}
-
-	private resolveInsertionIndex (session: ActiveSortSession<any, any, any>, point: { readonly x: number; readonly y: number }): number {
+	private resolveInsertionIndex (session: ActiveSortSession, point: { readonly x: number; readonly y: number }): number {
 		const slots = this.insertionSlotsForSession(session);
 
 		let nearest = slots[0] ?? { index: 0, x: point.x, y: point.y };
@@ -779,12 +659,12 @@ export class SortableController<
 		return nearest.index;
 	}
 
-	private insertionSlotsForSession (session: ActiveSortSession<any, any, any>): Array<{ readonly index: number; readonly x: number; readonly y: number; }> {
-		const order = this.baseOrderForSession(session);
+	private insertionSlotsForSession (session: ActiveSortSession): Array<{ readonly index: number; readonly x: number; readonly y: number; }> {
+		const cards = this.baseCards(session);
 		const hostRect = this.component.element.getBoundingClientRect();
 		const slots: Array<{ readonly index: number; readonly x: number; readonly y: number; }> = [];
 
-		if (order.length === 0) {
+		if (cards.length === 0) {
 			return [{
 				index: 0,
 				x: hostRect.left + hostRect.width / 2,
@@ -792,11 +672,9 @@ export class SortableController<
 			}];
 		}
 
-		for (let index = 0; index <= order.length; index += 1) {
-			const before = index > 0 ? this.recordsByKey.get(order[index - 1]) ?? null : null;
-			const after = index < order.length ? this.recordsByKey.get(order[index]) ?? null : null;
-			const beforeRect = before?.component.element.getBoundingClientRect();
-			const afterRect = after?.component.element.getBoundingClientRect();
+		for (let index = 0; index <= cards.length; index += 1) {
+			const beforeRect = index > 0 ? cards[index - 1].component.element.getBoundingClientRect() : undefined;
+			const afterRect = index < cards.length ? cards[index].component.element.getBoundingClientRect() : undefined;
 
 			if (beforeRect && afterRect) {
 				slots.push({
@@ -808,133 +686,43 @@ export class SortableController<
 			}
 
 			if (afterRect) {
-				slots.push({
-					index,
-					x: afterRect.left + afterRect.width / 2,
-					y: afterRect.top,
-				});
+				slots.push({ index, x: afterRect.left + afterRect.width / 2, y: afterRect.top });
 				continue;
 			}
 
 			if (beforeRect) {
-				slots.push({
-					index,
-					x: beforeRect.left + beforeRect.width / 2,
-					y: beforeRect.bottom,
-				});
+				slots.push({ index, x: beforeRect.left + beforeRect.width / 2, y: beforeRect.bottom });
 			}
 		}
 
 		return slots;
 	}
-
-	private mergeActivePreviewOrder (session: ActiveSortSession<any, any, any>): K[] {
-		const currentKeys = new Set(this.currentOrder);
-		const merged: K[] = [];
-
-		for (const key of this.previewOrder) {
-			if (key !== session.key && !currentKeys.has(key)) {
-				continue;
-			}
-
-			if (!merged.includes(key)) {
-				merged.push(key);
-			}
-		}
-
-		for (const key of this.currentOrder) {
-			if (merged.includes(key)) {
-				continue;
-			}
-
-			this.insertKeyBySourceNeighbors(merged, key, session);
-		}
-
-		if (session.target === this) {
-			const sessionKeyIndex = merged.indexOf(session.key as K);
-			if (sessionKeyIndex >= 0) {
-				session.targetIndex = merged.slice(0, sessionKeyIndex).filter(key => key !== session.key).length;
-			}
-		}
-
-		return merged;
-	}
-
-	private insertKeyBySourceNeighbors (merged: K[], key: K, session: ActiveSortSession<any, any, any>): void {
-		const sourceIndex = this.currentOrder.indexOf(key);
-		const sessionKey = session.key as K;
-		const sessionKeyIndex = this.currentOrder.indexOf(sessionKey);
-		const mergedSessionIndex = merged.indexOf(sessionKey);
-		let previousNeighborIndex = -1;
-		let nextNeighborIndex = -1;
-
-		for (let index = sourceIndex - 1; index >= 0; index -= 1) {
-			const previousKey = this.currentOrder[index];
-			if (previousKey === sessionKey) {
-				continue;
-			}
-
-			previousNeighborIndex = merged.indexOf(previousKey);
-			break;
-		}
-
-		for (let index = sourceIndex + 1; index < this.currentOrder.length; index += 1) {
-			const nextKey = this.currentOrder[index];
-			if (nextKey === sessionKey) {
-				continue;
-			}
-
-			nextNeighborIndex = merged.indexOf(nextKey);
-			break;
-		}
-
-		if (previousNeighborIndex >= 0 && nextNeighborIndex >= 0) {
-			merged.splice(Math.min(previousNeighborIndex + 1, nextNeighborIndex), 0, key);
-			return;
-		}
-
-		if (session.source === this && sessionKeyIndex >= 0 && mergedSessionIndex >= 0) {
-			if (sourceIndex > sessionKeyIndex) {
-				merged.splice(mergedSessionIndex + 1, 0, key);
-				return;
-			}
-
-			if (sourceIndex < sessionKeyIndex) {
-				merged.splice(mergedSessionIndex, 0, key);
-				return;
-			}
-		}
-
-		merged.push(key);
-	}
-
-	private transferContextFor (session: ActiveSortSession<any, any, any>): SortableTransferContext<T, TItem, K> {
-		return {
-			item: session.item as T,
-			key: session.key as K,
-			sortable: this.component,
-		};
-	}
 }
 
+const noop: CleanupFunction = () => {
+	// Intentionally empty.
+};
+
 type SortableConstructor = {
-	<T, TItem extends Component = Component, K extends PropertyKey = number>(
+	<T, TItem extends Component = Component>(
 		this: Component | void,
 		input: SortableInput<T>,
-		options: SortableOptions<T, TItem, K>,
-	): Component & SortableExtensions<T, TItem, K>;
+		options: SortableOptions<T, TItem>,
+	): Component & SortableExtensions<T, TItem>;
 	Transfer<T> (label?: string): SortableTransfer<T>;
 };
 
-export const Sortable = function Sortable<
-	T,
-	TItem extends Component = Component,
-	K extends PropertyKey = number,
-> (
+/**
+ * Makes a component a sortable list of cards, one per entry of a {@link StateList}. Dragging a card to a new slot moves its
+ * entry in the list; dragging it to another sortable sharing a {@link Sortable.Transfer} removes it from this list and inserts it
+ * into that one. Cards follow the list: an insert renders one card, a removal disposes one, a move moves one, and replacing an
+ * entry hands its card's item State the new value.
+ */
+export const Sortable = function Sortable<T, TItem extends Component = Component> (
 	this: Component | void,
 	input: SortableInput<T>,
-	options: SortableOptions<T, TItem, K>,
-): Component & SortableExtensions<T, TItem, K> {
+	options: SortableOptions<T, TItem>,
+): Component & SortableExtensions<T, TItem> {
 	if (!options || typeof options.render !== "function") {
 		reportUncaught(new TypeError("Sortable requires a render function."));
 		options = { ...options, render: () => Component() as TItem };
@@ -945,13 +733,18 @@ export const Sortable = function Sortable<
 		options = { ...options, placeholder: () => Component() };
 	}
 
-	const component = Component(this ?? "div", Sortable) as Component & Partial<SortableExtensions<T, TItem, K>>;
-
-	if (component.sortable) {
-		return component as Component & SortableExtensions<T, TItem, K>;
+	if (!(input instanceof StateList) && !Array.isArray(input)) {
+		reportUncaught(new TypeError("Sortable requires a StateList or an array of items."));
+		input = [];
 	}
 
-	return component.extend<SortableExtensions<T, TItem, K>>((root) => ({
+	const component = Component(this ?? "div", Sortable) as Component & Partial<SortableExtensions<T, TItem>>;
+
+	if (component.sortable) {
+		return component as Component & SortableExtensions<T, TItem>;
+	}
+
+	return component.extend<SortableExtensions<T, TItem>>((root) => ({
 		sortable: new SortableController(root, input, options),
 	}));
 } as SortableConstructor;
@@ -962,10 +755,10 @@ Sortable.Transfer = function Transfer<T> (label?: string): SortableTransfer<T> {
 
 declare module "./Component" {
 	interface ComponentExtensions {
-		and<T, TItem extends Component = Component, K extends PropertyKey = number> (
+		and<T, TItem extends Component = Component> (
 			builder: typeof Sortable,
-			input: readonly T[] | State.Readonly<readonly T[]>,
-			options: SortableOptions<T, TItem, K>,
-		): this & Component & SortableExtensions<T, TItem, K>;
+			input: SortableInput<T>,
+			options: SortableOptions<T, TItem>,
+		): this & Component & SortableExtensions<T, TItem>;
 	}
 }
