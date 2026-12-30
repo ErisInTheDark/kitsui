@@ -113,6 +113,12 @@ export abstract class InputEntry {
 	private readonly hubs = new Map<AnyState, InputHub>();
 	/** Keys of the host itself that inputs have selected as `$x`, learned on bind. */
 	readonly ownReads = new Set<string>();
+	/**
+	 * The last binding of only the host's own fields, and the class it was made for. It names keys, not states, so every host of that
+	 * class selecting the same fields shares it instead of binding again on each compute.
+	 */
+	private ownBinding: Binding | null = null;
+	private ownBindingClass: Function | null = null;
 
 	constructor (readonly key: string, readonly input: InputSelector | null, protected readonly label: string) { }
 
@@ -161,10 +167,17 @@ export abstract class InputEntry {
 			selection.host = outer;
 		}
 		const previous = bindingsOf(host)?.get(this);
-		return previous !== undefined && sameStates(host, previous, selected) ? previous : this.bind(host, selected, previous);
+		if (previous !== undefined) {
+			return sameStates(host, previous, selected) ? previous : this.bind(host, selected, previous);
+		}
+		const own = this.ownBinding;
+		return own !== null && this.ownBindingClass === host.constructor && sameStates(host, own, selected) ? own : this.bind(host, selected, previous);
 	}
 
-	/** Binds the selected states, keeping the records of ones still selected and detaching the rest. Kept only while it watches a state. */
+	/**
+	 * Binds the selected states, keeping the records of ones still selected and detaching the rest. Kept by the host only while it
+	 * watches a state; a binding of own fields alone is kept once by the entry instead.
+	 */
 	private bind (host: FieldHost, selected: Selected, previous: Binding | undefined): Binding | null {
 		if (!isOwner(host)) {
 			return this.misbound(host, previous, `${this.label}: a host with inputs must be an Owner.`);
@@ -210,8 +223,12 @@ export abstract class InputEntry {
 		const binding: Binding = Array.isArray(selected) ? bounds : isOwner(selected) ? bounds[0] : new NamedBinding(Object.keys(selected), bounds);
 		if (watching) {
 			(hostRecord(host).inputs ??= new Map()).set(this, binding);
-		} else if (previous !== undefined) {
-			this.unbind(host);
+		} else {
+			if (previous !== undefined) {
+				this.unbind(host);
+			}
+			this.ownBinding = binding;
+			this.ownBindingClass = host.constructor;
 		}
 		if (this.ownReads.size !== learned) {
 			this.learned();

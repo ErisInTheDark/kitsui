@@ -467,6 +467,7 @@ export const scenarios: Scenario[] = [
 	entityLifecycle("unwatched"),
 	entityLifecycle("watched"),
 	entityLifecycle("read once"),
+	composedRecompute(),
 	forwardWriteRestore(),
 	turnReads(),
 	ownerInstanceof(),
@@ -1007,6 +1008,61 @@ function entityLifecycle (variant: EntityVariant): Scenario {
 					},
 				};
 			}
+		},
+	};
+}
+
+/**
+ * Doodad-like hosts whose derived carries a compose, recomputed after a write to what it reads, as a game's far entities read one once
+ * per update slot. Own-only hosts select just their own `$x`, as a host without magic does; mixed ones also select a shared state.
+ */
+function composedRecompute (): Scenario {
+	return {
+		name: "model composed recompute",
+		description: `${ENTITY_HOSTS} hosts with a composed derived (own-only input) and ${ENTITY_HOSTS} more (own + shared state input): write, recompute x10`,
+		create (kitsui) {
+			const { Fields, Owner, State } = kitsui;
+			type Declaration = Parameters<typeof Fields.define>[2];
+			type Host = Slots & { durabilityMax: number; readonly maximumDurability: number; readonly $concern: KitsuiModule.State<unknown> };
+			type HostClass = (new () => Host) & {
+				compose: Record<string, (owner: KitsuiModule.Owner, input: (host: Host) => unknown, mapper: (host: Host, value: number) => number) => void>;
+			};
+			const define = (name: string) => Fields.define(Owner, name, {
+				state: { durabilityMax: 0, concern: undefined },
+				derived: { maximumDurability: { reads: ["durabilityMax"], get: (host: Host) => host.durabilityMax } },
+			} as unknown as Declaration) as unknown as HostClass;
+			const OwnOnly = define("BenchRecomputeOwn");
+			const Mixed = define("BenchRecomputeMixed");
+			let mod: KitsuiModule.Owner | null = null;
+			let hosts: Host[] = [];
+			let sink = 0;
+			return {
+				build () {
+					mod = Owner();
+					const manager = State(mod, 0);
+					OwnOnly.compose.maximumDurability(mod, host => ({ magic: host.$concern }), (_host, value) => value + 1);
+					Mixed.compose.maximumDurability(mod, host => ({ magic: host.$concern, manager }), (_host, value) => value + 1);
+					hosts = [...Array.from({ length: ENTITY_HOSTS }, () => new OwnOnly()), ...Array.from({ length: ENTITY_HOSTS }, () => new Mixed())];
+					for (const host of hosts) sink += host.maximumDurability;
+				},
+				steps: {
+					"write, recompute x10": () => {
+						for (let pass = 1; pass <= 10; pass++) {
+							for (const host of hosts) {
+								host.durabilityMax = pass;
+								sink += host.maximumDurability;
+							}
+						}
+					},
+				},
+				dispose () {
+					for (const host of hosts) (host as unknown as KitsuiModule.Owner).dispose();
+					hosts = [];
+					mod?.dispose();
+					mod = null;
+					if (sink < 0) console.log(sink);
+				},
+			};
 		},
 	};
 }

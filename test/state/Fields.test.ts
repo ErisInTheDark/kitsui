@@ -734,6 +734,41 @@ describe("Fields: compose", () => {
 		expect(sword.defense).toBe(0);
 	});
 
+	it("hosts selecting only their own fields each read their own, and one selecting another state too watches it until it stops", () => {
+		const mod = Owner();
+		const outside = State(mod, 100);
+		const watching = new WeakSet<object>();
+		type Input = { quality: number; outside?: number };
+		Item.compose.defense(mod, (item: Slots) => {
+			const input: Record<string, State.Readonly<unknown>> = { quality: item.$quality };
+			if (watching.has(item)) {
+				input.outside = outside;
+			}
+			return input;
+		}, (_, value, input) => value + (input as Input).quality * 10 + ((input as Input).outside ?? 0));
+		const item = new Item();
+		const other = new Item();
+		expect([item.defense, other.defense]).toEqual([10, 10]);
+		item.quality = 3;
+		other.quality = 2;
+		expect([item.defense, other.defense]).toEqual([30, 20]);
+		expect(countedComputes(() => other.defense)).toBe(0);
+
+		watching.add(item);
+		item.quality = 4;
+		expect(item.defense).toBe(140);
+		outside.set(200);
+		expect(item.defense).toBe(240);
+		expect(countedComputes(() => other.defense)).toBe(0);
+
+		watching.delete(item);
+		item.quality = 5;
+		expect(item.defense).toBe(50);
+		outside.set(300);
+		expect(countedComputes(() => item.defense)).toBe(0);
+		mod.dispose();
+	});
+
 	it("an input change reaches lazy readers on other hosts while the bits it dirties stay set, as a volatile's do", () => {
 		const Charm = emit({
 			derived: {
