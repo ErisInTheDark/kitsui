@@ -299,7 +299,7 @@ function rebuild (fields: ClassFields): void {
 	}
 
 	const chains = new Map<string, ComposeEntry[]>();
-	const composedReads: [string, string][] = [];
+	const composedReads = new Map<string, Set<string>>();
 	for (const each of lineage) {
 		for (const [key, entries] of each.entries) {
 			const chain = chains.get(key) ?? [];
@@ -307,25 +307,19 @@ function rebuild (fields: ClassFields): void {
 			for (const entry of entries) {
 				chain.push(entry);
 				for (const read of entry.ownReads) {
-					composedReads.push([key, read]);
+					// A key only a subclass declares has no slot this class's setters reach: the mapper reruns to stay exact.
+					if (declarers.has(read)) {
+						addRead(composedReads, key, read);
+						addRead(plainReads, key, read);
+						addRead(pushedReads, key, read);
+					} else {
+						volatile.add(key);
+					}
 				}
 			}
 		}
 	}
 
-	for (const key of volatile) {
-		pushless.add(key);
-	}
-	closeOver(pushless, pushedReads);
-	// A mapper reads its `$x` inputs with no guard, so one that can change unpushed must rerun.
-	for (const [key, read] of composedReads) {
-		if (pushless.has(read) || !declarers.has(read)) {
-			volatile.add(key);
-		} else {
-			addRead(plainReads, key, read);
-			addRead(pushedReads, key, read);
-		}
-	}
 	for (const key of volatile) {
 		pushless.add(key);
 	}
@@ -360,7 +354,10 @@ function rebuild (fields: ClassFields): void {
 			// With an override calling `super.x`, the mappers must run once, on the outermost value.
 			prototype[`_$${each.table.name}$c_${key}`] = declarers.get(key) === each ? chains.get(key) ?? null : null;
 			// Reads that change unpushed are read before the cached value is trusted, so a change they find dirties this.
-			const pulled = each.table.derived[key].filter(read => pushless.has(read));
+			// A volatile composed read already makes this rerun, and pulling it would compute it on hosts whose mapper never selects it.
+			const composed = declarers.get(key) === each ? [...composedReads.get(key) ?? []].filter(read => !volatile.has(read)) : [];
+			const reads = composed.length === 0 ? each.table.derived[key] : [...new Set([...each.table.derived[key], ...composed])];
+			const pulled = reads.filter(read => pushless.has(read));
 			prototype[`_$${each.table.name}$l_${key}`] = pulled.length === 0 ? null : pulled;
 		}
 	}

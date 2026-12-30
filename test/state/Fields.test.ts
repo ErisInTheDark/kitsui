@@ -810,6 +810,27 @@ describe("Fields: compose", () => {
 		mod.dispose();
 	});
 
+	it("a compose over an own field that changes unpushed checks it before trusting its value, instead of rerunning", () => {
+		const Boxed = emit({
+			derived: {
+				checked: { body: self => self.box.n, guards: { "this.box.n": self => self.box.n } },
+				total: { body: () => 0 },
+			},
+			name: "BoxedCompose",
+			state: { box: null },
+		});
+		const mod = Owner();
+		Boxed.compose.total(mod, (host: Slots) => host.$checked, (_: unknown, value: number, checked: unknown) => value + (checked as number));
+		const host = new Boxed();
+		host.box = { n: 1 };
+		expect(host.total).toBe(1);
+		expect(countedComputes(() => host.total)).toBe(0);
+		host.box.n = 5;
+		expect(host.total).toBe(5);
+		expect(countedComputes(() => host.total)).toBe(0);
+		mod.dispose();
+	});
+
 	it("a compose learning a volatile own read polls other hosts' watched values from then on, without recomputing them", async () => {
 		const Learning = emit({
 			derived: {
