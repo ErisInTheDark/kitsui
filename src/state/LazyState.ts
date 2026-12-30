@@ -89,6 +89,12 @@ runtime.touchAll = () => {
 	scheduleGraphFlush(graph);
 };
 
+runtime.classifyObserved = () => {
+	for (const state of observed) {
+		state.classify();
+	}
+};
+
 runtime.reclassify = host => {
 	const states = recordOf(host)?.lazy ?? null;
 	if (states === null) {

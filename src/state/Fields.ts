@@ -20,11 +20,18 @@ class ComposeEntry extends InputEntry {
 		super(key, input, `compose.${key}`);
 	}
 
-	/** Rebuild turns own reads into mask edges, so a write to one dirties the derived like a declared read. */
+	/**
+	 * Rebuild turns own reads into mask edges, so a write to one dirties the derived like a declared read. An entry learns a read on its
+	 * first selection anywhere, so no cached value read it through this entry: nothing is invalidated. Only what pulls and what is polled
+	 * can have moved.
+	 */
 	protected learned (): void {
+		const polledBefore = polledSets(this.fields);
 		rebuild(this.fields);
-		// What can change unpushed may have moved, so hosts classify their pull links again.
-		bumpGeneration();
+		pulls.regraphed();
+		if (polledBefore.some(([fields, keys]) => !sameKeys(keys, polledSet(fields)))) {
+			runtime.classifyObserved();
+		}
 	}
 
 	protected override targetOf (host: FieldHost & Owner): DirtyTarget {
@@ -463,6 +470,34 @@ function polled (host: FieldHost, key: string): boolean {
 	return (host[POLLED_SLOT] as ReadonlySet<string> | undefined)?.has(key) ?? false;
 }
 
+function polledSet (fields: ClassFields): ReadonlySet<string> | undefined {
+	return (fields.cls.prototype as FieldHost)[POLLED_SLOT] as ReadonlySet<string> | undefined;
+}
+
+/** The polled set of a class and of every class a rebuild of it reaches. */
+function polledSets (fields: ClassFields, into: [ClassFields, ReadonlySet<string> | undefined][] = []): [ClassFields, ReadonlySet<string> | undefined][] {
+	into.push([fields, polledSet(fields)]);
+	for (const child of fields.children) {
+		polledSets(child, into);
+	}
+	return into;
+}
+
+function sameKeys (a: ReadonlySet<string> | undefined, b: ReadonlySet<string> | undefined): boolean {
+	if (a === undefined || b === undefined) {
+		return a === b;
+	}
+	if (a.size !== b.size) {
+		return false;
+	}
+	for (const key of a) {
+		if (!b.has(key)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 const pulls = new FieldPulls({
 	polled,
 	propagate,
@@ -666,6 +701,8 @@ export const runtime = {
 	touch: (_state: unknown): void => { },
 	/** Every lazy state's value may have changed, after a compose loaded or unloaded. Set by LazyState. */
 	touchAll: (): void => { },
+	/** Which derived are polled moved, with no value changed: every observed `$x` sorts itself into or out of polling. Set by LazyState. */
+	classifyObserved: (): void => { },
 	/** The `$x` state of a field, made on first use. Set by LazyState. */
 	of: (_host: object, _key: string, _writable: boolean): unknown => {
 		throw new Error("kitsui: LazyState isn't loaded.");

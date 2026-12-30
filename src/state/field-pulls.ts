@@ -69,6 +69,9 @@ function reaches (reach: Reach, from: string, key: string): boolean {
 }
 
 export class FieldPulls {
+	/** Every host with pull links: present exactly while its `links.all` is non-empty. */
+	private readonly linked = new Set<FieldHost>();
+
 	constructor (private readonly core: PullsCore) { }
 
 	/** Sets the prototype defaults every host of a model class reads. */
@@ -80,7 +83,25 @@ export class FieldPulls {
 		const record = hostRecord(host);
 		const links = record.links ??= new HostLinks();
 		links.all.push(link);
+		this.linked.add(host);
 		this.sort(host, record, links, link);
+	}
+
+	/**
+	 * A class's graph gained edges, with no value changed: every host with links sorts them and refills its masks, again while that
+	 * moves what is pushless, since one host's pulling link can make a state another host follows pushless.
+	 */
+	regraphed (): void {
+		let epoch: number;
+		do {
+			epoch = pushlessEpoch();
+			for (const host of this.linked) {
+				this.reclassifyAll(host);
+				if ((recordOf(host)?.pulls ?? null) !== null) {
+					this.core.reclassified(host);
+				}
+			}
+		} while (epoch !== pushlessEpoch());
 	}
 
 	remove (host: FieldHost, link: PullLink): void {
@@ -92,6 +113,9 @@ export class FieldPulls {
 		}
 
 		links.all.splice(index, 1);
+		if (links.all.length === 0) {
+			this.linked.delete(host);
+		}
 		if (link.pulling) {
 			link.pulling = false;
 			links.pulling.splice(links.pulling.indexOf(link), 1);

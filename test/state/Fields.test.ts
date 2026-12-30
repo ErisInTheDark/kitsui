@@ -784,6 +784,60 @@ describe("Fields: compose", () => {
 		mod.dispose();
 	});
 
+	it("a compose learning an own read leaves other hosts' cached and watched values alone", async () => {
+		const Learning = emit({
+			derived: {
+				sum: { body: self => self.a, edges: ["a"] },
+				other: { body: self => self.b, edges: ["b"] },
+			},
+			name: "LearningPlain",
+			state: { a: 1, b: 2 },
+		});
+		const mod = Owner();
+		Learning.compose.sum(mod, (host: Slots) => host.$b, (_: unknown, value: number, b: unknown) => value + (b as number));
+		const watched = new Learning();
+		const seen: unknown[] = [];
+		LazyState.of(watched, "other", false).subscribe(mod, value => seen.push(value));
+		expect(watched.other).toBe(2);
+		const learner = new Learning();
+		const before = computes;
+		expect(learner.sum).toBe(3);
+		await tick();
+		expect(computes - before).toBe(1);
+		expect(seen).toEqual([]);
+		learner.b = 5;
+		expect(learner.sum).toBe(6);
+		mod.dispose();
+	});
+
+	it("a compose learning a volatile own read polls other hosts' watched values from then on, without recomputing them", async () => {
+		const Learning = emit({
+			derived: {
+				sum: { body: self => self.a, edges: ["a"] },
+				flicker: { body: () => 7, volatile: true },
+			},
+			name: "LearningVolatile",
+			state: { a: 1 },
+		});
+		const mod = Owner();
+		const reading = new WeakSet<object>();
+		Learning.compose.sum(mod, (host: Slots) => reading.has(host) ? { flicker: host.$flicker } : {},
+			(_: unknown, value: number, input: unknown) => value + ((input as { flicker?: number }).flicker ?? 0));
+		const watched = new Learning();
+		LazyState.of(watched, "sum", false).subscribe(mod, () => { });
+		expect(watched.sum).toBe(1);
+		const observing = runtime.observing;
+		const learner = new Learning();
+		reading.add(learner);
+		expect(learner.sum).toBe(8);
+		const before = computes;
+		await tick();
+		expect(computes - before).toBe(0);
+		expect(countedComputes(() => watched.sum)).toBe(0);
+		expect(runtime.observing).toBe(observing + 1);
+		mod.dispose();
+	});
+
 	it("an input change reaches lazy readers on other hosts while the bits it dirties stay set, as a volatile's do", () => {
 		const Charm = emit({
 			derived: {
