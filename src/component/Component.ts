@@ -1399,6 +1399,7 @@ class ComponentClass<ELEMENT extends HTMLElement> extends Owner {
 			() => this.releaseStructuralCleanups(),
 			() => runCleanupSteps(managedChildCleanupSteps(this.element, {
 				ignoredOwner: this,
+				physicalOwnershipBoundary: this.element,
 				retainedComponentAction: "detach",
 			})),
 			() => runCleanupSteps(DOMTree.childrenOf(this.element).map(childNode => () => DOMTree.remove(childNode))),

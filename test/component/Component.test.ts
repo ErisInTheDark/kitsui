@@ -1092,6 +1092,33 @@ describe("Component", () => {
 		expect(host.element.childNodes).toHaveLength(0);
 	});
 
+	it.each([
+		["appended into a parent component", (parent: Component, host: Component) => parent.append(host)],
+		["explicitly owned by a component with its element appended raw", (parent: Component, host: Component) => {
+			host.owner.add(parent);
+			parent.element.append(host.element);
+		}],
+	] as const)("clear disposes the whole subtree of a host %s", (_placement, place) => {
+		const capture = captureOrphanCheck();
+		const parent = mountedComponent("section");
+		try {
+			const host = Component("div");
+			place(parent, host);
+			const child = Component("span").appendTo(host);
+			const grandchild = Component("kbd").appendTo(child);
+			const leaf = Component("span").text.set("Shift").appendTo(grandchild);
+
+			host.clear();
+
+			expect.soft([child.disposed, grandchild.disposed, leaf.disposed]).toEqual([true, true, true]);
+			expect.soft(host.element.childNodes).toHaveLength(0);
+			expect(capture.orphanError()).toBeUndefined();
+		} finally {
+			parent.remove();
+			capture.restore();
+		}
+	});
+
 	it("clear settles later structural owners after the first cleanup error", () => {
 		const host = mountedComponent("div");
 		const first = Component("span");
