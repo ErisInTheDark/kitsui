@@ -703,6 +703,21 @@ describe("Fields: compose", () => {
 		mod.dispose();
 	});
 
+	it("registers value equality for classes with private constructors, and rejects plain functions in types", () => {
+		class Money {
+			static of (value: number): Money {
+				return new Money(value);
+			}
+
+			private constructor (readonly value: number) { }
+		}
+		F.equality(Money, (a, b) => a.value === b.value);
+		expect(F.equals(Money.of(1), Money.of(1))).toBe(true);
+		expect(F.equals(Money.of(1), Money.of(2))).toBe(false);
+		// @ts-expect-error plain functions aren't classes
+		F.equality(() => 1, () => true);
+	});
+
 	it("a $x of the host itself is a mask edge: exact the same tick, nothing watched, other hosts untouched", () => {
 		const mod = Owner();
 		const shared = State(mod, 1);

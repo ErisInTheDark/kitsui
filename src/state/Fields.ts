@@ -913,8 +913,8 @@ export const Fields = {
 	lock,
 	/** Recomputes every derived on a host and returns the ones whose cached value was wrong. Development sweep; catches checks or mappers that miss a read. */
 	verify,
-	/** Makes instances of a class compare by value wherever field values are compared, such as `$x` deciding whether to notify. */
-	equality<T> (cls: abstract new (...args: never[]) => T, classEquals: (a: T, b: T) => boolean): void {
+	/** Makes instances of a class (any constructor visibility) compare by value wherever field values are compared, such as `$x` deciding whether to notify. */
+	equality<T> (cls: Function & { readonly prototype: T } & (0 extends 1 & T ? { readonly prototype: never } : unknown), classEquals: (a: T, b: T) => boolean): void {
 		valueEquality.set(cls, classEquals as (a: never, b: never) => boolean);
 	},
 	/** `Object.is`, then the equality registered for both values' class. */
