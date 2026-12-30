@@ -9,7 +9,9 @@ import { cancelExit, runExit } from "../Exit";
 type BreakdownPartBuilder<TPart> = (state: State<TPart>) => Component;
 type StatelessBreakdownPartBuilder = () => Component;
 type BreakdownPartRegistrar = {
+	/** @param key Stable per logical item; the same key returns the same Component and hands it `value`. A fresh key each pass rebuilds the part. */
 	<TPart> (key: PropertyKey, value: TPart, build: BreakdownPartBuilder<TPart>): Component;
+	/** @param key Stable per logical item; the same key returns the same Component. A fresh key each pass rebuilds the part. */
 	(key: PropertyKey, build: StatelessBreakdownPartBuilder): Component;
 };
 type BreakdownRenderer<TValue> = (Part: BreakdownPartRegistrar, value: TValue) => void;
@@ -40,6 +42,7 @@ declare module "../Component" {
 		 *
 		 * Kitsui structural APIs update the scoped virtual tree during the pass. Raw DOM operations and non-structural manipulators remain physical and immediate.
 		 * Part only builds, registers, or reuses a Component; it never places that Component.
+		 * Give each logical item a stable key: Part reuses its Component while the key stays. A fresh key every pass, like `Symbol()`, rebuilds every part every pass.
 		 * Part builders must return an ownerless, unplaced Component root.
 		 * The returned root must still be active.
 		 * Explicitly place every returned part during each pass to establish its destination and order.
@@ -72,6 +75,7 @@ declare module "../Component" {
 		 *
 		 * Kitsui structural APIs update the scoped virtual tree during the pass. Raw DOM operations and non-structural manipulators remain physical and immediate.
 		 * Part only builds, registers, or reuses a Component; it never places that Component.
+		 * Give each logical item a stable key: Part reuses its Component while the key stays. A fresh key every pass, like `Symbol()`, rebuilds every part every pass.
 		 * Part builders must return an ownerless, unplaced Component root.
 		 * The returned root must still be active.
 		 * Explicitly place every returned part during each pass to establish its destination and order.
