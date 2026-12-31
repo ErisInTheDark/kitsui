@@ -29,6 +29,11 @@ export default class WeakIndex<T extends object> implements Iterable<T> {
 		this.refs.delete(ref);
 	}
 
+	/** The members, counting collected ones until the next sweep or iteration drops them. */
+	get size (): number {
+		return this.refs.size;
+	}
+
 	/** The live members, including ones added while iterating. */
 	* [Symbol.iterator] (): Iterator<T> {
 		for (const ref of this.refs) {

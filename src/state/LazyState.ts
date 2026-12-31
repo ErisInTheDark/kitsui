@@ -3,6 +3,7 @@ import { Fields, runtime } from "./Fields";
 import { hostRecord, recordOf, selection } from "./field-host";
 import { attachLink, createStateGraph, detachLink, flushGraph, isOwner, scheduleGraphFlush, State, type CleanupFunction, type Owner, type StateLink, type StateOptions } from "./State";
 import { reportUncaught } from "../utility/reportUncaught";
+import WeakIndex from "../utility/WeakIndex";
 
 type Host = Owner & Record<string, unknown>;
 
@@ -11,11 +12,14 @@ type Host = Owner & Record<string, unknown>;
  * first, so their listeners, and states derived from them, hear in the same flush as any other state's.
  */
 const graph = createStateGraph();
-/** Lazy states with eager listeners. */
-const observed = new Set<LazyStateClass>();
+/**
+ * Lazy states with eager listeners. Weak, like `polled`: a host whose fields only its own subscriptions watch is collectable once
+ * nothing else reaches it, disposed or not.
+ */
+const observed = new WeakIndex<LazyStateClass>();
 /** Observed states over a derived that can change with no write reaching it: every flush polls them. */
-const polled = new Set<LazyStateClass>();
-/** Observed states whose value may have changed since the last flush. */
+const polled = new WeakIndex<LazyStateClass>();
+/** Observed states whose value may have changed since the last flush. Strong: only filled with a flush scheduled, which empties it. */
 let pending = new Set<LazyStateClass>();
 /** The classes and keys of the states the last flush's polls found changed, for the livelock report. Classes, so no host outlives its flush. */
 const changedClasses: Function[] = [];
@@ -63,7 +67,7 @@ runtime.touch = state => {
 		return;
 	}
 	// Polled every flush: a change a flush's own read discovered needs no flush of its own.
-	if (graph.flushing && runtime.discovering.length !== 0 && polled.has(lazy)) {
+	if (graph.flushing && runtime.discovering.length !== 0 && lazy.isPolled) {
 		return;
 	}
 
@@ -133,8 +137,11 @@ export type LazyFields = Map<string, LazyStateClass>;
 /** A real state over one field of a model. The field stays the source of truth, so `value` is exact mid-tick. */
 class LazyStateClass extends StateBase {
 	isObserved = false;
+	isPolled = false;
 	/** Whether this has links, as counted in its host record's `live`. */
 	private linked = false;
+	/** This state's entry in `observed` and `polled`, made when first observed. */
+	private ref: WeakRef<LazyStateClass> | null = null;
 	private readonly read: (host: object) => unknown;
 
 	/** A transient one has no owner and isn't kept in the host record. */
@@ -241,15 +248,19 @@ class LazyStateClass extends StateBase {
 		this.isObserved = true;
 		// What changed while nobody listened isn't a change to deliver.
 		this.clear(this.value);
-		observed.add(this);
+		observed.add(this.ref ??= new WeakRef(this));
 		this.classify();
 	}
 
 	classify (): void {
-		if (this.isObserved && runtime.pushless(this.host, this.key)) {
-			polled.add(this);
-		} else {
-			polled.delete(this);
+		const polls = this.isObserved && runtime.pushless(this.host, this.key);
+		if (polls !== this.isPolled) {
+			this.isPolled = polls;
+			if (polls) {
+				polled.add(this.ref!);
+			} else {
+				polled.delete(this.ref!);
+			}
 		}
 		runtime.observing = polled.size;
 		refreshWake();
@@ -268,7 +279,9 @@ class LazyStateClass extends StateBase {
 
 	private unobserve (): void {
 		this.isObserved = false;
-		observed.delete(this);
+		if (this.ref !== null) {
+			observed.delete(this.ref);
+		}
 		this.classify();
 	}
 

@@ -306,6 +306,22 @@ async function leakProbe (
 			};
 		});
 
+		it("component with a descendants query dropped without disposal", async ({ track }) => {
+			const Marked = Tag("LeakLineageMarked");
+			let owner = track("descendants query owner", Owner());
+			let root = track("descendants query root", Component("section"));
+			root.owner.add(owner);
+			Component("span").and(Marked).appendTo(root);
+			const members = root.$descendants(owner, Marked);
+			if (members.length !== 1) throw new Error("The descendants query did not find its member.");
+			owner = null as never;
+			root = null as never;
+
+			return {
+				expected: ["descendants query owner", "descendants query root"],
+			};
+		});
+
 		it("owned component subtree cleanup", async ({ track }) => {
 			let owner = track("subtree owner", Component("section").appendTo(body));
 			const child = track("subtree child", Component("div"));
@@ -584,6 +600,30 @@ async function leakProbe (
 			human = null;
 
 			return { expected: ["model host"] };
+		});
+
+		it("model hosts watching their own fields dropped without disposal", async ({ track }) => {
+			type Slots = Record<string, any>;
+			const Item = Fields.define(Owner, "LeakSelfWatchingItem", {
+				derived: { bonus: { get: (self: Slots) => ({ value: self.type }), volatile: true } },
+				state: { type: 1 },
+			}) as any;
+			let immediate = track("immediate self-watch host", new Item());
+			immediate.$type.subscribeImmediate(immediate, () => undefined);
+			let queued = track("queued self-watch host", new Item());
+			queued.$type.subscribe(queued, () => undefined);
+			let polled = track("polled self-watch host", new Item());
+			polled.$bonus.subscribe(polled, () => undefined);
+			await settle();
+			immediate.type = 2;
+			queued.type = 2;
+			polled.type = 2;
+			await settle();
+			immediate = null;
+			queued = null;
+			polled = null;
+
+			return { expected: ["immediate self-watch host", "queued self-watch host", "polled self-watch host"] };
 		});
 
 		it("model host with a pull link dropped without disposal", async ({ hold, track }) => {

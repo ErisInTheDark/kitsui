@@ -1,6 +1,7 @@
 import { Collection } from "../state/collections/Collection";
 import type { Owner } from "../state/State";
 import { reportUncaught } from "../utility/reportUncaught";
+import WeakIndex from "../utility/WeakIndex";
 import type { Component } from "./Component";
 import { hasComponentBuilder, observeComponentMarks } from "./ComponentComposition";
 import { DOMTree, observeDOMTree } from "./DOMTree";
@@ -15,6 +16,8 @@ interface DescendantWatcher<C extends Component = Component> {
 	readonly until: ComponentBuilderIdentity | null;
 	readonly members: Set<C>;
 	readonly list: LineageList<C>;
+	/** This watcher's entry in `descendantsByBuilder`, under its builder and its until, made when first indexed. */
+	ref: WeakRef<DescendantWatcher> | null;
 }
 
 interface AncestorWatcher<C extends Component = Component> {
@@ -65,8 +68,8 @@ class LineageList<C extends Component> extends Collection<C> {
 /** @internal */
 export type LineageWatcher = Watcher;
 
-let descendantWatcherCount = 0;
-const descendantsByBuilder = new Map<Function, Set<DescendantWatcher>>();
+/** Descendant watchers by the builders whose marks they hear. Weak: an index, so an undisposed root nothing reaches still collects. */
+const descendantsByBuilder = new Map<Function, WeakIndex<DescendantWatcher>>();
 const pending = new Set<Watcher>();
 /** Reused by `moved` to gather descendant watchers rooted above the old or new parent. */
 const candidates = new Set<DescendantWatcher>();
@@ -242,7 +245,7 @@ function movedForDescendants (node: Node, oldParent: Node | null): void {
 }
 
 function moved (node: Node, oldParent: Node | null): void {
-	if (descendantWatcherCount > 0) {
+	if (descendantsByBuilder.size !== 0) {
 		movedForDescendants(node, oldParent);
 	}
 
@@ -273,6 +276,10 @@ function marked (component: Component, builder: Function): void {
 	if (descendants) {
 		for (const watcher of descendants) {
 			markedForDescendants(watcher, element, builder);
+		}
+		// Iterating dropped the collected ones.
+		if (descendants.size === 0) {
+			descendantsByBuilder.delete(builder);
 		}
 	}
 
@@ -414,20 +421,20 @@ function flush (): void {
 function index (watcher: DescendantWatcher, builder: Function): void {
 	let watchers = descendantsByBuilder.get(builder);
 	if (!watchers) {
-		watchers = new Set();
+		watchers = new WeakIndex();
 		descendantsByBuilder.set(builder, watchers);
 	}
 
-	watchers.add(watcher);
+	watchers.add(watcher.ref ??= new WeakRef<DescendantWatcher>(watcher));
 }
 
 function unindex (watcher: DescendantWatcher, builder: Function): void {
 	const watchers = descendantsByBuilder.get(builder);
-	if (!watchers) {
+	if (!watchers || watcher.ref === null) {
 		return;
 	}
 
-	watchers.delete(watcher);
+	watchers.delete(watcher.ref);
 	if (watchers.size === 0) {
 		descendantsByBuilder.delete(builder);
 	}
@@ -438,7 +445,6 @@ function start (watcher: Watcher): void {
 		return;
 	}
 
-	descendantWatcherCount++;
 	attach(watcher.root.element, watcher);
 	index(watcher, watcher.builder);
 	if (watcher.until) {
@@ -453,7 +459,6 @@ function stop (watcher: Watcher): void {
 		return;
 	}
 
-	descendantWatcherCount--;
 	detach(watcher.root.element, watcher);
 	unindex(watcher, watcher.builder);
 	if (watcher.until) {
@@ -501,6 +506,7 @@ export function watchDescendants<C extends Component> (
 		until,
 		members: new Set(),
 		list: new LineageList<C>(owner),
+		ref: null,
 	};
 
 	rebuild(watcher);
